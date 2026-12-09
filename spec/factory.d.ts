@@ -46,7 +46,7 @@ import type {
   WirelessPowerTowerAddOptions,
 } from "./buildings/wireless-power-tower.js";
 
-type ReadonlyTypedArray<T extends Float32Array | Int32Array | Uint16Array | Uint8Array> = Pick<
+type FactoryColumnView<T extends Float32Array | Int32Array | Uint16Array | Uint8Array> = Pick<
   T,
   | "length"
   | "byteLength"
@@ -64,16 +64,16 @@ type ReadonlyTypedArray<T extends Float32Array | Int32Array | Uint16Array | Uint
 };
 
 /** Read-only view over a dense `Float32Array` SoA column sliced to `[0..count - 1]`. */
-export type ReadonlyFloat32Column = ReadonlyTypedArray<Float32Array>;
+export type FactoryFloat32Column = FactoryColumnView<Float32Array>;
 
 /** Read-only view over a dense `Int32Array` SoA column sliced to `[0..count - 1]`. */
-export type ReadonlyInt32Column = ReadonlyTypedArray<Int32Array>;
+export type FactoryInt32Column = FactoryColumnView<Int32Array>;
 
 /** Read-only view over a dense `Uint16Array` SoA column sliced to `[0..count - 1]`. */
-export type ReadonlyUint16Column = ReadonlyTypedArray<Uint16Array>;
+export type FactoryUint16Column = FactoryColumnView<Uint16Array>;
 
 /** Read-only view over a dense `Uint8Array` SoA column sliced to `[0..count - 1]`. */
-export type ReadonlyUint8Column = ReadonlyTypedArray<Uint8Array>;
+export type FactoryUint8Column = FactoryColumnView<Uint8Array>;
 
 /**
  * Dense, read-only columnar view over all active buildings in a {@link Factory}.
@@ -91,39 +91,39 @@ export interface FactoryColumns {
   /** Monotonic revision incremented when buildings are added/removed or belt/port/slot connections change. */
   readonly topologyRevision: number;
   /** Dense stable building identifiers (`int32`, `>= 1`). */
-  readonly buildingId: ReadonlyInt32Column;
+  readonly buildingId: FactoryInt32Column;
   /** Dense native building item identifiers (`uint16`). */
-  readonly itemId: ReadonlyUint16Column;
+  readonly itemId: FactoryUint16Column;
   /** Dense building variant index (`uint8`): {@link SplitterLayout} (`0`, `1`, or `2`) for splitters, `0` for all other buildings. */
-  readonly variant: ReadonlyUint8Column;
+  readonly variant: FactoryUint8Column;
   /** Dense X coordinates in grid cells (`float32`; sorter input endpoint X for sorters). */
-  readonly posX: ReadonlyFloat32Column;
+  readonly posX: FactoryFloat32Column;
   /** Dense Y coordinates in grid cells (`float32`; sorter input endpoint Y for sorters). */
-  readonly posY: ReadonlyFloat32Column;
+  readonly posY: FactoryFloat32Column;
   /** Dense Z elevations in height layers (`float32`; sorter input endpoint Z for sorters). */
-  readonly posZ: ReadonlyFloat32Column;
+  readonly posZ: FactoryFloat32Column;
   /** Dense sorter output endpoint X coordinates in grid cells (`float32`; equals `posX` for single-pose buildings). */
-  readonly endPosX: ReadonlyFloat32Column;
+  readonly endPosX: FactoryFloat32Column;
   /** Dense sorter output endpoint Y coordinates in grid cells (`float32`; equals `posY` for single-pose buildings). */
-  readonly endPosY: ReadonlyFloat32Column;
+  readonly endPosY: FactoryFloat32Column;
   /** Dense sorter output endpoint Z elevations in height layers (`float32`; equals `posZ` for single-pose buildings). */
-  readonly endPosZ: ReadonlyFloat32Column;
+  readonly endPosZ: FactoryFloat32Column;
   /** Dense effective yaw angles in degrees (`float32`). */
-  readonly yaw: ReadonlyFloat32Column;
+  readonly yaw: FactoryFloat32Column;
   /** Dense bank tilt angles in degrees (`float32`). */
-  readonly tilt: ReadonlyFloat32Column;
+  readonly tilt: FactoryFloat32Column;
   /** Dense assigned recipe identifiers (`uint16`, `0` when unset). */
-  readonly recipeId: ReadonlyUint16Column;
+  readonly recipeId: FactoryUint16Column;
   /** Dense assigned filter identifiers (`uint16`, `0` when unset). */
-  readonly filterId: ReadonlyUint16Column;
+  readonly filterId: FactoryUint16Column;
   /** Dense downstream belt slot index for belts (`int32`, `-1` when none or non-belt). */
-  readonly beltOutSlot: ReadonlyInt32Column;
+  readonly beltOutSlot: FactoryInt32Column;
   /** Dense primary upstream belt slot index for belts (`int32`, `-1` when none or non-belt). */
-  readonly beltMainInSlot: ReadonlyInt32Column;
+  readonly beltMainInSlot: FactoryInt32Column;
   /** Dense underlying stacked building slot index (`int32`, `-1` when not stacked on a lower building). */
-  readonly stackBottomSlot: ReadonlyInt32Column;
+  readonly stackBottomSlot: FactoryInt32Column;
   /** Dense overlying stacked building slot index (`int32`, `-1` when nothing is stacked on top). */
-  readonly stackTopSlot: ReadonlyInt32Column;
+  readonly stackTopSlot: FactoryInt32Column;
 
   /**
    * Resolves a stable {@link Building.id} to its current dense slot index in `[0..count - 1]`.
@@ -278,10 +278,7 @@ export interface FactoryDraft {
  * Every state mutation must occur inside {@link edit} (which commits atomically and returns an
  * incremental undo {@link FactoryPatch}) or by replaying a patch via {@link apply}.
  */
-export declare class Factory {
-  /** Creates an empty factory. */
-  constructor();
-
+export interface Factory {
   /** Dense read-only SoA columnar view synchronized with all committed edits in this factory. */
   readonly columns: FactoryColumns;
   /** Active read-only building handles currently owned by this factory, in dense slot order. */
@@ -334,3 +331,6 @@ export declare class Factory {
    */
   clone(selection?: readonly (Building | number)[]): Factory;
 }
+
+/** Creates a new empty {@link Factory}. */
+export declare function createFactory(): Factory;

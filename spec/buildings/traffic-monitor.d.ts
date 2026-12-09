@@ -80,9 +80,9 @@ export interface TrafficMonitor extends Building, CanPlace {
   readonly warningTrigger: TrafficMonitorTrigger;
   /** Speaker playback trigger condition (defaults to {@link TrafficMonitorTrigger.Disabled}). */
   readonly speakerTrigger: TrafficMonitorTrigger;
-  /** Indicator palette color index in `0..255` (see {@link StandardPaletteColor}; defaults to `113`). */
+  /** Indicator palette color index in `0..255` (defaults to `113`). */
   readonly passColor: number;
-  /** Indicator palette color index in `0..255` (see {@link StandardPaletteColor}; defaults to `13`). */
+  /** Indicator palette color index in `0..255` (defaults to `13`). */
   readonly failColor: number;
   /** Speaker tone identifier (defaults to {@link ToneId.Alarm1}). */
   readonly toneId: ToneId;
@@ -120,9 +120,9 @@ export interface TrafficMonitorDraft extends TrafficMonitor {
   warningTrigger: TrafficMonitorTrigger;
   /** Speaker playback trigger condition (defaults to {@link TrafficMonitorTrigger.Disabled}). */
   speakerTrigger: TrafficMonitorTrigger;
-  /** Indicator palette color index in `0..255` (see {@link StandardPaletteColor}; defaults to `113`). */
+  /** Indicator palette color index in `0..255` (defaults to `113`). */
   passColor: number;
-  /** Indicator palette color index in `0..255` (see {@link StandardPaletteColor}; defaults to `13`). */
+  /** Indicator palette color index in `0..255` (defaults to `13`). */
   failColor: number;
   /** Speaker tone identifier (defaults to {@link ToneId.Alarm1}). */
   toneId: ToneId;

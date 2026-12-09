@@ -114,18 +114,18 @@ export type {
 export { decodeFactory, encodeFactory } from "./codec.js";
 export { FactoryError, FactoryErrorCode } from "./error.js";
 export {
-  Factory,
+  createFactory,
+  type Factory,
   type FactoryColumns,
   type FactoryDraft,
+  type FactoryFloat32Column,
+  type FactoryInt32Column,
   type FactoryPatch,
-  type ReadonlyFloat32Column,
-  type ReadonlyInt32Column,
-  type ReadonlyUint8Column,
-  type ReadonlyUint16Column,
+  type FactoryUint8Column,
+  type FactoryUint16Column,
 } from "./factory.js";
 export type { Box3, CubicBezier3, Pose, Quaternion, Vector3 } from "./geometry.js";
 export { ItemId } from "./items.js";
-export { StandardPaletteColor } from "./palette.js";
 export { RecipeId } from "./recipes.js";
 export { SignalIconId } from "./signal-icons.js";
 export { ToneId } from "./tones.js";
