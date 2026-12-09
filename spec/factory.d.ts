@@ -151,7 +151,7 @@ export interface FactoryPatch {
  * All graph operations (adding/removing buildings, connecting/disconnecting cargo edges, and
  * stacking/unstacking buildings) and per-building property edits through `*Draft` handles apply
  * atomically when the {@link Factory.edit} callback returns, or roll back completely if it throws.
- * Mutating through a closed draft or draft handle throws {@link CoreError} with code `"DRAFT_CLOSED"`.
+ * Mutating through a closed draft or draft handle throws {@link FactoryError} with code `"DRAFT_CLOSED"`.
  */
 export interface FactoryDraft {
   /** Active buildings currently owned by the factory in dense slot order. */
@@ -207,7 +207,7 @@ export interface FactoryDraft {
   /**
    * Removes an active building from this factory.
    *
-   * Throws {@link CoreError} (`INVALID_STATE`) if the building still has explicit connections or
+   * Throws {@link FactoryError} (`INVALID_STATE`) if the building still has explicit connections or
    * stacking links. Derived relations (belt addons, power grid links) are cleared automatically.
    *
    * @param building - Building handle or stable `buildingId` to remove.
@@ -306,7 +306,7 @@ export declare class Factory {
    *
    * @param fn - Synchronous editing callback receiving the mutable {@link FactoryDraft}.
    * @returns Incremental inverse {@link FactoryPatch} reverting this edit, or `undefined` when unchanged.
-   * @throws {@link CoreError} (`EDIT_ACTIVE`) on re-entrant nested calls.
+   * @throws {@link FactoryError} (`EDIT_ACTIVE`) on re-entrant nested calls.
    */
   edit(fn: (draft: FactoryDraft) => void): FactoryPatch | undefined;
 
@@ -318,7 +318,7 @@ export declare class Factory {
    *
    * @param patch - Incremental patch matching this factory's current state revision.
    * @returns Incremental inverse patch reversing the applied changes.
-   * @throws {@link CoreError} (`EDIT_ACTIVE` | `INVALID_PATCH`) if an edit is active or the patch does not match this factory's current state.
+   * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_PATCH`) if an edit is active or the patch does not match this factory's current state.
    */
   apply(patch: FactoryPatch): FactoryPatch;
 

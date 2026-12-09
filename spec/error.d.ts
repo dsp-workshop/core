@@ -1,5 +1,5 @@
-/** Machine-readable error classification codes thrown via {@link CoreError}. */
-export declare const CoreErrorCode: {
+/** Machine-readable error classification codes thrown via {@link FactoryError}. */
+export declare const FactoryErrorCode: {
   readonly BUILDING_REMOVED: "BUILDING_REMOVED";
   readonly INVALID_ARGUMENT: "INVALID_ARGUMENT";
   readonly INVALID_STATE: "INVALID_STATE";
@@ -12,23 +12,23 @@ export declare const CoreErrorCode: {
   readonly DRAFT_CLOSED: "DRAFT_CLOSED";
 };
 
-/** Union of valid {@link CoreErrorCode} values. */
-export type CoreErrorCode = (typeof CoreErrorCode)[keyof typeof CoreErrorCode];
+/** Union of valid {@link FactoryErrorCode} values. */
+export type FactoryErrorCode = (typeof FactoryErrorCode)[keyof typeof FactoryErrorCode];
 
 /**
  * Structured error thrown by factory operations, building validation, blueprint projection,
  * and binary serialization.
  */
-export declare class CoreError extends Error {
+export declare class FactoryError extends Error {
   /** Machine-readable classification of the failure. */
-  readonly code: CoreErrorCode;
+  readonly code: FactoryErrorCode;
 
   /**
-   * Creates a {@link CoreError} with a structured classification code.
+   * Creates a {@link FactoryError} with a structured classification code.
    *
    * @param code - Structured error classification.
    * @param message - Human-readable diagnostic description.
    * @param options - Optional standard error options (such as `cause`).
    */
-  constructor(code: CoreErrorCode, message: string, options?: ErrorOptions);
+  constructor(code: FactoryErrorCode, message: string, options?: ErrorOptions);
 }

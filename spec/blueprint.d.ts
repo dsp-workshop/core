@@ -38,7 +38,7 @@ export interface BlueprintExportOptions {
  * @param factory - Source factory to project.
  * @param options - Optional blueprint header metadata overrides.
  * @returns Validated {@link Blueprint} object.
- * @throws {@link CoreError} (`INVALID_BLUEPRINT`) if factory state cannot be represented cleanly in a blueprint.
+ * @throws {@link FactoryError} (`INVALID_BLUEPRINT`) if factory state cannot be represented cleanly in a blueprint.
  */
 export declare function factoryToBlueprint(
   factory: Factory,
@@ -49,10 +49,10 @@ export declare function factoryToBlueprint(
  * Projects a decoded native DSP {@link Blueprint} into a new {@link Factory}.
  *
  * Strictly rejects any unsupported or unknown building item ID (such as logistics stations,
- * generators, miners, turrets, signal towers, or battlefield analysis bases) with {@link CoreError}.
+ * generators, miners, turrets, signal towers, or battlefield analysis bases) with {@link FactoryError}.
  *
  * @param blueprint - Decoded native blueprint structure.
  * @returns New {@link Factory} populated with all projected buildings, connections, stacks, and settings.
- * @throws {@link CoreError} (`UNSUPPORTED_BUILDING` | `INVALID_BLUEPRINT`) on unsupported buildings or invalid blueprint geometry/settings.
+ * @throws {@link FactoryError} (`UNSUPPORTED_BUILDING` | `INVALID_BLUEPRINT`) on unsupported buildings or invalid blueprint geometry/settings.
  */
 export declare function blueprintToFactory(blueprint: Blueprint): Factory;

@@ -112,7 +112,7 @@ export type {
   WirelessPowerTowerAddOptions,
 } from "./buildings/wireless-power-tower.js";
 export { decodeFactory, encodeFactory } from "./codec.js";
-export { CoreError, CoreErrorCode } from "./error.js";
+export { FactoryError, FactoryErrorCode } from "./error.js";
 export {
   Factory,
   type FactoryColumns,

@@ -13,6 +13,6 @@ export declare function encodeFactory(factory: Factory): Uint8Array;
  *
  * @param bytes - Raw v1 binary bytes.
  * @returns Restored {@link Factory} instance.
- * @throws {@link CoreError} (`INVALID_BYTES`) if header, version, counts, references, or CRC32 are invalid.
+ * @throws {@link FactoryError} (`INVALID_BYTES`) if header, version, counts, references, or CRC32 are invalid.
  */
 export declare function decodeFactory(bytes: Uint8Array): Factory;

@@ -42,7 +42,7 @@ export interface ConveyorBeltPath {
    * Computes and returns the cargo step pose at `index` without materializing the full `steps` array.
    *
    * @param index - Zero-based step index in `0..stepCount - 1`.
-   * @throws {@link CoreError} (`OUT_OF_RANGE`) when `index` is outside `[0, stepCount - 1]`.
+   * @throws {@link FactoryError} (`OUT_OF_RANGE`) when `index` is outside `[0, stepCount - 1]`.
    */
   stepAt(index: number): Pose;
 }

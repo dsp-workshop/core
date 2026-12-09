@@ -66,7 +66,7 @@ export type BuildingKind = (typeof BuildingKind)[keyof typeof BuildingKind];
  *
  * Handles are bound to a stable integer `id`. Immutable identity fields (`isRemoved`, `id`, and
  * `kind`) remain safely readable after the building is removed or rolled back; accessing any other
- * property throws {@link CoreError} with code `"BUILDING_REMOVED"`.
+ * property throws {@link FactoryError} with code `"BUILDING_REMOVED"`.
  */
 export interface Building {
   /** Whether this building handle has been removed from its factory or rolled back by an edit. */
