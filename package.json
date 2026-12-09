@@ -25,7 +25,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "codegen": "node ./tools/codegen/generate.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit && tsc -p tools/codegen/tsconfig.json --noEmit",
     "lint": "biome check .",
     "format": "biome format --write .",
     "check:spec": "node ./scripts/check-spec.mjs",

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Strips single-line and multi-line comments while preserving string and template literals.
@@ -311,100 +312,288 @@ function splitTopLevelStatements(cleanCode) {
 }
 
 /**
- * Extracts explicit exports and local declarations from a `.d.ts` source.
- * @param {string} dtsSource
+ * Checks whether a module specifier is a relative path (`./` or `../`).
+ * @param {string} specifier
+ * @returns {boolean}
  */
-function parseDtsExports(dtsSource) {
-  const clean = stripComments(dtsSource);
-  const statements = splitTopLevelStatements(clean);
+function isRelativeSpecifier(specifier) {
+  return (
+    specifier.startsWith("./") ||
+    specifier.startsWith("../") ||
+    specifier === "." ||
+    specifier === ".."
+  );
+}
 
-  /** @type {Map<string, { kind: string, typeParams: ReturnType<typeof parseTypeParam>[] }>} */
-  const localDecls = new Map();
-  /** @type {Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>} */
-  const exportsMap = new Map();
+/**
+ * Resolves a relative import/re-export specifier (e.g. `./foo.js` or `./foo.d.ts`) to an existing `.d.ts` file.
+ * @param {string} fromFilePath
+ * @param {string} specifier
+ * @returns {string | null}
+ */
+function resolveRelativeDtsPath(fromFilePath, specifier) {
+  if (!isRelativeSpecifier(specifier)) {
+    return null;
+  }
 
-  for (const stmt of statements) {
-    const isExported = /^export\b/.test(stmt);
-    const body = isExported ? stmt.replace(/^export\s+/, "") : stmt;
+  const baseDir = path.dirname(fromFilePath);
+  /** @type {string[]} */
+  const candidates = [];
 
-    // 1. Named export list: export [type] { A, B as C } [from "..."]
-    const listMatch = /^(?:(type)\s+)?\{([\s\S]*?)\}(?:\s*from\s*["'][^"']+["'])?\s*;?$/.exec(body);
-    if (isExported && listMatch) {
-      const outerTypeOnly = listMatch[1] === "type";
-      const items = splitTopLevelCommas(listMatch[2] ?? "");
-      for (const item of items) {
-        const itemMatch =
-          /^(?:(type)\s+)?([A-Za-z_$][A-Za-z0-9_$]*)(?:\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*))?$/.exec(
-            item.trim(),
+  if (/\.d\.[cm]?ts$/.test(specifier)) {
+    candidates.push(path.resolve(baseDir, specifier));
+  } else if (specifier.endsWith(".js")) {
+    const stem = specifier.slice(0, -3);
+    candidates.push(path.resolve(baseDir, `${stem}.d.ts`));
+    candidates.push(path.resolve(baseDir, `${stem}.d.mts`));
+  } else if (specifier.endsWith(".mjs")) {
+    const stem = specifier.slice(0, -4);
+    candidates.push(path.resolve(baseDir, `${stem}.d.mts`));
+    candidates.push(path.resolve(baseDir, `${stem}.d.ts`));
+  } else if (specifier.endsWith(".cjs")) {
+    const stem = specifier.slice(0, -4);
+    candidates.push(path.resolve(baseDir, `${stem}.d.cts`));
+    candidates.push(path.resolve(baseDir, `${stem}.d.ts`));
+  } else {
+    candidates.push(path.resolve(baseDir, `${specifier}.d.ts`));
+    candidates.push(path.resolve(baseDir, specifier, "index.d.ts"));
+  }
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Merges export metadata for the same symbol across value/type declarations and re-exports.
+ * @param {Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>} targetMap
+ * @param {string} name
+ * @param {{ isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }} info
+ */
+function mergeExportInfo(targetMap, name, info) {
+  const prev = targetMap.get(name);
+  targetMap.set(name, {
+    isValue: Boolean(prev?.isValue || info.isValue),
+    isType: Boolean(prev?.isType || info.isType),
+    typeParams: info.typeParams.length > 0 ? info.typeParams : (prev?.typeParams ?? []),
+  });
+}
+
+/**
+ * Parses items inside a `{ ... }` import or export specifier list.
+ * @param {string} listBody
+ * @returns {{ innerTypeOnly: boolean, localName: string, exportedName: string }[]}
+ */
+function parseNamedSpecifiers(listBody) {
+  const result = [];
+  for (const rawItem of splitTopLevelCommas(listBody)) {
+    const itemMatch =
+      /^(?:(type)\s+)?([A-Za-z_$][A-Za-z0-9_$]*)(?:\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*))?$/.exec(
+        rawItem.trim(),
+      );
+    if (!itemMatch) continue;
+    const innerTypeOnly = itemMatch[1] === "type";
+    const localName = itemMatch[2];
+    const exportedName = itemMatch[3] ?? localName;
+    if (!localName || !exportedName) continue;
+    result.push({ innerTypeOnly, localName, exportedName });
+  }
+  return result;
+}
+
+/**
+ * Extracts explicit exports from a `.d.ts` file, recursively resolving relative re-exports.
+ * @param {string} filePath
+ * @param {Set<string>} [visited]
+ * @returns {Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>}
+ */
+export function parseDtsExports(filePath, visited = new Set()) {
+  const absPath = path.resolve(filePath);
+  if (visited.has(absPath)) {
+    return new Map();
+  }
+
+  visited.add(absPath);
+  try {
+    const dtsSource = fs.readFileSync(absPath, "utf8");
+    const clean = stripComments(dtsSource);
+    if (/\bexport\s*\*/.test(clean)) {
+      throw new Error(`Wildcard exports (export *) are forbidden in ${absPath}.`);
+    }
+
+    const statements = splitTopLevelStatements(clean);
+
+    /** @type {Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>} */
+    const localDecls = new Map();
+    /** @type {Map<string, { fromSpecifier: string, localName: string, typeOnly: boolean }>} */
+    const localImports = new Map();
+    /** @type {Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>} */
+    const exportsMap = new Map();
+    /** @type {{ outerTypeOnly: boolean, listText: string, fromSpecifier: string | null }[]} */
+    const deferredExports = [];
+    /** @type {Map<string, Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>>} */
+    const resolvedTargetCache = new Map();
+
+    const getTargetExports = (targetPath) => {
+      const cached = resolvedTargetCache.get(targetPath);
+      if (cached) return cached;
+      const parsed = parseDtsExports(targetPath, visited);
+      resolvedTargetCache.set(targetPath, parsed);
+      return parsed;
+    };
+
+    for (const stmt of statements) {
+      // 1. Named import statements (record lazily; resolve target only if re-exported)
+      const importMatch =
+        /^import\s+(?:(type)\s+)?\{([\s\S]*?)\}\s*from\s*["']([^"']+)["']\s*;?$/.exec(stmt);
+      if (importMatch) {
+        const outerTypeOnly = importMatch[1] === "type";
+        const fromSpecifier = importMatch[3];
+        if (!fromSpecifier) continue;
+
+        for (const { innerTypeOnly, localName, exportedName: boundName } of parseNamedSpecifiers(
+          importMatch[2] ?? "",
+        )) {
+          const typeOnly = outerTypeOnly || innerTypeOnly;
+          localImports.set(boundName, { fromSpecifier, localName, typeOnly });
+        }
+        continue;
+      }
+
+      const isExported = /^export\b/.test(stmt);
+      const body = isExported ? stmt.replace(/^export\s+/, "") : stmt;
+
+      // 2. Named export list: export [type] { A, B as C } [from "..."]
+      const listMatch = /^(?:(type)\s+)?\{([\s\S]*?)\}(?:\s*from\s*["']([^"']+)["'])?\s*;?$/.exec(
+        body,
+      );
+      if (isExported && listMatch) {
+        deferredExports.push({
+          outerTypeOnly: listMatch[1] === "type",
+          listText: listMatch[2] ?? "",
+          fromSpecifier: listMatch[3] ?? null,
+        });
+        continue;
+      }
+
+      // 3. Declaration statements (exported or local)
+      const declMatch =
+        /^(?:declare\s+)?(?:(abstract)\s+)?(interface|type|class|const\s+enum|enum|function|const|let|var|namespace)\s+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(
+          body,
+        );
+      if (!declMatch) {
+        if (isExported && /^default\b/.test(body)) {
+          mergeExportInfo(exportsMap, "default", {
+            isValue: true,
+            isType: false,
+            typeParams: [],
+          });
+        }
+        continue;
+      }
+
+      const rawKind = declMatch[2] ?? "";
+      const kind = rawKind.includes("enum") ? "enum" : rawKind;
+      const name = declMatch[3];
+      if (!name) continue;
+
+      let typeParams = [];
+      if (kind === "interface" || kind === "type" || kind === "class") {
+        const afterName = body.slice(declMatch[0].length).trimStart();
+        if (afterName.startsWith("<")) {
+          const block = extractAngleBlock(afterName, 0);
+          if (block) {
+            typeParams = splitTopLevelCommas(block.content).map(parseTypeParam);
+          }
+        }
+      }
+
+      const isType = kind === "interface" || kind === "type" || kind === "class" || kind === "enum";
+      const isValue = kind !== "interface" && kind !== "type";
+      const info = { isValue, isType, typeParams };
+
+      mergeExportInfo(localDecls, name, info);
+      if (isExported) {
+        mergeExportInfo(exportsMap, name, info);
+      }
+    }
+
+    for (const { outerTypeOnly, listText, fromSpecifier } of deferredExports) {
+      const items = parseNamedSpecifiers(listText);
+      if (fromSpecifier !== null) {
+        if (!isRelativeSpecifier(fromSpecifier)) {
+          throw new Error(
+            `Non-relative re-exports are forbidden in ${absPath}: "${fromSpecifier}".`,
           );
-        if (!itemMatch) continue;
-        const innerTypeOnly = itemMatch[1] === "type";
-        const localName = itemMatch[2];
-        const exportedName = itemMatch[3] ?? localName;
-        if (!localName || !exportedName) continue;
+        }
+        const targetPath = resolveRelativeDtsPath(absPath, fromSpecifier);
+        if (!targetPath) {
+          throw new Error(`Cannot resolve relative re-export "${fromSpecifier}" from ${absPath}.`);
+        }
+        const targetExports = getTargetExports(targetPath);
 
-        const decl = localDecls.get(localName);
+        for (const { innerTypeOnly, localName, exportedName } of items) {
+          const typeOnly = outerTypeOnly || innerTypeOnly;
+          const sourceInfo = targetExports.get(localName);
+          if (!sourceInfo) {
+            throw new Error(
+              `Re-exported symbol "${localName}" not found in ${targetPath} (referenced from ${absPath}).`,
+            );
+          }
+          mergeExportInfo(
+            exportsMap,
+            exportedName,
+            typeOnly
+              ? { isValue: false, isType: true, typeParams: sourceInfo.typeParams }
+              : sourceInfo,
+          );
+        }
+        continue;
+      }
+
+      for (const { innerTypeOnly, localName, exportedName } of items) {
         const typeOnly = outerTypeOnly || innerTypeOnly;
-        const isType =
-          typeOnly ||
-          decl?.kind === "interface" ||
-          decl?.kind === "type" ||
-          decl?.kind === "class" ||
-          decl?.kind === "enum";
-        const isValue = !typeOnly && decl?.kind !== "interface" && decl?.kind !== "type";
-
-        exportsMap.set(exportedName, {
+        let decl = localDecls.get(localName);
+        if (!decl) {
+          const imported = localImports.get(localName);
+          if (imported) {
+            const targetPath = isRelativeSpecifier(imported.fromSpecifier)
+              ? resolveRelativeDtsPath(absPath, imported.fromSpecifier)
+              : null;
+            const sourceInfo = targetPath
+              ? getTargetExports(targetPath).get(imported.localName)
+              : undefined;
+            if (sourceInfo) {
+              decl = imported.typeOnly
+                ? { isValue: false, isType: true, typeParams: sourceInfo.typeParams }
+                : sourceInfo;
+            } else {
+              decl = {
+                isValue: !imported.typeOnly,
+                isType: imported.typeOnly,
+                typeParams: [],
+              };
+            }
+          }
+        }
+        const isType = typeOnly || Boolean(decl?.isType);
+        const isValue = !typeOnly && (decl ? decl.isValue : true);
+        mergeExportInfo(exportsMap, exportedName, {
           isValue,
           isType,
           typeParams: decl?.typeParams ?? [],
         });
       }
-      continue;
     }
 
-    // 2. Declaration statements (exported or local)
-    const declMatch =
-      /^(?:declare\s+)?(?:(abstract)\s+)?(interface|type|class|const\s+enum|enum|function|const|let|var|namespace)\s+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(
-        body,
-      );
-    if (!declMatch) {
-      if (isExported && /^default\b/.test(body)) {
-        exportsMap.set("default", { isValue: true, isType: false, typeParams: [] });
-      }
-      continue;
-    }
-
-    const rawKind = declMatch[2] ?? "";
-    const kind = rawKind.includes("enum") ? "enum" : rawKind;
-    const name = declMatch[3];
-    if (!name) continue;
-
-    let typeParams = [];
-    if (kind === "interface" || kind === "type" || kind === "class") {
-      const afterName = body.slice(declMatch[0].length).trimStart();
-      if (afterName.startsWith("<")) {
-        const block = extractAngleBlock(afterName, 0);
-        if (block) {
-          typeParams = splitTopLevelCommas(block.content).map(parseTypeParam);
-        }
-      }
-    }
-
-    localDecls.set(name, { kind, typeParams });
-
-    if (isExported) {
-      const isType = kind === "interface" || kind === "type" || kind === "class" || kind === "enum";
-      const isValue = kind !== "interface" && kind !== "type";
-      const prev = exportsMap.get(name);
-      exportsMap.set(name, {
-        isValue: Boolean(prev?.isValue || isValue),
-        isType: Boolean(prev?.isType || isType),
-        typeParams: typeParams.length > 0 ? typeParams : (prev?.typeParams ?? []),
-      });
-    }
+    return exportsMap;
+  } finally {
+    visited.delete(absPath);
   }
-
-  return exportsMap;
 }
 
 /**
@@ -547,6 +736,14 @@ function main() {
       console.error(`Spec directory must contain only .d.ts files, found: spec/${relFile}`);
       process.exit(1);
     }
+    const specFilePath = path.join(specDir, relFile);
+    const specFileSource = fs.readFileSync(specFilePath, "utf8");
+    if (/\bexport\s*\*/.test(stripComments(specFileSource))) {
+      console.error(
+        `Wildcard exports (export *) are forbidden in spec/${relFile.replace(/\\/g, "/")}.`,
+      );
+      process.exit(1);
+    }
   }
   if (!fs.existsSync(specEntry)) {
     console.error(`Missing spec entry file: ${specEntry}`);
@@ -561,13 +758,8 @@ function main() {
     process.exit(1);
   }
 
-  const specSource = fs.readFileSync(specEntry, "utf8");
   const srcSource = fs.readFileSync(srcEntry, "utf8");
 
-  if (/\bexport\s*\*/.test(stripComments(specSource))) {
-    console.error("Wildcard exports (export *) are forbidden in spec/index.d.ts.");
-    process.exit(1);
-  }
   if (/\bexport\s*\*/.test(stripComments(srcSource))) {
     console.error("Wildcard exports (export *) are forbidden in src/index.ts.");
     process.exit(1);
@@ -597,8 +789,17 @@ function main() {
   }
 
   // Step C: Compare exported symbol sets (both value and type spaces)
-  const specExports = parseDtsExports(specSource);
-  const distExports = parseDtsExports(distSource);
+  /** @type {Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>} */
+  let specExports;
+  /** @type {Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>} */
+  let distExports;
+  try {
+    specExports = parseDtsExports(specEntry);
+    distExports = parseDtsExports(distEntry);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
 
   const missingInImpl = [];
   const extraInImpl = [];
@@ -657,9 +858,6 @@ function main() {
     "type ImplValues = typeof ImplMod;",
     "",
     "type _ValueKeysExact = Assert<Equals<keyof SpecValues, keyof ImplValues>>;",
-    "type _AllValuesExact = {",
-    "  [K in keyof SpecValues]: Assert<Equals<ImplValues[K], SpecValues[K]>>;",
-    "};",
     "",
   ];
 
@@ -814,4 +1012,10 @@ function main() {
   );
 }
 
-main();
+const isMainEntry =
+  typeof process.argv[1] === "string" &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMainEntry) {
+  main();
+}

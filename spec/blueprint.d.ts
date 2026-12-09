@@ -1,0 +1,58 @@
+import type { Blueprint, BlueprintLayout } from "@dspws/blueprint";
+import type { Factory } from "./factory.js";
+import type { SignalIconId } from "./signal-icons.js";
+
+/** Optional metadata overrides when converting a {@link Factory} via {@link factoryToBlueprint}. */
+export interface BlueprintExportOptions {
+  /** Short blueprint title. */
+  readonly shortDesc?: string;
+  /** Multi-line blueprint description. */
+  readonly desc?: string;
+  /** Blueprint author name. */
+  readonly author?: string;
+  /** Custom version tag. */
+  readonly customVersion?: string;
+  /** Serialized external metadata fields. */
+  readonly externalFields?: string;
+  /** Icon layout preset. */
+  readonly layout?: BlueprintLayout;
+  /** Primary blueprint icon identifier. */
+  readonly icon0?: SignalIconId;
+  /** Secondary blueprint icon identifier. */
+  readonly icon1?: SignalIconId;
+  /** Tertiary blueprint icon identifier. */
+  readonly icon2?: SignalIconId;
+  /** Fourth blueprint icon identifier. */
+  readonly icon3?: SignalIconId;
+  /** Fifth blueprint icon identifier. */
+  readonly icon4?: SignalIconId;
+  /** Creation timestamp in .NET `DateTime.Ticks`. */
+  readonly timeTicks?: bigint;
+}
+
+/**
+ * Projects a {@link Factory} into a native DSP {@link Blueprint} structure.
+ *
+ * Automatically shifts negative or out-of-bounds areas and validates shifted connection and stack geometry.
+ *
+ * @param factory - Source factory to project.
+ * @param options - Optional blueprint header metadata overrides.
+ * @returns Validated {@link Blueprint} object.
+ * @throws {@link CoreError} (`INVALID_BLUEPRINT`) if factory state cannot be represented cleanly in a blueprint.
+ */
+export declare function factoryToBlueprint(
+  factory: Factory,
+  options?: BlueprintExportOptions,
+): Blueprint;
+
+/**
+ * Projects a decoded native DSP {@link Blueprint} into a new {@link Factory}.
+ *
+ * Strictly rejects any unsupported or unknown building item ID (such as logistics stations,
+ * generators, miners, turrets, signal towers, or battlefield analysis bases) with {@link CoreError}.
+ *
+ * @param blueprint - Decoded native blueprint structure.
+ * @returns New {@link Factory} populated with all projected buildings, connections, stacks, and settings.
+ * @throws {@link CoreError} (`UNSUPPORTED_BUILDING` | `INVALID_BLUEPRINT`) on unsupported buildings or invalid blueprint geometry/settings.
+ */
+export declare function blueprintToFactory(blueprint: Blueprint): Factory;
