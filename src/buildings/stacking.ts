@@ -1,0 +1,98 @@
+import type { EditSession } from "../engine/edit-patch.js";
+import { FactoryError, FactoryErrorCode } from "../engine/error.js";
+import { type FactoryStore, KIND_CODE, requireSlot } from "../engine/factory-store.js";
+import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
+import {
+  toGrid,
+  toMetres,
+  transformVec3ByQuat,
+  type Vector3,
+  vec3LengthSq,
+  vec3Sub,
+  yawQuaternion,
+} from "../math/vec3.js";
+
+const STACK_POS_TOLERANCE_SQ = Math.fround(1e-8);
+const STACK_YAW_TOLERANCE_DEG = Math.fround(1e-4);
+
+function readSlotPos(store: FactoryStore, slot: number): Vector3 {
+  return {
+    x: store.posX[slot] ?? 0,
+    y: store.posY[slot] ?? 0,
+    z: store.posZ[slot] ?? 0,
+  };
+}
+
+function yawDeltaDegrees(upperYaw: number, lowerYaw: number): number {
+  let delta = Math.fround((upperYaw - lowerYaw) % 360);
+  if (delta > 180) {
+    delta -= 360;
+  } else if (delta < -180) {
+    delta += 360;
+  }
+  return Math.abs(delta);
+}
+
+/** Validates stacking pair geometry, yaw alignment, and delegates structural stacking to `session`. */
+export function stackBuildings(session: EditSession, topId: number, bottomId: number): void {
+  session.assertOpen();
+  const store = session.store;
+  const topSlot = requireSlot(store, topId);
+  const bottomSlot = requireSlot(store, bottomId);
+
+  if (topSlot === bottomSlot) {
+    throw new FactoryError(FactoryErrorCode.INVALID_STATE, "A building cannot stack onto itself.");
+  }
+  if (store.stackBottomSlot[topSlot] === bottomSlot) {
+    return;
+  }
+
+  const topKind = store.kind[topSlot] ?? 0;
+  const bottomKind = store.kind[bottomSlot] ?? 0;
+  const bottomSpec = BUILDING_SPECS[(store.itemId[bottomSlot] ?? 0) as BuildingItemId];
+  const isSplitterPair = topKind === KIND_CODE.Splitter && bottomKind === KIND_CODE.Splitter;
+  const isSupportedPair =
+    isSplitterPair ||
+    (topKind === KIND_CODE.Lab && bottomKind === KIND_CODE.Lab) ||
+    (topKind === KIND_CODE.DepotMkI &&
+      (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)) ||
+    (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) ||
+    (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank);
+
+  if (!isSupportedPair) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Incompatible building kinds for vertical stacking.",
+    );
+  }
+
+  const bottomYaw = store.yaw[bottomSlot] ?? 0;
+  const topYaw = store.yaw[topSlot] ?? 0;
+  if (!isSplitterPair && yawDeltaDegrees(topYaw, bottomYaw) > STACK_YAW_TOLERANCE_DEG) {
+    throw new FactoryError(
+      FactoryErrorCode.OUT_OF_RANGE,
+      "Stacked building yaw must match the underlying building.",
+    );
+  }
+
+  const joint = toGrid(transformVec3ByQuat(bottomSpec.lapJoint, yawQuaternion(bottomYaw)));
+  const delta = vec3Sub(
+    vec3Sub(readSlotPos(store, topSlot), readSlotPos(store, bottomSlot)),
+    joint,
+  );
+  if (vec3LengthSq(toMetres(delta)) > STACK_POS_TOLERANCE_SQ) {
+    throw new FactoryError(
+      FactoryErrorCode.OUT_OF_RANGE,
+      "Upper building is outside the native stacking joint position tolerance.",
+    );
+  }
+
+  session.stack(topId, bottomId);
+}
+
+/** Detaches `topId` from its underlying stacked building (no-op if unstacked). */
+export function unstackBuilding(session: EditSession, topId: number): void {
+  session.assertOpen();
+  requireSlot(session.store, topId);
+  session.unstack(topId);
+}

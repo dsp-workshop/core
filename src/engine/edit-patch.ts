@@ -1330,6 +1330,9 @@ export class EditSession {
       preferred = fromIndex;
     }
 
+    if (splitterSnapshot !== null) {
+      this.undoOps.push(splitterSnapshot);
+    }
     this.undoOps.push({
       op: "connectEdge",
       edgeKind,
@@ -1340,9 +1343,6 @@ export class EditSession {
       offset,
       preferredBeltEndpoint: preferred,
     });
-    if (splitterSnapshot !== null) {
-      this.undoOps.push(splitterSnapshot);
-    }
     if (yawChanged) {
       this.dirtyGeometry = true;
     }

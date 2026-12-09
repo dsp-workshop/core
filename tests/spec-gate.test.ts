@@ -2,7 +2,23 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { getCoreMetadata, PACKAGE_NAME, PACKAGE_VERSION } from "@dspws/core";
+import { BlueprintLayout } from "@dspws/blueprint";
+import {
+  BuildingKind,
+  blueprintToFactory,
+  createFactory,
+  decodeFactory,
+  encodeFactory,
+  FactoryError,
+  FactoryErrorCode,
+  factoryToBlueprint,
+  ItemId,
+  RecipeId,
+  SignalIconId,
+  SplitterLayout,
+  ToneId,
+  TrafficMonitorComparison,
+} from "@dspws/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
@@ -33,10 +49,9 @@ function createTempPackageCopy(): string {
       path.join(workspaceBlueprint, "package.json"),
       path.join(tmpDepDir, "package.json"),
     );
-    fs.copyFileSync(
-      path.join(workspaceBlueprint, "spec", "index.d.ts"),
-      path.join(tmpDepDir, "dist", "index.d.ts"),
-    );
+    fs.cpSync(path.join(workspaceBlueprint, "spec"), path.join(tmpDepDir, "dist"), {
+      recursive: true,
+    });
   }
 
   return tmpDir;
@@ -58,18 +73,55 @@ afterEach(() => {
   }
 });
 
-describe("@dspws/core metadata", () => {
-  it("resolves @dspws/blueprint public contract", () => {
-    expect(PACKAGE_NAME).toBe("@dspws/core");
-    expect(PACKAGE_VERSION).toBe("0.1.0");
-    expect(getCoreMetadata()).toEqual({
-      name: "@dspws/core",
-      version: "0.1.0",
-      blueprint: {
-        name: "@dspws/blueprint",
-        version: "0.1.0",
-      },
-    });
+describe("@dspws/core public contract", () => {
+  it("exposes factory runtime primitives, enums, catalogs, and binary codec", () => {
+    const factory = createFactory();
+    expect(factory.buildings).toEqual([]);
+    expect(factory.columns.count).toBe(0);
+    expect(BuildingKind.ConveyorBelt).toBe("ConveyorBelt");
+    expect(FactoryErrorCode.DRAFT_CLOSED).toBe("DRAFT_CLOSED");
+    expect(ItemId.ConveyorBeltMkI).toBe(2001);
+    expect(RecipeId.Gear).toBe(5);
+    expect(SignalIconId.Signal402).toBe(402);
+    expect(ToneId.Alarm1).toBe(20);
+    expect(SplitterLayout.A).toBe(0);
+    expect(TrafficMonitorComparison.LessThan).toBe(5);
+
+    const bytes = encodeFactory(factory);
+    const decoded = decodeFactory(bytes);
+    expect(decoded.buildings).toEqual([]);
+  });
+
+  it("exposes blueprint seam functions rejecting uninitialized projection consistently", () => {
+    const factory = createFactory();
+    expect(() => factoryToBlueprint(factory)).toThrowError(FactoryError);
+    try {
+      factoryToBlueprint(factory);
+    } catch (err) {
+      expect((err as FactoryError).code).toBe(FactoryErrorCode.UNSUPPORTED_BUILDING);
+    }
+
+    const emptyBp = {
+      layout: BlueprintLayout.OneIcon,
+      icon0: 0,
+      icon1: 0,
+      icon2: 0,
+      icon3: 0,
+      icon4: 0,
+      timeTicks: 0n,
+      gameVersion: "0.10.35.29659",
+      shortDesc: "",
+      desc: "",
+      cursorOffsetX: 0,
+      cursorOffsetY: 0,
+      cursorTargetArea: 0,
+      dragBoxSizeX: 1,
+      dragBoxSizeY: 1,
+      primaryAreaIdx: 0,
+      areas: [],
+      buildings: [],
+    };
+    expect(() => blueprintToFactory(emptyBp)).toThrowError(FactoryError);
   });
 
   it("declares @dspws/blueprint as its sole workspace dependency", () => {
@@ -93,15 +145,13 @@ describe("core spec gate", () => {
   it("rejects missing type exports in implementation", () => {
     const tmpDir = createTempPackageCopy();
     const srcPath = path.join(tmpDir, "src", "index.ts");
-    const updated = fs
-      .readFileSync(srcPath, "utf8")
-      .replace("export interface CoreMetadata {", "interface CoreMetadata {");
+    const updated = fs.readFileSync(srcPath, "utf8").replace("  type Factory,\n", "");
     fs.writeFileSync(srcPath, updated, "utf8");
 
     const result = runCheckSpec(tmpDir);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("Missing in implementation");
-    expect(result.stderr).toContain("CoreMetadata");
+    expect(result.stderr).toContain("Factory");
   });
 
   it("rejects extra exports in implementation", () => {
@@ -115,14 +165,14 @@ describe("core spec gate", () => {
     expect(result.stderr).toContain("EXTRA_FLAG");
   });
 
-  it("rejects signature drift on getCoreMetadata", () => {
+  it("rejects signature drift on createFactory", () => {
     const tmpDir = createTempPackageCopy();
     const srcPath = path.join(tmpDir, "src", "index.ts");
     const updated = fs
       .readFileSync(srcPath, "utf8")
       .replace(
-        "export function getCoreMetadata(): CoreMetadata {",
-        'export function getCoreMetadata(): CoreMetadata & { readonly name: "@dspws/core" } {',
+        "export function createFactory(): Factory {\n  return createFactoryImpl();\n}",
+        "export function createFactory(extra?: number): Factory {\n  void extra;\n  return createFactoryImpl();\n}",
       );
     fs.writeFileSync(srcPath, updated, "utf8");
 
