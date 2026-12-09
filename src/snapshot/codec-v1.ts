@@ -1,0 +1,1042 @@
+import { FactoryError, FactoryErrorCode } from "../engine/error.js";
+import {
+  BUILDING_FLAGS,
+  type BuildingSnapshot,
+  connectEdgeDirect,
+  createFactoryStore,
+  type EdgeKind,
+  ensureBeltPoolEntry,
+  type FactoryStore,
+  isValidItemId,
+  isValidRecipeForKind,
+  isValidSignalIconId,
+  isValidToneId,
+  KIND_CODE,
+  KIND_TO_CODE,
+  type KindCode,
+  PORT_DIR,
+  recomputeBeltDerivedState,
+  restoreBuildingSnapshotAtSlot,
+  setDerivedAddonBeltLink,
+  slotOf,
+} from "../engine/factory-store.js";
+import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
+import { crc32 } from "../math/crc32.js";
+import { GRID_METRES, LAYER_METRES, validateQuat } from "../math/vec3.js";
+
+const MAGIC_0 = 0x44; // 'D'
+const MAGIC_1 = 0x53; // 'S'
+const MAGIC_2 = 0x50; // 'P'
+const MAGIC_3 = 0x57; // 'W'
+const FORMAT_VERSION = 1;
+const FORMAT_FLAGS = 0;
+
+const HEADER_BYTES = 56;
+const DENSE_BYTES_PER_BUILDING = 59;
+const EDGE_BYTES = 12;
+const BELT_SIGNAL_BYTES = 10;
+const SORTER_BYTES = 37;
+const SPLITTER_BYTES = 10;
+const LAB_BYTES = 4;
+const MONITOR_BYTES = 38;
+const SPRAY_COATER_BYTES = 12;
+const DEPOT_MIN_BYTES = 6 + 30 * 2;
+const TANK_BYTES = 4;
+const CRC_BYTES = 4;
+
+const MAX_MONITOR_CARGO_BYTES = 120 * 60 * 10;
+const MIN_PERIOD_TICKS = 60;
+const MAX_PERIOD_TICKS = 3600;
+const MAX_FALLOFF_TENTHS = 4000;
+
+function invalidBytes(message: string): FactoryError {
+  return new FactoryError(FactoryErrorCode.INVALID_BYTES, message);
+}
+
+function isFiniteF32(v: number): boolean {
+  return Number.isFinite(v) && Number.isFinite(Math.fround(v));
+}
+
+function isFinitePosition(x: number, y: number, z: number): boolean {
+  if (!isFiniteF32(x) || !isFiniteF32(y) || !isFiniteF32(z)) {
+    return false;
+  }
+  return (
+    Number.isFinite(Math.fround(x * GRID_METRES)) &&
+    Number.isFinite(Math.fround(z * LAYER_METRES)) &&
+    Number.isFinite(Math.fround(y * GRID_METRES))
+  );
+}
+
+/**
+ * Encodes a {@link FactoryStore} into a self-contained uncompressed v1 binary snapshot (`"DSPW"` + CRC32).
+ */
+export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
+  const count = store.count;
+  const edgeCount = store.edgeCount;
+
+  // Count belts with an active signal
+  let beltSignalCount = 0;
+  for (let i = 0; i < store.beltPool.count; i += 1) {
+    if ((store.beltPool.signalIconId[i] ?? 0) > 0) {
+      beltSignalCount += 1;
+    }
+  }
+
+  const sorterCount = store.sorterPool.count;
+  const splitterCount = store.splitterPool.count;
+  const labCount = store.labPool.count;
+  const monitorCount = store.monitorPool.count;
+  const sprayCoaterCount = store.sprayCoaterPool.count;
+  const depotCount = store.depotPool.count;
+  const tankCount = store.tankPool.count;
+
+  let depotBytes = 0;
+  for (let i = 0; i < depotCount; i += 1) {
+    const cells = store.depotPool.cellCount[i] ?? 30;
+    depotBytes += 6 + cells * 2;
+  }
+
+  const totalBytes =
+    HEADER_BYTES +
+    count * DENSE_BYTES_PER_BUILDING +
+    edgeCount * EDGE_BYTES +
+    beltSignalCount * BELT_SIGNAL_BYTES +
+    sorterCount * SORTER_BYTES +
+    splitterCount * SPLITTER_BYTES +
+    labCount * LAB_BYTES +
+    monitorCount * MONITOR_BYTES +
+    sprayCoaterCount * SPRAY_COATER_BYTES +
+    depotBytes +
+    tankCount * TANK_BYTES +
+    CRC_BYTES;
+
+  const out = new Uint8Array(totalBytes);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+
+  // Header
+  out[0] = MAGIC_0;
+  out[1] = MAGIC_1;
+  out[2] = MAGIC_2;
+  out[3] = MAGIC_3;
+  view.setUint32(4, FORMAT_VERSION, true);
+  view.setUint32(8, FORMAT_FLAGS, true);
+  view.setUint32(12, count >>> 0, true);
+  view.setUint32(16, store.nextId >>> 0, true);
+  view.setUint32(20, edgeCount >>> 0, true);
+  view.setUint32(24, beltSignalCount >>> 0, true);
+  view.setUint32(28, sorterCount >>> 0, true);
+  view.setUint32(32, splitterCount >>> 0, true);
+  view.setUint32(36, labCount >>> 0, true);
+  view.setUint32(40, monitorCount >>> 0, true);
+  view.setUint32(44, sprayCoaterCount >>> 0, true);
+  view.setUint32(48, depotCount >>> 0, true);
+  view.setUint32(52, tankCount >>> 0, true);
+
+  let pos = HEADER_BYTES;
+
+  // Dense SoA columns block
+  for (let i = 0; i < count; i += 1) {
+    view.setInt32(pos, store.buildingId[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setUint16(pos, store.itemId[i] ?? 0, true);
+    pos += 2;
+  }
+  for (let i = 0; i < count; i += 1) {
+    out[pos] = store.variant[i] ?? 0;
+    pos += 1;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setFloat32(pos, store.posX[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setFloat32(pos, store.posY[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setFloat32(pos, store.posZ[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setFloat32(pos, store.endPosX[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setFloat32(pos, store.endPosY[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setFloat32(pos, store.endPosZ[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setFloat32(pos, store.yaw[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setFloat32(pos, store.tilt[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setFloat32(pos, store.beltExplicitYaw[i] ?? Number.NaN, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setUint32(pos, store.flags[i] ?? 0, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setUint16(pos, store.recipeId[i] ?? 0, true);
+    pos += 2;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setUint16(pos, store.filterId[i] ?? 0, true);
+    pos += 2;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setInt32(pos, store.stackBottomSlot[i] ?? -1, true);
+    pos += 4;
+  }
+  for (let i = 0; i < count; i += 1) {
+    view.setInt32(pos, store.stackTopSlot[i] ?? -1, true);
+    pos += 4;
+  }
+
+  // Explicit connections block
+  for (let e = 0; e < edgeCount; e += 1) {
+    out[pos] = store.edgeKind[e] ?? 0;
+    out[pos + 1] = store.edgeFromIndex[e] ?? 0;
+    out[pos + 2] = store.edgeToIndex[e] ?? 0;
+    view.setInt8(pos + 3, store.edgeOffset[e] ?? 0);
+    view.setUint32(pos + 4, (store.edgeFromSlot[e] ?? 0) >>> 0, true);
+    view.setUint32(pos + 8, (store.edgeToSlot[e] ?? 0) >>> 0, true);
+    pos += EDGE_BYTES;
+  }
+
+  // Belt signals block
+  for (let i = 0; i < store.beltPool.count; i += 1) {
+    const iconId = store.beltPool.signalIconId[i] ?? 0;
+    if (iconId === 0) continue;
+    view.setUint32(pos, (store.beltPool.ownerSlot[i] ?? 0) >>> 0, true);
+    view.setUint16(pos + 4, iconId, true);
+    view.setFloat32(pos + 6, store.beltPool.signalNumber[i] ?? 0, true);
+    pos += BELT_SIGNAL_BYTES;
+  }
+
+  // Sorters block
+  const sp = store.sorterPool;
+  for (let i = 0; i < sorterCount; i += 1) {
+    view.setUint32(pos, (sp.ownerSlot[i] ?? 0) >>> 0, true);
+    view.setFloat32(pos + 4, sp.inRotX[i] ?? 0, true);
+    view.setFloat32(pos + 8, sp.inRotY[i] ?? 0, true);
+    view.setFloat32(pos + 12, sp.inRotZ[i] ?? 0, true);
+    view.setFloat32(pos + 16, sp.inRotW[i] ?? 1, true);
+    view.setFloat32(pos + 20, sp.outRotX[i] ?? 0, true);
+    view.setFloat32(pos + 24, sp.outRotY[i] ?? 0, true);
+    view.setFloat32(pos + 28, sp.outRotZ[i] ?? 0, true);
+    view.setFloat32(pos + 32, sp.outRotW[i] ?? 1, true);
+    out[pos + 36] = sp.nativeSpan[i] ?? 0;
+    pos += SORTER_BYTES;
+  }
+
+  // Splitters block
+  const spp = store.splitterPool;
+  for (let i = 0; i < splitterCount; i += 1) {
+    view.setUint32(pos, (spp.ownerSlot[i] ?? 0) >>> 0, true);
+    view.setInt8(pos + 4, spp.priorityInputPort[i] ?? -1);
+    view.setInt8(pos + 5, spp.priorityOutputPort[i] ?? -1);
+    out[pos + 6] = spp.priorityPresets[i] ?? 0;
+    out[pos + 7] = 0;
+    view.setUint16(pos + 8, spp.priorityFilterPresetId[i] ?? 0, true);
+    pos += SPLITTER_BYTES;
+  }
+
+  // Labs block
+  for (let i = 0; i < labCount; i += 1) {
+    view.setUint32(pos, (store.labPool.ownerSlot[i] ?? 0) >>> 0, true);
+    pos += LAB_BYTES;
+  }
+
+  // TrafficMonitors block
+  const mp = store.monitorPool;
+  for (let i = 0; i < monitorCount; i += 1) {
+    view.setUint32(pos, (mp.ownerSlot[i] ?? 0) >>> 0, true);
+    view.setInt32(pos + 4, mp.targetBeltSlot[i] ?? -1, true);
+    view.setInt8(pos + 8, mp.offset[i] ?? 0);
+    out[pos + 9] = mp.comparison[i] ?? 5;
+    out[pos + 10] = mp.warningTrigger[i] ?? 0;
+    out[pos + 11] = mp.speakerTrigger[i] ?? 0;
+    out[pos + 12] = mp.passColor[i] ?? 113;
+    out[pos + 13] = mp.failColor[i] ?? 13;
+    out[pos + 14] = mp.toneId[i] ?? 20;
+    out[pos + 15] = mp.volume[i] ?? 80;
+    out[pos + 16] = mp.soundPitch[i] ?? 35;
+    out[pos + 17] = mp.repeatSound[i] ?? 1;
+    out[pos + 18] = mp.sandboxMode[i] ?? 0;
+    out[pos + 19] = 0;
+    view.setUint16(pos + 20, mp.periodTicks[i] ?? 360, true);
+    view.setUint16(pos + 22, mp.warningIconId[i] ?? 402, true);
+    view.setUint16(pos + 24, mp.innerFalloff[i] ?? 240, true);
+    view.setUint16(pos + 26, mp.outerFalloff[i] ?? 720, true);
+    view.setUint16(pos + 28, mp.digitalSignalChannel[i] ?? 0, true);
+    view.setInt32(pos + 30, mp.targetCargoBytes[i] ?? 0, true);
+    view.setInt32(pos + 34, mp.soundLength[i] ?? 40000, true);
+    pos += MONITOR_BYTES;
+  }
+
+  // SprayCoaters block
+  const scp = store.sprayCoaterPool;
+  for (let i = 0; i < sprayCoaterCount; i += 1) {
+    view.setUint32(pos, (scp.ownerSlot[i] ?? 0) >>> 0, true);
+    view.setInt32(pos + 4, scp.cargoBeltSlot[i] ?? -1, true);
+    view.setInt32(pos + 8, scp.proliferatorBeltSlot[i] ?? -1, true);
+    pos += SPRAY_COATER_BYTES;
+  }
+
+  // Depots block
+  const dp = store.depotPool;
+  for (let i = 0; i < depotCount; i += 1) {
+    const cells = dp.cellCount[i] ?? 30;
+    view.setUint32(pos, (dp.ownerSlot[i] ?? 0) >>> 0, true);
+    out[pos + 4] = dp.bannedCount[i] ?? 0;
+    out[pos + 5] = cells;
+    pos += 6;
+    const base60 = i * 60;
+    for (let c = 0; c < cells; c += 1) {
+      view.setUint16(pos, dp.cellFilters[base60 + c] ?? 0, true);
+      pos += 2;
+    }
+  }
+
+  // StorageTanks block
+  for (let i = 0; i < tankCount; i += 1) {
+    view.setUint32(pos, (store.tankPool.ownerSlot[i] ?? 0) >>> 0, true);
+    pos += TANK_BYTES;
+  }
+
+  // Trailing IEEE 802.3 CRC32
+  const checksum = crc32(out, 0, totalBytes - CRC_BYTES);
+  view.setUint32(totalBytes - CRC_BYTES, checksum, true);
+
+  return out;
+}
+
+function validateStackPairKind(bottomKind: number, topKind: number): number {
+  if (topKind === KIND_CODE.Lab && bottomKind === KIND_CODE.Lab) return 15;
+  if (topKind === KIND_CODE.Splitter && bottomKind === KIND_CODE.Splitter) return 8;
+  if (
+    topKind === KIND_CODE.DepotMkI &&
+    (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)
+  ) {
+    return 8;
+  }
+  if (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) return 8;
+  if (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) return 8;
+  return 0;
+}
+
+/**
+ * Decodes and strictly validates an uncompressed v1 `"DSPW"` binary snapshot into an independent {@link FactoryStore}.
+ * Throws `FactoryError("INVALID_BYTES")` on any corruption, truncation, trailing data, or invalid reference.
+ */
+export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
+  if (!(bytes instanceof Uint8Array)) {
+    throw invalidBytes("Input must be a Uint8Array.");
+  }
+  if (bytes.byteLength < HEADER_BYTES + CRC_BYTES) {
+    throw invalidBytes("Snapshot is truncated before header and checksum.");
+  }
+  if (
+    bytes[0] !== MAGIC_0 ||
+    bytes[1] !== MAGIC_1 ||
+    bytes[2] !== MAGIC_2 ||
+    bytes[3] !== MAGIC_3
+  ) {
+    throw invalidBytes("Invalid DSPW magic header.");
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const version = view.getUint32(4, true);
+  if (version !== FORMAT_VERSION) {
+    throw invalidBytes(`Unsupported snapshot version: ${version}.`);
+  }
+  const flags = view.getUint32(8, true);
+  if (flags !== FORMAT_FLAGS) {
+    throw invalidBytes(`Unsupported snapshot header flags: ${flags}.`);
+  }
+
+  const payloadEnd = bytes.byteLength - CRC_BYTES;
+  const expectedCrc = view.getUint32(payloadEnd, true);
+  const actualCrc = crc32(bytes, 0, payloadEnd);
+  if (expectedCrc !== actualCrc) {
+    throw invalidBytes("Snapshot CRC32 checksum mismatch.");
+  }
+
+  const count = view.getUint32(12, true);
+  const nextId = view.getUint32(16, true);
+  const connectionCount = view.getUint32(20, true);
+  const beltSignalCount = view.getUint32(24, true);
+  const sorterCount = view.getUint32(28, true);
+  const splitterCount = view.getUint32(32, true);
+  const labCount = view.getUint32(36, true);
+  const monitorCount = view.getUint32(40, true);
+  const sprayCoaterCount = view.getUint32(44, true);
+  const depotCount = view.getUint32(48, true);
+  const tankCount = view.getUint32(52, true);
+
+  if (nextId < 1 || nextId > 0x80000000) {
+    throw invalidBytes(`Invalid nextId in snapshot header: ${nextId}.`);
+  }
+
+  const minPayloadBytes =
+    HEADER_BYTES +
+    count * DENSE_BYTES_PER_BUILDING +
+    connectionCount * EDGE_BYTES +
+    beltSignalCount * BELT_SIGNAL_BYTES +
+    sorterCount * SORTER_BYTES +
+    splitterCount * SPLITTER_BYTES +
+    labCount * LAB_BYTES +
+    monitorCount * MONITOR_BYTES +
+    sprayCoaterCount * SPRAY_COATER_BYTES +
+    depotCount * DEPOT_MIN_BYTES +
+    tankCount * TANK_BYTES;
+
+  if (!Number.isSafeInteger(minPayloadBytes) || minPayloadBytes > payloadEnd) {
+    throw invalidBytes("Snapshot header counts exceed available payload length.");
+  }
+
+  const denseEnd = HEADER_BYTES + count * DENSE_BYTES_PER_BUILDING;
+  const offId = HEADER_BYTES;
+  const offItem = offId + count * 4;
+  const offVar = offItem + count * 2;
+  const offPosX = offVar + count;
+  const offPosY = offPosX + count * 4;
+  const offPosZ = offPosY + count * 4;
+  const offEndX = offPosZ + count * 4;
+  const offEndY = offEndX + count * 4;
+  const offEndZ = offEndY + count * 4;
+  const offYaw = offEndZ + count * 4;
+  const offTilt = offYaw + count * 4;
+  const offExpYaw = offTilt + count * 4;
+  const offFlags = offExpYaw + count * 4;
+  const offRecipe = offFlags + count * 4;
+  const offFilter = offRecipe + count * 2;
+  const offStackBottom = offFilter + count * 2;
+  const offStackTop = offStackBottom + count * 4;
+
+  const store = createFactoryStore(Math.max(64, count));
+  store.nextId = nextId;
+
+  let actualSorters = 0;
+  let actualSplitters = 0;
+  let actualLabs = 0;
+  let actualMonitors = 0;
+  let actualSprayCoaters = 0;
+  let actualDepots = 0;
+  let actualTanks = 0;
+  let actualBelts = 0;
+
+  for (let slot = 0; slot < count; slot += 1) {
+    const id = view.getInt32(offId + slot * 4, true);
+    if (id < 1 || id >= nextId || slotOf(store, id) >= 0) {
+      throw invalidBytes(`Invalid or duplicate buildingId ${id} at slot ${slot}.`);
+    }
+
+    const itemId = view.getUint16(offItem + slot * 2, true);
+    const spec = (BUILDING_SPECS as Record<number, (typeof BUILDING_SPECS)[BuildingItemId]>)[
+      itemId
+    ];
+    if (spec === undefined) {
+      throw invalidBytes(`Unsupported building itemId ${itemId} at slot ${slot}.`);
+    }
+    const kindCode = KIND_TO_CODE[spec.kind] as KindCode;
+    const variant = bytes[offVar + slot] ?? 0;
+    if (kindCode === KIND_CODE.Splitter) {
+      if (variant !== 0 && variant !== 1 && variant !== 2) {
+        throw invalidBytes(`Invalid splitter variant ${variant} at slot ${slot}.`);
+      }
+    } else if (variant !== 0) {
+      throw invalidBytes(`Non-zero variant ${variant} for non-splitter at slot ${slot}.`);
+    }
+
+    const posX = view.getFloat32(offPosX + slot * 4, true);
+    const posY = view.getFloat32(offPosY + slot * 4, true);
+    const posZ = view.getFloat32(offPosZ + slot * 4, true);
+    const endPosX = view.getFloat32(offEndX + slot * 4, true);
+    const endPosY = view.getFloat32(offEndY + slot * 4, true);
+    const endPosZ = view.getFloat32(offEndZ + slot * 4, true);
+    if (!isFinitePosition(posX, posY, posZ) || !isFinitePosition(endPosX, endPosY, endPosZ)) {
+      throw invalidBytes(`Non-finite building position at slot ${slot}.`);
+    }
+    if (
+      kindCode !== KIND_CODE.Sorter &&
+      (endPosX !== posX || endPosY !== posY || endPosZ !== posZ)
+    ) {
+      throw invalidBytes(`Non-sorter endPos mismatch at slot ${slot}.`);
+    }
+
+    const yaw = view.getFloat32(offYaw + slot * 4, true);
+    const tilt = view.getFloat32(offTilt + slot * 4, true);
+    const beltExplicitYaw = view.getFloat32(offExpYaw + slot * 4, true);
+    if (!isFiniteF32(yaw) || !isFiniteF32(tilt)) {
+      throw invalidBytes(`Non-finite orientation angle at slot ${slot}.`);
+    }
+    if (kindCode === KIND_CODE.ConveyorBelt) {
+      if (!Number.isNaN(beltExplicitYaw)) {
+        if (!isFiniteF32(beltExplicitYaw) || beltExplicitYaw !== yaw) {
+          throw invalidBytes(`Invalid explicit belt yaw at slot ${slot}.`);
+        }
+      }
+    } else {
+      if (tilt !== 0 || !Number.isNaN(beltExplicitYaw)) {
+        throw invalidBytes(`Non-belt has belt-only orientation fields at slot ${slot}.`);
+      }
+    }
+
+    const bFlags = view.getUint32(offFlags + slot * 4, true);
+    const recipeId = view.getUint16(offRecipe + slot * 2, true);
+    const filterId = view.getUint16(offFilter + slot * 2, true);
+
+    if (recipeId !== 0 && !isValidRecipeForKind(kindCode, recipeId)) {
+      throw invalidBytes(`Invalid recipeId ${recipeId} for kind ${spec.kind} at slot ${slot}.`);
+    }
+    if (filterId !== 0) {
+      if (
+        kindCode !== KIND_CODE.Sorter &&
+        kindCode !== KIND_CODE.Splitter &&
+        kindCode !== KIND_CODE.TrafficMonitor
+      ) {
+        throw invalidBytes(`Unexpected filterId ${filterId} on kind ${spec.kind} at slot ${slot}.`);
+      }
+      if (!isValidItemId(filterId)) {
+        throw invalidBytes(`Unknown filterId ${filterId} at slot ${slot}.`);
+      }
+    }
+
+    // Validate per-kind flags
+    if (
+      kindCode === KIND_CODE.AssemblingMachine ||
+      kindCode === KIND_CODE.Smelter ||
+      kindCode === KIND_CODE.ChemicalPlant ||
+      kindCode === KIND_CODE.OilRefinery ||
+      kindCode === KIND_CODE.MiniatureParticleCollider
+    ) {
+      if ((bFlags & ~BUILDING_FLAGS.FORCE_ACCELERATION) !== 0) {
+        throw invalidBytes(`Invalid production flags at slot ${slot}.`);
+      }
+      if (recipeId === 0 && (bFlags & BUILDING_FLAGS.FORCE_ACCELERATION) !== 0) {
+        throw invalidBytes(`forceAcceleration requires a recipe at slot ${slot}.`);
+      }
+    } else if (kindCode === KIND_CODE.Lab) {
+      if ((bFlags & ~(BUILDING_FLAGS.FORCE_ACCELERATION | BUILDING_FLAGS.RESEARCH_MODE)) !== 0) {
+        throw invalidBytes(`Invalid lab flags at slot ${slot}.`);
+      }
+      const researchMode = (bFlags & BUILDING_FLAGS.RESEARCH_MODE) !== 0;
+      const forceAcc = (bFlags & BUILDING_FLAGS.FORCE_ACCELERATION) !== 0;
+      if (researchMode && (recipeId !== 0 || forceAcc)) {
+        throw invalidBytes(
+          `Research-mode lab cannot have recipe or forceAcceleration at slot ${slot}.`,
+        );
+      }
+      if (recipeId === 0 && forceAcc) {
+        throw invalidBytes(`Lab forceAcceleration requires a recipe at slot ${slot}.`);
+      }
+    } else if (kindCode === KIND_CODE.StorageTank) {
+      if (
+        (bFlags & ~(BUILDING_FLAGS.TANK_INPUT_ENABLED | BUILDING_FLAGS.TANK_OUTPUT_ENABLED)) !==
+        0
+      ) {
+        throw invalidBytes(`Invalid tank flags at slot ${slot}.`);
+      }
+    } else if (bFlags !== 0) {
+      throw invalidBytes(`Unexpected flags ${bFlags} at slot ${slot}.`);
+    }
+
+    switch (kindCode) {
+      case KIND_CODE.ConveyorBelt:
+        actualBelts += 1;
+        break;
+      case KIND_CODE.Sorter:
+        actualSorters += 1;
+        break;
+      case KIND_CODE.Splitter:
+        actualSplitters += 1;
+        break;
+      case KIND_CODE.Lab:
+        actualLabs += 1;
+        break;
+      case KIND_CODE.TrafficMonitor:
+        actualMonitors += 1;
+        break;
+      case KIND_CODE.SprayCoater:
+        actualSprayCoaters += 1;
+        break;
+      case KIND_CODE.DepotMkI:
+      case KIND_CODE.DepotMkII:
+        actualDepots += 1;
+        break;
+      case KIND_CODE.StorageTank:
+        actualTanks += 1;
+        break;
+    }
+
+    const snap: BuildingSnapshot = {
+      buildingId: id,
+      kindCode,
+      itemId,
+      variant,
+      posX,
+      posY,
+      posZ,
+      endPosX,
+      endPosY,
+      endPosZ,
+      yaw,
+      tilt,
+      flags: bFlags,
+      recipeId,
+      filterId,
+      beltExplicitYaw,
+      beltSignalIconId: 0,
+      beltSignalNumber: 0,
+    };
+    restoreBuildingSnapshotAtSlot(store, snap, slot);
+  }
+
+  if (
+    actualSorters !== sorterCount ||
+    actualSplitters !== splitterCount ||
+    actualLabs !== labCount ||
+    actualMonitors !== monitorCount ||
+    actualSprayCoaters !== sprayCoaterCount ||
+    actualDepots !== depotCount ||
+    actualTanks !== tankCount ||
+    beltSignalCount > actualBelts
+  ) {
+    throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+  }
+
+  // Validate and assign stack links
+  for (let slot = 0; slot < count; slot += 1) {
+    const bottom = view.getInt32(offStackBottom + slot * 4, true);
+    const top = view.getInt32(offStackTop + slot * 4, true);
+    if (bottom < -1 || bottom >= count || bottom === slot) {
+      throw invalidBytes(`Invalid stackBottomSlot ${bottom} at slot ${slot}.`);
+    }
+    if (top < -1 || top >= count || top === slot) {
+      throw invalidBytes(`Invalid stackTopSlot ${top} at slot ${slot}.`);
+    }
+    store.stackBottomSlot[slot] = bottom;
+    store.stackTopSlot[slot] = top;
+  }
+
+  const stackVisited = new Uint8Array(count);
+  for (let slot = 0; slot < count; slot += 1) {
+    const bottom = store.stackBottomSlot[slot] ?? -1;
+    const top = store.stackTopSlot[slot] ?? -1;
+    if (bottom >= 0 && store.stackTopSlot[bottom] !== slot) {
+      throw invalidBytes(`Asymmetric stackBottomSlot link at slot ${slot}.`);
+    }
+    if (top >= 0 && store.stackBottomSlot[top] !== slot) {
+      throw invalidBytes(`Asymmetric stackTopSlot link at slot ${slot}.`);
+    }
+    if (bottom < 0) {
+      let cur = slot;
+      let height = 0;
+      const rootRecipe = store.recipeId[slot] ?? 0;
+      const rootFlags = store.flags[slot] ?? 0;
+      while (cur >= 0) {
+        if (stackVisited[cur] !== 0) {
+          throw invalidBytes("Cycle detected in building stack.");
+        }
+        stackVisited[cur] = 1;
+        height += 1;
+        const nextTop = store.stackTopSlot[cur] ?? -1;
+        if (nextTop >= 0) {
+          const maxH = validateStackPairKind(store.kind[cur] ?? 0, store.kind[nextTop] ?? 0);
+          if (maxH === 0) {
+            throw invalidBytes("Incompatible stacked building kinds.");
+          }
+          if (height >= maxH) {
+            throw invalidBytes(`Stack height exceeds maximum of ${maxH} layers.`);
+          }
+          if ((store.kind[cur] ?? 0) === KIND_CODE.Lab) {
+            if (store.recipeId[nextTop] !== rootRecipe || store.flags[nextTop] !== rootFlags) {
+              throw invalidBytes("Conflicting settings across stacked lab layers.");
+            }
+          }
+        }
+        cur = nextTop;
+      }
+    }
+  }
+  for (let slot = 0; slot < count; slot += 1) {
+    if (stackVisited[slot] === 0) {
+      throw invalidBytes("Detached cycle detected in building stack.");
+    }
+  }
+
+  let pos = denseEnd;
+
+  // Read and attach explicit connections
+  if (pos + connectionCount * EDGE_BYTES > payloadEnd) {
+    throw invalidBytes("Snapshot truncated in connections section.");
+  }
+  for (let e = 0; e < connectionCount; e += 1) {
+    const edgeKind = bytes[pos] ?? 0;
+    const fromIndex = bytes[pos + 1] ?? 0;
+    const toIndex = bytes[pos + 2] ?? 0;
+    const offset = view.getInt8(pos + 3);
+    const fromSlot = view.getUint32(pos + 4, true);
+    const toSlot = view.getUint32(pos + 8, true);
+    pos += EDGE_BYTES;
+
+    if (edgeKind > 6 || fromSlot >= count || toSlot >= count) {
+      throw invalidBytes("Invalid connection edge record.");
+    }
+    try {
+      const preferred =
+        edgeKind === 0 || edgeKind === 2 ? toIndex : edgeKind === 1 ? fromIndex : undefined;
+      connectEdgeDirect(
+        store,
+        edgeKind as EdgeKind,
+        fromSlot,
+        fromIndex,
+        toSlot,
+        toIndex,
+        offset,
+        preferred,
+      );
+    } catch (err) {
+      if (err instanceof FactoryError) {
+        throw invalidBytes(err.message);
+      }
+      throw err;
+    }
+  }
+
+  const seenSlots = new Uint8Array(count);
+
+  // Read belt signals
+  if (pos + beltSignalCount * BELT_SIGNAL_BYTES > payloadEnd) {
+    throw invalidBytes("Snapshot truncated in belt signals section.");
+  }
+  for (let i = 0; i < beltSignalCount; i += 1) {
+    const slot = view.getUint32(pos, true);
+    const iconId = view.getUint16(pos + 4, true);
+    const num = view.getFloat32(pos + 6, true);
+    pos += BELT_SIGNAL_BYTES;
+
+    if (
+      slot >= count ||
+      (store.kind[slot] ?? 0) !== KIND_CODE.ConveyorBelt ||
+      seenSlots[slot] !== 0 ||
+      iconId === 0 ||
+      !isValidSignalIconId(iconId) ||
+      !isFiniteF32(num)
+    ) {
+      throw invalidBytes("Invalid belt signal record.");
+    }
+    seenSlots[slot] = 1;
+    const bIdx = ensureBeltPoolEntry(store, slot);
+    store.beltPool.signalIconId[bIdx] = iconId;
+    store.beltPool.signalNumber[bIdx] = num;
+  }
+
+  // Read sorters
+  if (pos + sorterCount * SORTER_BYTES > payloadEnd) {
+    throw invalidBytes("Snapshot truncated in sorters section.");
+  }
+  for (let i = 0; i < sorterCount; i += 1) {
+    const slot = view.getUint32(pos, true);
+    const inRotRaw = {
+      x: view.getFloat32(pos + 4, true),
+      y: view.getFloat32(pos + 8, true),
+      z: view.getFloat32(pos + 12, true),
+      w: view.getFloat32(pos + 16, true),
+    };
+    const outRotRaw = {
+      x: view.getFloat32(pos + 20, true),
+      y: view.getFloat32(pos + 24, true),
+      z: view.getFloat32(pos + 28, true),
+      w: view.getFloat32(pos + 32, true),
+    };
+    const span = bytes[pos + 36] ?? 0;
+    pos += SORTER_BYTES;
+
+    if (
+      slot >= count ||
+      (store.kind[slot] ?? 0) !== KIND_CODE.Sorter ||
+      seenSlots[slot] !== 0 ||
+      span > 4
+    ) {
+      throw invalidBytes("Invalid sorter record.");
+    }
+    seenSlots[slot] = 1;
+    let inRot: { x: number; y: number; z: number; w: number };
+    let outRot: { x: number; y: number; z: number; w: number };
+    try {
+      inRot = validateQuat(inRotRaw, "sorter.input.rotation");
+      outRot = validateQuat(outRotRaw, "sorter.output.rotation");
+    } catch {
+      throw invalidBytes("Invalid sorter rotation quaternion.");
+    }
+    const sIdx = store.sparseIndex[slot] ?? -1;
+    store.sorterPool.inRotX[sIdx] = inRot.x;
+    store.sorterPool.inRotY[sIdx] = inRot.y;
+    store.sorterPool.inRotZ[sIdx] = inRot.z;
+    store.sorterPool.inRotW[sIdx] = inRot.w;
+    store.sorterPool.outRotX[sIdx] = outRot.x;
+    store.sorterPool.outRotY[sIdx] = outRot.y;
+    store.sorterPool.outRotZ[sIdx] = outRot.z;
+    store.sorterPool.outRotW[sIdx] = outRot.w;
+    store.sorterPool.nativeSpan[sIdx] = span;
+  }
+
+  // Read splitters
+  if (pos + splitterCount * SPLITTER_BYTES > payloadEnd) {
+    throw invalidBytes("Snapshot truncated in splitters section.");
+  }
+  for (let i = 0; i < splitterCount; i += 1) {
+    const slot = view.getUint32(pos, true);
+    const pIn = view.getInt8(pos + 4);
+    const pOut = view.getInt8(pos + 5);
+    const presets = bytes[pos + 6] ?? 0;
+    const reserved = bytes[pos + 7] ?? 0;
+    const presetFilter = view.getUint16(pos + 8, true);
+    pos += SPLITTER_BYTES;
+
+    if (
+      slot >= count ||
+      (store.kind[slot] ?? 0) !== KIND_CODE.Splitter ||
+      seenSlots[slot] !== 0 ||
+      reserved !== 0 ||
+      presets >= 16 ||
+      pIn < -1 ||
+      pIn > 3 ||
+      pOut < -1 ||
+      pOut > 3
+    ) {
+      throw invalidBytes("Invalid splitter record.");
+    }
+    seenSlots[slot] = 1;
+    if (presetFilter !== 0 && !isValidItemId(presetFilter)) {
+      throw invalidBytes("Invalid splitter preset filter itemId.");
+    }
+    const sIdx = store.sparseIndex[slot] ?? -1;
+    const spp = store.splitterPool;
+    if (pIn >= 0 && spp.portDirs[sIdx * 4 + pIn] !== PORT_DIR.Input) {
+      throw invalidBytes("Splitter priorityInput refers to a port without an input connection.");
+    }
+    if (pOut >= 0 && spp.portDirs[sIdx * 4 + pOut] !== PORT_DIR.Output) {
+      throw invalidBytes("Splitter priorityOutput refers to a port without an output connection.");
+    }
+    if (pOut < 0 && (store.filterId[slot] ?? 0) !== 0) {
+      throw invalidBytes("Splitter priorityFilterId set without a priorityOutput.");
+    }
+    spp.priorityInputPort[sIdx] = pIn;
+    spp.priorityOutputPort[sIdx] = pOut;
+    spp.priorityPresets[sIdx] = presets;
+    spp.priorityFilterPresetId[sIdx] = presetFilter;
+  }
+
+  // Read labs
+  if (pos + labCount * LAB_BYTES > payloadEnd) {
+    throw invalidBytes("Snapshot truncated in labs section.");
+  }
+  for (let i = 0; i < labCount; i += 1) {
+    const slot = view.getUint32(pos, true);
+    pos += LAB_BYTES;
+    if (slot >= count || (store.kind[slot] ?? 0) !== KIND_CODE.Lab || seenSlots[slot] !== 0) {
+      throw invalidBytes("Invalid lab record.");
+    }
+    seenSlots[slot] = 1;
+  }
+
+  // Read traffic monitors
+  if (pos + monitorCount * MONITOR_BYTES > payloadEnd) {
+    throw invalidBytes("Snapshot truncated in traffic monitors section.");
+  }
+  for (let i = 0; i < monitorCount; i += 1) {
+    const slot = view.getUint32(pos, true);
+    const targetBeltSlot = view.getInt32(pos + 4, true);
+    const offset = view.getInt8(pos + 8);
+    const comparison = bytes[pos + 9] ?? 0;
+    const warningTrigger = bytes[pos + 10] ?? 0;
+    const speakerTrigger = bytes[pos + 11] ?? 0;
+    const passColor = bytes[pos + 12] ?? 0;
+    const failColor = bytes[pos + 13] ?? 0;
+    const toneId = bytes[pos + 14] ?? 0;
+    const volume = bytes[pos + 15] ?? 0;
+    const soundPitch = bytes[pos + 16] ?? 0;
+    const repeatSound = bytes[pos + 17] ?? 0;
+    const sandboxMode = bytes[pos + 18] ?? 0;
+    const reserved = bytes[pos + 19] ?? 0;
+    const periodTicks = view.getUint16(pos + 20, true);
+    const warningIconId = view.getUint16(pos + 22, true);
+    const innerFalloff = view.getUint16(pos + 24, true);
+    const outerFalloff = view.getUint16(pos + 26, true);
+    const digitalSignalChannel = view.getUint16(pos + 28, true);
+    const targetCargoBytes = view.getInt32(pos + 30, true);
+    const soundLength = view.getInt32(pos + 34, true);
+    pos += MONITOR_BYTES;
+
+    if (
+      slot >= count ||
+      (store.kind[slot] ?? 0) !== KIND_CODE.TrafficMonitor ||
+      seenSlots[slot] !== 0 ||
+      reserved !== 0 ||
+      targetBeltSlot < -1 ||
+      targetBeltSlot >= count ||
+      (targetBeltSlot >= 0 && (store.kind[targetBeltSlot] ?? 0) !== KIND_CODE.ConveyorBelt) ||
+      offset < -5 ||
+      offset > 5 ||
+      comparison > 5 ||
+      warningTrigger > 6 ||
+      speakerTrigger > 6 ||
+      !isValidToneId(toneId) ||
+      volume > 100 ||
+      soundPitch < 1 ||
+      soundPitch > 109 ||
+      repeatSound > 1 ||
+      sandboxMode > 2 ||
+      periodTicks < MIN_PERIOD_TICKS ||
+      periodTicks > MAX_PERIOD_TICKS ||
+      (warningIconId !== 0 && !isValidSignalIconId(warningIconId)) ||
+      outerFalloff > MAX_FALLOFF_TENTHS ||
+      innerFalloff > outerFalloff ||
+      digitalSignalChannel > 999 ||
+      targetCargoBytes < 0 ||
+      targetCargoBytes > MAX_MONITOR_CARGO_BYTES ||
+      soundLength < 0
+    ) {
+      throw invalidBytes("Invalid traffic monitor record.");
+    }
+    seenSlots[slot] = 1;
+    const mIdx = store.sparseIndex[slot] ?? -1;
+    const mp = store.monitorPool;
+    mp.offset[mIdx] = offset;
+    mp.comparison[mIdx] = comparison;
+    mp.warningTrigger[mIdx] = warningTrigger;
+    mp.speakerTrigger[mIdx] = speakerTrigger;
+    mp.passColor[mIdx] = passColor;
+    mp.failColor[mIdx] = failColor;
+    mp.toneId[mIdx] = toneId;
+    mp.volume[mIdx] = volume;
+    mp.soundPitch[mIdx] = soundPitch;
+    mp.repeatSound[mIdx] = repeatSound;
+    mp.sandboxMode[mIdx] = sandboxMode;
+    mp.periodTicks[mIdx] = periodTicks;
+    mp.warningIconId[mIdx] = warningIconId;
+    mp.innerFalloff[mIdx] = innerFalloff;
+    mp.outerFalloff[mIdx] = outerFalloff;
+    mp.digitalSignalChannel[mIdx] = digitalSignalChannel;
+    mp.targetCargoBytes[mIdx] = targetCargoBytes;
+    mp.soundLength[mIdx] = soundLength;
+    if (targetBeltSlot >= 0) {
+      setDerivedAddonBeltLink(store, slot, "monitor", targetBeltSlot);
+    }
+  }
+
+  // Read spray coaters
+  if (pos + sprayCoaterCount * SPRAY_COATER_BYTES > payloadEnd) {
+    throw invalidBytes("Snapshot truncated in spray coaters section.");
+  }
+  for (let i = 0; i < sprayCoaterCount; i += 1) {
+    const slot = view.getUint32(pos, true);
+    const cargoBeltSlot = view.getInt32(pos + 4, true);
+    const proliferatorBeltSlot = view.getInt32(pos + 8, true);
+    pos += SPRAY_COATER_BYTES;
+
+    if (
+      slot >= count ||
+      (store.kind[slot] ?? 0) !== KIND_CODE.SprayCoater ||
+      seenSlots[slot] !== 0 ||
+      cargoBeltSlot < -1 ||
+      cargoBeltSlot >= count ||
+      (cargoBeltSlot >= 0 && (store.kind[cargoBeltSlot] ?? 0) !== KIND_CODE.ConveyorBelt) ||
+      proliferatorBeltSlot < -1 ||
+      proliferatorBeltSlot >= count ||
+      (proliferatorBeltSlot >= 0 &&
+        (store.kind[proliferatorBeltSlot] ?? 0) !== KIND_CODE.ConveyorBelt)
+    ) {
+      throw invalidBytes("Invalid spray coater record.");
+    }
+    seenSlots[slot] = 1;
+    if (cargoBeltSlot >= 0) {
+      setDerivedAddonBeltLink(store, slot, "cargo", cargoBeltSlot);
+    }
+    if (proliferatorBeltSlot >= 0) {
+      setDerivedAddonBeltLink(store, slot, "proliferator", proliferatorBeltSlot);
+    }
+  }
+
+  // Read depots
+  for (let i = 0; i < depotCount; i += 1) {
+    if (pos + 6 > payloadEnd) {
+      throw invalidBytes("Snapshot truncated in depots section.");
+    }
+    const slot = view.getUint32(pos, true);
+    const bannedCount = bytes[pos + 4] ?? 0;
+    const cellCount = bytes[pos + 5] ?? 0;
+    pos += 6;
+
+    if (slot >= count || seenSlots[slot] !== 0) {
+      throw invalidBytes("Invalid depot slot in snapshot.");
+    }
+    const kindCode = store.kind[slot] ?? 0;
+    const expectedCells =
+      kindCode === KIND_CODE.DepotMkI ? 30 : kindCode === KIND_CODE.DepotMkII ? 60 : 0;
+    if (expectedCells === 0 || cellCount !== expectedCells || bannedCount > cellCount) {
+      throw invalidBytes("Invalid depot capacity or bannedCount in snapshot.");
+    }
+    if (pos + cellCount * 2 > payloadEnd) {
+      throw invalidBytes("Snapshot truncated in depot cell filters.");
+    }
+    seenSlots[slot] = 1;
+    const dIdx = store.sparseIndex[slot] ?? -1;
+    store.depotPool.bannedCount[dIdx] = bannedCount;
+    const base60 = dIdx * 60;
+    for (let c = 0; c < cellCount; c += 1) {
+      const fId = view.getUint16(pos, true);
+      pos += 2;
+      if (fId !== 0 && !isValidItemId(fId)) {
+        throw invalidBytes(`Invalid depot cell filter itemId ${fId}.`);
+      }
+      store.depotPool.cellFilters[base60 + c] = fId;
+    }
+  }
+
+  // Read storage tanks
+  if (pos + tankCount * TANK_BYTES > payloadEnd) {
+    throw invalidBytes("Snapshot truncated in storage tanks section.");
+  }
+  for (let i = 0; i < tankCount; i += 1) {
+    const slot = view.getUint32(pos, true);
+    pos += TANK_BYTES;
+    if (
+      slot >= count ||
+      (store.kind[slot] ?? 0) !== KIND_CODE.StorageTank ||
+      seenSlots[slot] !== 0
+    ) {
+      throw invalidBytes("Invalid storage tank record.");
+    }
+    seenSlots[slot] = 1;
+  }
+
+  if (pos !== payloadEnd) {
+    throw invalidBytes(`Unexpected trailing bytes (${payloadEnd - pos}) in snapshot.`);
+  }
+
+  // Recompute derived belt routing & yaw
+  for (let slot = 0; slot < count; slot += 1) {
+    if ((store.kind[slot] ?? 0) === KIND_CODE.ConveyorBelt) {
+      recomputeBeltDerivedState(store, slot);
+    }
+  }
+
+  return store;
+}
