@@ -1,0 +1,41 @@
+{
+  "name": "@dspws/core",
+  "version": "0.1.0",
+  "description": "Core DSP factory data model, catalog contracts, and blueprint projection.",
+  "type": "module",
+  "private": false,
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "exports": {
+    ".": {
+      "@dspws/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "spec",
+    "README.md"
+  ],
+  "dependencies": {
+    "@dspws/blueprint": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "check:spec": "node ./scripts/check-spec.mjs",
+    "test": "vitest run",
+    "check": "pnpm typecheck && pnpm lint && pnpm check:spec && pnpm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
