@@ -92,36 +92,44 @@ describe("@dspws/core public contract", () => {
     expect(decoded.buildings).toEqual([]);
   });
 
-  it("exposes blueprint seam functions rejecting uninitialized projection consistently", () => {
+  it("projects empty factories to and from native blueprints cleanly", () => {
     const factory = createFactory();
-    expect(() => factoryToBlueprint(factory)).toThrowError(FactoryError);
-    try {
-      factoryToBlueprint(factory);
-    } catch (err) {
-      expect((err as FactoryError).code).toBe(FactoryErrorCode.UNSUPPORTED_BUILDING);
-    }
+    const bp = factoryToBlueprint(factory, { shortDesc: "Empty Spec Gate" });
+    expect(bp.areas).toHaveLength(1);
+    expect(bp.buildings).toEqual([]);
+    expect(bp.shortDesc).toBe("Empty Spec Gate");
+    expect(bp.layout).toBe(BlueprintLayout.OneIcon);
 
-    const emptyBp = {
-      layout: BlueprintLayout.OneIcon,
-      icon0: 0,
-      icon1: 0,
-      icon2: 0,
-      icon3: 0,
-      icon4: 0,
-      timeTicks: 0n,
-      gameVersion: "0.10.35.29659",
-      shortDesc: "",
-      desc: "",
-      cursorOffsetX: 0,
-      cursorOffsetY: 0,
-      cursorTargetArea: 0,
-      dragBoxSizeX: 1,
-      dragBoxSizeY: 1,
-      primaryAreaIdx: 0,
-      areas: [],
-      buildings: [],
+    const reimported = blueprintToFactory(bp);
+    expect(reimported.buildings).toEqual([]);
+    expect(reimported.columns.count).toBe(0);
+
+    const multiArea = {
+      ...bp,
+      areas: [
+        {
+          index: 0,
+          parentIndex: -1,
+          tropicAnchor: 0,
+          areaSegments: 200,
+          anchorLocalOffsetX: 0,
+          anchorLocalOffsetY: 0,
+          width: 1,
+          height: 1,
+        },
+        {
+          index: 1,
+          parentIndex: 0,
+          tropicAnchor: 0,
+          areaSegments: 200,
+          anchorLocalOffsetX: 0,
+          anchorLocalOffsetY: 0,
+          width: 1,
+          height: 1,
+        },
+      ],
     };
-    expect(() => blueprintToFactory(emptyBp)).toThrowError(FactoryError);
+    expect(() => blueprintToFactory(multiArea)).toThrowError(FactoryError);
   });
 
   it("declares @dspws/blueprint as its sole workspace dependency", () => {

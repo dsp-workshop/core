@@ -1,0 +1,506 @@
+import type { BlueprintBuilding } from "@dspws/blueprint";
+import { computeSlotWorldGridPosition } from "../buildings/connections.js";
+import { FactoryError } from "../engine/error.js";
+import {
+  BUILDING_FLAGS,
+  connectEdgeDirect,
+  EDGE_KIND,
+  type FactoryStore,
+  KIND_CODE,
+  stackDirect,
+} from "../engine/factory-store.js";
+import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
+import {
+  toGrid,
+  toMetres,
+  toWorld,
+  transformVec3ByQuat,
+  type Vector3,
+  vec3DistanceSq,
+  vec3LengthSq,
+  vec3Sub,
+  yawQuaternion,
+} from "../math/vec3.js";
+import { invalidBlueprint } from "./settings.js";
+
+const BELT_CONNECTION_MAX_DIST_SQ = Math.fround(5.3);
+const PORT_CONNECTION_MAX_DIST_SQ = Math.fround(16);
+const SORTER_BELT_MAX_DIST_SQ = Math.fround(5);
+const STACK_POS_TOLERANCE_SQ = Math.fround(1e-8);
+const STACK_YAW_TOLERANCE_DEG = Math.fround(1e-4);
+
+interface RawNativeEdge {
+  readonly fromIdx: number;
+  readonly fromSlot: number;
+  readonly toIdx: number;
+  readonly toSlot: number;
+}
+
+function readSlotPos(store: FactoryStore, slot: number): Vector3 {
+  return {
+    x: store.posX[slot] ?? 0,
+    y: store.posY[slot] ?? 0,
+    z: store.posZ[slot] ?? 0,
+  };
+}
+
+function readSorterEndPos(store: FactoryStore, slot: number, end: "in" | "out"): Vector3 {
+  return end === "in"
+    ? readSlotPos(store, slot)
+    : {
+        x: store.endPosX[slot] ?? 0,
+        y: store.endPosY[slot] ?? 0,
+        z: store.endPosZ[slot] ?? 0,
+      };
+}
+
+function getPortStride(kindCode: number): number {
+  if (kindCode === KIND_CODE.Splitter || kindCode === KIND_CODE.StorageTank) return 4;
+  if (kindCode === KIND_CODE.Fractionator) return 3;
+  return 0;
+}
+
+function hasSlots(kindCode: number): boolean {
+  return (
+    kindCode === KIND_CODE.AssemblingMachine ||
+    kindCode === KIND_CODE.Smelter ||
+    kindCode === KIND_CODE.ChemicalPlant ||
+    kindCode === KIND_CODE.OilRefinery ||
+    kindCode === KIND_CODE.MiniatureParticleCollider ||
+    kindCode === KIND_CODE.Lab ||
+    kindCode === KIND_CODE.DepotMkI ||
+    kindCode === KIND_CODE.DepotMkII
+  );
+}
+
+function yawDeltaDegrees(upperYaw: number, lowerYaw: number): number {
+  let delta = Math.fround((upperYaw - lowerYaw) % 360);
+  if (delta > 180) delta -= 360;
+  else if (delta < -180) delta += 360;
+  return Math.abs(delta);
+}
+
+function validateOffsetInt8(offset: number, index: number, label: string): number {
+  if (!Number.isInteger(offset) || offset < -128 || offset > 127) {
+    throw invalidBlueprint(`Native building ${index}: ${label} (${offset}) out of [-128..127].`);
+  }
+  return offset;
+}
+
+function wrapDirectOp(fn: () => void, context: string): void {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof FactoryError) {
+      throw invalidBlueprint(`${context}: ${error.message}`);
+    }
+    throw error;
+  }
+}
+
+function applyStackLink(
+  store: FactoryStore,
+  bottomSlot: number,
+  topSlot: number,
+  edge: RawNativeEdge,
+): void {
+  const bottomKind = store.kind[bottomSlot] ?? 0;
+  const topKind = store.kind[topSlot] ?? 0;
+  const isSplitterPair = topKind === KIND_CODE.Splitter && bottomKind === KIND_CODE.Splitter;
+  const isSupportedPair =
+    isSplitterPair ||
+    (topKind === KIND_CODE.Lab && bottomKind === KIND_CODE.Lab) ||
+    (topKind === KIND_CODE.DepotMkI &&
+      (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)) ||
+    (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) ||
+    (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank);
+
+  if (!isSupportedPair) {
+    throw invalidBlueprint(`Unsupported stacking pair (${edge.fromIdx} -> ${edge.toIdx}).`);
+  }
+
+  const bottomYaw = store.yaw[bottomSlot] ?? 0;
+  const topYaw = store.yaw[topSlot] ?? 0;
+  if (!isSplitterPair && yawDeltaDegrees(topYaw, bottomYaw) > STACK_YAW_TOLERANCE_DEG) {
+    throw invalidBlueprint(
+      `Stacked building (${edge.fromIdx} -> ${edge.toIdx}) yaw differs from underlying building.`,
+    );
+  }
+
+  const bottomSpec = BUILDING_SPECS[(store.itemId[bottomSlot] ?? 0) as BuildingItemId];
+  const joint = toGrid(transformVec3ByQuat(bottomSpec.lapJoint, yawQuaternion(bottomYaw)));
+  const delta = vec3Sub(
+    vec3Sub(readSlotPos(store, topSlot), readSlotPos(store, bottomSlot)),
+    joint,
+  );
+  if (vec3LengthSq(toMetres(delta)) > STACK_POS_TOLERANCE_SQ) {
+    throw invalidBlueprint(
+      `Stacked building (${edge.fromIdx} -> ${edge.toIdx}) is outside the native stacking joint tolerance.`,
+    );
+  }
+
+  if (topKind === KIND_CODE.Lab) {
+    const syncMask = BUILDING_FLAGS.RESEARCH_MODE | BUILDING_FLAGS.FORCE_ACCELERATION;
+    if (
+      (store.recipeId[topSlot] ?? 0) !== (store.recipeId[bottomSlot] ?? 0) ||
+      ((store.flags[topSlot] ?? 0) & syncMask) !== ((store.flags[bottomSlot] ?? 0) & syncMask)
+    ) {
+      throw invalidBlueprint(
+        `Conflicting Lab recipe/mode settings in stack (${edge.fromIdx} -> ${edge.toIdx}).`,
+      );
+    }
+  }
+
+  wrapDirectOp(
+    () => stackDirect(store, topSlot, bottomSlot),
+    `Invalid stacking link (${edge.fromIdx} -> ${edge.toIdx})`,
+  );
+}
+
+function applyNonStackEdge(
+  store: FactoryStore,
+  records: readonly BlueprintBuilding[],
+  slotByIndex: Int32Array,
+  edge: RawNativeEdge,
+): void {
+  const fromSlot = slotByIndex[edge.fromIdx] ?? -1;
+  const toSlot = slotByIndex[edge.toIdx] ?? -1;
+  const fromKind = store.kind[fromSlot] ?? 0;
+  const toKind = store.kind[toSlot] ?? 0;
+
+  if (fromKind === KIND_CODE.ConveyorBelt && toKind === KIND_CODE.ConveyorBelt) {
+    if (edge.fromSlot !== 0 || edge.toSlot < 1 || edge.toSlot > 3) {
+      throw invalidBlueprint(
+        `Invalid belt-to-belt edge slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
+      );
+    }
+    const distSq = vec3DistanceSq(
+      toWorld(readSlotPos(store, fromSlot)),
+      toWorld(readSlotPos(store, toSlot)),
+    );
+    if (distSq > BELT_CONNECTION_MAX_DIST_SQ) {
+      throw invalidBlueprint(
+        `Belt connection (${edge.fromIdx} -> ${edge.toIdx}) exceeds native placement distance.`,
+      );
+    }
+    wrapDirectOp(
+      () =>
+        connectEdgeDirect(
+          store,
+          EDGE_KIND.BeltToBelt,
+          fromSlot,
+          0,
+          toSlot,
+          edge.toSlot,
+          0,
+          edge.toSlot,
+        ),
+      `Invalid belt connection (${edge.fromIdx} -> ${edge.toIdx})`,
+    );
+    return;
+  }
+
+  if (fromKind === KIND_CODE.ConveyorBelt && toKind === KIND_CODE.Sorter) {
+    if (edge.toSlot !== 1 || edge.fromSlot < -1) {
+      throw invalidBlueprint(
+        `Invalid belt-to-sorter edge slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
+      );
+    }
+    const sorterRec = records[edge.toIdx];
+    if (sorterRec === undefined) {
+      throw invalidBlueprint(`Missing sorter record ${edge.toIdx}.`);
+    }
+    const inOffset = validateOffsetInt8(sorterRec.inputOffset, edge.toIdx, "inputOffset");
+    const distSq = vec3DistanceSq(
+      toWorld(readSorterEndPos(store, toSlot, "in")),
+      toWorld(readSlotPos(store, fromSlot)),
+    );
+    if (distSq > SORTER_BELT_MAX_DIST_SQ) {
+      throw invalidBlueprint(
+        `Sorter input (${edge.fromIdx} -> ${edge.toIdx}) exceeds belt attachment distance.`,
+      );
+    }
+    wrapDirectOp(
+      () => connectEdgeDirect(store, EDGE_KIND.BeltToSorter, fromSlot, 0, toSlot, 1, inOffset),
+      `Invalid belt-to-sorter connection (${edge.fromIdx} -> ${edge.toIdx})`,
+    );
+    return;
+  }
+
+  if (fromKind === KIND_CODE.Sorter && toKind === KIND_CODE.ConveyorBelt) {
+    if (edge.fromSlot !== 0 || edge.toSlot < -1) {
+      throw invalidBlueprint(
+        `Invalid sorter-to-belt edge slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
+      );
+    }
+    const sorterRec = records[edge.fromIdx];
+    if (sorterRec === undefined) {
+      throw invalidBlueprint(`Missing sorter record ${edge.fromIdx}.`);
+    }
+    const outOffset = validateOffsetInt8(sorterRec.outputOffset, edge.fromIdx, "outputOffset");
+    const distSq = vec3DistanceSq(
+      toWorld(readSorterEndPos(store, fromSlot, "out")),
+      toWorld(readSlotPos(store, toSlot)),
+    );
+    if (distSq > SORTER_BELT_MAX_DIST_SQ) {
+      throw invalidBlueprint(
+        `Sorter output (${edge.fromIdx} -> ${edge.toIdx}) exceeds belt attachment distance.`,
+      );
+    }
+    wrapDirectOp(
+      () => connectEdgeDirect(store, EDGE_KIND.SorterToBelt, fromSlot, 0, toSlot, 0, outOffset),
+      `Invalid sorter-to-belt connection (${edge.fromIdx} -> ${edge.toIdx})`,
+    );
+    return;
+  }
+
+  if (hasSlots(fromKind) && toKind === KIND_CODE.Sorter && edge.toSlot === 1) {
+    wrapDirectOp(() => {
+      const worldSlot = computeSlotWorldGridPosition(store, fromSlot, edge.fromSlot);
+      store.posX[toSlot] = worldSlot.x;
+      store.posY[toSlot] = worldSlot.y;
+      store.posZ[toSlot] = worldSlot.z;
+      connectEdgeDirect(store, EDGE_KIND.SlotToSorter, fromSlot, edge.fromSlot, toSlot, 1, 0);
+    }, `Invalid slot-to-sorter connection (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx})`);
+    return;
+  }
+
+  if (fromKind === KIND_CODE.Sorter && hasSlots(toKind) && edge.fromSlot === 0) {
+    wrapDirectOp(() => {
+      const worldSlot = computeSlotWorldGridPosition(store, toSlot, edge.toSlot);
+      store.endPosX[fromSlot] = worldSlot.x;
+      store.endPosY[fromSlot] = worldSlot.y;
+      store.endPosZ[fromSlot] = worldSlot.z;
+      connectEdgeDirect(store, EDGE_KIND.SorterToSlot, fromSlot, 0, toSlot, edge.toSlot, 0);
+    }, `Invalid sorter-to-slot connection (${edge.fromIdx} -> ${edge.toIdx}:${edge.toSlot})`);
+    return;
+  }
+
+  const fromStride = getPortStride(fromKind);
+  if (fromStride > 0 && toKind === KIND_CODE.ConveyorBelt) {
+    if (edge.fromSlot < 0 || edge.fromSlot >= fromStride) {
+      throw invalidBlueprint(`Invalid port index ${edge.fromSlot} on building ${edge.fromIdx}.`);
+    }
+    const distSq = vec3DistanceSq(
+      toWorld(readSlotPos(store, fromSlot)),
+      toWorld(readSlotPos(store, toSlot)),
+    );
+    if (distSq > PORT_CONNECTION_MAX_DIST_SQ) {
+      throw invalidBlueprint(
+        `Port-to-belt connection (${edge.fromIdx} -> ${edge.toIdx}) exceeds native distance.`,
+      );
+    }
+    wrapDirectOp(
+      () => connectEdgeDirect(store, EDGE_KIND.PortToBelt, fromSlot, edge.fromSlot, toSlot, 1, 0),
+      `Invalid port-to-belt connection (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx})`,
+    );
+    return;
+  }
+
+  const toStride = getPortStride(toKind);
+  if (fromKind === KIND_CODE.ConveyorBelt && toStride > 0) {
+    if (edge.toSlot < 0 || edge.toSlot >= toStride) {
+      throw invalidBlueprint(`Invalid port index ${edge.toSlot} on building ${edge.toIdx}.`);
+    }
+    const distSq = vec3DistanceSq(
+      toWorld(readSlotPos(store, fromSlot)),
+      toWorld(readSlotPos(store, toSlot)),
+    );
+    if (distSq > PORT_CONNECTION_MAX_DIST_SQ) {
+      throw invalidBlueprint(
+        `Belt-to-port connection (${edge.fromIdx} -> ${edge.toIdx}) exceeds native distance.`,
+      );
+    }
+    wrapDirectOp(
+      () => connectEdgeDirect(store, EDGE_KIND.BeltToPort, fromSlot, 0, toSlot, edge.toSlot, 0),
+      `Invalid belt-to-port connection (${edge.fromIdx} -> ${edge.toIdx}:${edge.toSlot})`,
+    );
+    return;
+  }
+
+  throw invalidBlueprint(
+    `Unsupported native connection (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
+  );
+}
+
+/**
+ * Deduplicates and restores all native blueprint stacking links (`15 -> 14`) and cargo connections.
+ */
+export function importConnectionsAndStacks(
+  store: FactoryStore,
+  records: readonly BlueprintBuilding[],
+  slotByIndex: Int32Array,
+): void {
+  const seen = new Set<string>();
+  const stacks: RawNativeEdge[] = [];
+  const edges: RawNativeEdge[] = [];
+
+  const enqueue = (fromIdx: number, fromSlot: number, toIdx: number, toSlot: number): void => {
+    if (
+      !Number.isInteger(fromIdx) ||
+      !Number.isInteger(toIdx) ||
+      fromIdx < 0 ||
+      fromIdx >= records.length ||
+      toIdx < 0 ||
+      toIdx >= records.length
+    ) {
+      throw invalidBlueprint(`Invalid blueprint connection reference (${fromIdx} -> ${toIdx}).`);
+    }
+    let keyFromSlot = fromSlot;
+    let keyToSlot = toSlot;
+    const fromSlotIdx = slotByIndex[fromIdx] ?? -1;
+    const toSlotIdx = slotByIndex[toIdx] ?? -1;
+    const fromKind = fromSlotIdx >= 0 ? (store.kind[fromSlotIdx] ?? -1) : -1;
+    const toKind = toSlotIdx >= 0 ? (store.kind[toSlotIdx] ?? -1) : -1;
+    if (
+      fromKind === KIND_CODE.ConveyorBelt &&
+      toKind === KIND_CODE.Sorter &&
+      toSlot === 1 &&
+      fromSlot >= -1
+    ) {
+      keyFromSlot = -1;
+    } else if (
+      fromKind === KIND_CODE.Sorter &&
+      toKind === KIND_CODE.ConveyorBelt &&
+      fromSlot === 0 &&
+      toSlot >= -1
+    ) {
+      keyToSlot = -1;
+    }
+
+    const key = `${fromIdx},${keyFromSlot},${toIdx},${keyToSlot}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const entry: RawNativeEdge = { fromIdx, fromSlot, toIdx, toSlot };
+    if (fromSlot === 15 && toSlot === 14) {
+      stacks.push(entry);
+    } else {
+      edges.push(entry);
+    }
+  };
+
+  for (let i = 0; i < records.length; i += 1) {
+    const rec = records[i];
+    if (rec === undefined) continue;
+    if (rec.outputObjIndex !== -1) {
+      enqueue(i, rec.outputFromSlot, rec.outputObjIndex, rec.outputToSlot);
+    }
+    if (rec.inputObjIndex !== -1) {
+      enqueue(rec.inputObjIndex, rec.inputFromSlot, i, rec.inputToSlot);
+    }
+  }
+
+  for (let i = 0; i < stacks.length; i += 1) {
+    const st = stacks[i];
+    if (st === undefined) continue;
+    const bottomSlot = slotByIndex[st.fromIdx] ?? -1;
+    const topSlot = slotByIndex[st.toIdx] ?? -1;
+    applyStackLink(store, bottomSlot, topSlot, st);
+  }
+
+  for (let i = 0; i < edges.length; i += 1) {
+    const edge = edges[i];
+    if (edge !== undefined) {
+      applyNonStackEdge(store, records, slotByIndex, edge);
+    }
+  }
+}
+
+/**
+ * Populates blueprint-owned `outputObjIndex`/`inputObjIndex` link fields on exported records.
+ */
+export function exportConnectionsAndStacks(
+  store: FactoryStore,
+  records: BlueprintBuilding[],
+): void {
+  for (let slot = 0; slot < store.count; slot += 1) {
+    const bottom = store.stackBottomSlot[slot] ?? -1;
+    if (bottom >= 0) {
+      const rec = records[slot];
+      if (rec !== undefined) {
+        rec.inputObjIndex = bottom;
+        rec.inputFromSlot = 15;
+        rec.inputToSlot = 14;
+      }
+    }
+  }
+
+  for (let e = 0; e < store.edgeCount; e += 1) {
+    const kind = store.edgeKind[e] ?? 0;
+    const fromSlot = store.edgeFromSlot[e] ?? -1;
+    const toSlot = store.edgeToSlot[e] ?? -1;
+    const fromIdx = store.edgeFromIndex[e] ?? 0;
+    const toIdx = store.edgeToIndex[e] ?? 0;
+    const offset = store.edgeOffset[e] ?? 0;
+
+    switch (kind) {
+      case EDGE_KIND.BeltToBelt: {
+        const fromRec = records[fromSlot];
+        if (fromRec !== undefined) {
+          fromRec.outputObjIndex = toSlot;
+          fromRec.outputFromSlot = 0;
+          fromRec.outputToSlot = toIdx;
+        }
+        break;
+      }
+      case EDGE_KIND.BeltToPort: {
+        const fromRec = records[fromSlot];
+        if (fromRec !== undefined) {
+          fromRec.outputObjIndex = toSlot;
+          fromRec.outputFromSlot = 0;
+          fromRec.outputToSlot = toIdx;
+        }
+        break;
+      }
+      case EDGE_KIND.PortToBelt: {
+        const toRec = records[toSlot];
+        if (toRec !== undefined) {
+          toRec.inputObjIndex = fromSlot;
+          toRec.inputFromSlot = fromIdx;
+          toRec.inputToSlot = 1;
+        }
+        break;
+      }
+      case EDGE_KIND.BeltToSorter: {
+        const toRec = records[toSlot];
+        if (toRec !== undefined) {
+          toRec.inputObjIndex = fromSlot;
+          toRec.inputFromSlot = -1;
+          toRec.inputToSlot = 1;
+          toRec.inputOffset = offset;
+        }
+        break;
+      }
+      case EDGE_KIND.SlotToSorter: {
+        const toRec = records[toSlot];
+        if (toRec !== undefined) {
+          toRec.inputObjIndex = fromSlot;
+          toRec.inputFromSlot = fromIdx;
+          toRec.inputToSlot = 1;
+          toRec.inputOffset = 0;
+        }
+        break;
+      }
+      case EDGE_KIND.SorterToBelt: {
+        const fromRec = records[fromSlot];
+        if (fromRec !== undefined) {
+          fromRec.outputObjIndex = toSlot;
+          fromRec.outputFromSlot = 0;
+          fromRec.outputToSlot = -1;
+          fromRec.outputOffset = offset;
+        }
+        break;
+      }
+      case EDGE_KIND.SorterToSlot: {
+        const fromRec = records[fromSlot];
+        if (fromRec !== undefined) {
+          fromRec.outputObjIndex = toSlot;
+          fromRec.outputFromSlot = 0;
+          fromRec.outputToSlot = toIdx;
+          fromRec.outputOffset = 0;
+        }
+        break;
+      }
+    }
+  }
+}

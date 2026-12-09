@@ -1,7 +1,48 @@
-import type { Blueprint, BlueprintLayout } from "@dspws/blueprint";
+import {
+  type Blueprint,
+  type BlueprintArea,
+  type BlueprintBuilding,
+  BlueprintLayout,
+  dateToTicks,
+} from "@dspws/blueprint";
+import { rebuildAddonLinks } from "../buildings/spatial-indexes.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
-import type { FactoryStore } from "../engine/factory-store.js";
-import type { SignalIconId } from "../generated/catalog.js";
+import { createFactoryStore, EDGE_KIND, type FactoryStore } from "../engine/factory-store.js";
+import {
+  BUILDING_SPECS,
+  type BuildingItemId,
+  GAME_VERSION,
+  type SignalIconId,
+} from "../generated/catalog.js";
+import {
+  toGrid,
+  toMetres,
+  toWorld,
+  transformVec3ByQuat,
+  type Vector3,
+  vec3DistanceSq,
+  vec3LengthSq,
+  vec3Sub,
+  yawQuaternion,
+} from "../math/vec3.js";
+import { exportConnectionsAndStacks, importConnectionsAndStacks } from "./connections.js";
+import {
+  exportBuildingToRecord,
+  importBuildingFromRecord,
+  invalidBlueprint,
+  restoreSplitterSettingsFromRecords,
+} from "./settings.js";
+import {
+  applyVerticalBeltOffsetsOnExport,
+  normalizeVerticalBeltsOnImport,
+} from "./vertical-belts.js";
+
+const EQUATORIAL_SEGMENTS = 200;
+const INT16_MAX = 32767;
+const BELT_CONNECTION_MAX_DIST_SQ = Math.fround(5.3);
+const PORT_CONNECTION_MAX_DIST_SQ = Math.fround(16);
+const SORTER_BELT_MAX_DIST_SQ = Math.fround(5);
+const STACK_POS_TOLERANCE_SQ = Math.fround(1e-8);
 
 /** Optional metadata overrides when projecting a {@link Factory} via {@link factoryToBlueprint}. */
 export interface BlueprintExportOptions {
@@ -31,6 +72,98 @@ export interface BlueprintExportOptions {
   readonly timeTicks?: bigint;
 }
 
+function encodeAxisBounds(
+  hasEndpoints: boolean,
+  min: number,
+  max: number,
+): { readonly size: number; readonly origin: number } {
+  if (!hasEndpoints) {
+    return { size: 1, origin: 0 };
+  }
+  const origin = Math.floor(min);
+  const size = Math.ceil(max) - origin + 1;
+  return size <= INT16_MAX ? { size, origin } : { size: 1, origin: 0 };
+}
+
+function recordPos(rec: BlueprintBuilding): Vector3 {
+  return { x: rec.localOffsetX, y: rec.localOffsetY, z: rec.localOffsetZ };
+}
+
+function recordSecondPos(rec: BlueprintBuilding): Vector3 {
+  return {
+    x: rec.localOffsetX2 ?? rec.localOffsetX,
+    y: rec.localOffsetY2 ?? rec.localOffsetY,
+    z: rec.localOffsetZ2 ?? rec.localOffsetZ,
+  };
+}
+
+function validateShiftedGeometry(store: FactoryStore, records: readonly BlueprintBuilding[]): void {
+  for (let e = 0; e < store.edgeCount; e += 1) {
+    const kind = store.edgeKind[e] ?? 0;
+    const fromSlot = store.edgeFromSlot[e] ?? -1;
+    const toSlot = store.edgeToSlot[e] ?? -1;
+    const fromRec = records[fromSlot];
+    const toRec = records[toSlot];
+    if (fromRec === undefined || toRec === undefined) continue;
+
+    switch (kind) {
+      case EDGE_KIND.BeltToBelt: {
+        const distSq = vec3DistanceSq(toWorld(recordPos(fromRec)), toWorld(recordPos(toRec)));
+        if (distSq > BELT_CONNECTION_MAX_DIST_SQ) {
+          throw invalidBlueprint(
+            `Shifted blueprint connection (${fromRec.index} -> ${toRec.index}) exceeds native belt distance.`,
+          );
+        }
+        break;
+      }
+      case EDGE_KIND.BeltToPort:
+      case EDGE_KIND.PortToBelt: {
+        const distSq = vec3DistanceSq(toWorld(recordPos(fromRec)), toWorld(recordPos(toRec)));
+        if (distSq > PORT_CONNECTION_MAX_DIST_SQ) {
+          throw invalidBlueprint(
+            `Shifted blueprint connection (${fromRec.index} -> ${toRec.index}) exceeds native port distance.`,
+          );
+        }
+        break;
+      }
+      case EDGE_KIND.BeltToSorter: {
+        const distSq = vec3DistanceSq(toWorld(recordPos(toRec)), toWorld(recordPos(fromRec)));
+        if (distSq > SORTER_BELT_MAX_DIST_SQ) {
+          throw invalidBlueprint(
+            `Shifted blueprint sorter link (${fromRec.index} -> ${toRec.index}) exceeds belt attachment distance.`,
+          );
+        }
+        break;
+      }
+      case EDGE_KIND.SorterToBelt: {
+        const distSq = vec3DistanceSq(toWorld(recordSecondPos(fromRec)), toWorld(recordPos(toRec)));
+        if (distSq > SORTER_BELT_MAX_DIST_SQ) {
+          throw invalidBlueprint(
+            `Shifted blueprint sorter link (${fromRec.index} -> ${toRec.index}) exceeds belt attachment distance.`,
+          );
+        }
+        break;
+      }
+    }
+  }
+
+  for (let slot = 0; slot < store.count; slot += 1) {
+    const bottomSlot = store.stackBottomSlot[slot] ?? -1;
+    if (bottomSlot < 0) continue;
+    const lowerRec = records[bottomSlot];
+    const upperRec = records[slot];
+    if (lowerRec === undefined || upperRec === undefined) continue;
+    const bottomSpec = BUILDING_SPECS[(store.itemId[bottomSlot] ?? 0) as BuildingItemId];
+    const joint = toGrid(transformVec3ByQuat(bottomSpec.lapJoint, yawQuaternion(lowerRec.yaw)));
+    const delta = vec3Sub(vec3Sub(recordPos(upperRec), recordPos(lowerRec)), joint);
+    if (vec3LengthSq(toMetres(delta)) > STACK_POS_TOLERANCE_SQ) {
+      throw invalidBlueprint(
+        `Shifted building stack (${lowerRec.index} -> ${upperRec.index}) is outside the native stacking joint tolerance.`,
+      );
+    }
+  }
+}
+
 /**
  * Projects a {@link FactoryStore} into a native DSP {@link Blueprint} structure.
  */
@@ -38,21 +171,165 @@ export function factoryStoreToBlueprint(
   store: FactoryStore,
   options?: BlueprintExportOptions,
 ): Blueprint {
-  void store;
-  void options;
-  throw new FactoryError(
-    FactoryErrorCode.UNSUPPORTED_BUILDING,
-    "Blueprint projection is not yet initialized.",
-  );
+  if (options !== undefined && (options === null || typeof options !== "object")) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "BlueprintExportOptions must be an object when provided.",
+    );
+  }
+
+  const count = store.count;
+  const records = new Array<BlueprintBuilding>(count);
+  for (let i = 0; i < count; i += 1) {
+    records[i] = exportBuildingToRecord(store, i, i);
+  }
+
+  applyVerticalBeltOffsetsOnExport(store, records);
+
+  let hasEndpoints = false;
+  let minX = 0;
+  let maxX = 0;
+  let minY = 0;
+  let maxY = 0;
+
+  for (let i = 0; i < count; i += 1) {
+    const rec = records[i];
+    if (rec === undefined) continue;
+    const x1 = rec.localOffsetX;
+    const y1 = rec.localOffsetY;
+    const x2 = rec.localOffsetX2 ?? x1;
+    const y2 = rec.localOffsetY2 ?? y1;
+    if (!hasEndpoints) {
+      minX = maxX = x1;
+      minY = maxY = y1;
+      hasEndpoints = true;
+    }
+    minX = Math.min(minX, x1, x2);
+    maxX = Math.max(maxX, x1, x2);
+    minY = Math.min(minY, y1, y2);
+    maxY = Math.max(maxY, y1, y2);
+  }
+
+  const xBounds = encodeAxisBounds(hasEndpoints, minX, maxX);
+  const yBounds = encodeAxisBounds(hasEndpoints, minY, maxY);
+
+  if (xBounds.origin !== 0 || yBounds.origin !== 0) {
+    for (let i = 0; i < count; i += 1) {
+      const rec = records[i];
+      if (rec === undefined) continue;
+      rec.localOffsetX = Math.fround(rec.localOffsetX - xBounds.origin);
+      rec.localOffsetY = Math.fround(rec.localOffsetY - yBounds.origin);
+      if (rec.localOffsetX2 !== undefined) {
+        rec.localOffsetX2 = Math.fround(rec.localOffsetX2 - xBounds.origin);
+      }
+      if (rec.localOffsetY2 !== undefined) {
+        rec.localOffsetY2 = Math.fround(rec.localOffsetY2 - yBounds.origin);
+      }
+    }
+    validateShiftedGeometry(store, records);
+  }
+
+  exportConnectionsAndStacks(store, records);
+
+  const area: BlueprintArea = {
+    index: 0,
+    parentIndex: -1,
+    tropicAnchor: 0,
+    areaSegments: EQUATORIAL_SEGMENTS,
+    anchorLocalOffsetX: 0,
+    anchorLocalOffsetY: 0,
+    width: xBounds.size,
+    height: yBounds.size,
+  };
+
+  const blueprint: Blueprint = {
+    layout: options?.layout ?? BlueprintLayout.OneIcon,
+    icon0: options?.icon0 ?? 0,
+    icon1: options?.icon1 ?? 0,
+    icon2: options?.icon2 ?? 0,
+    icon3: options?.icon3 ?? 0,
+    icon4: options?.icon4 ?? 0,
+    timeTicks: options?.timeTicks ?? dateToTicks(new Date()),
+    gameVersion: GAME_VERSION,
+    shortDesc: options?.shortDesc ?? "",
+    desc: options?.desc ?? "",
+    cursorOffsetX: Math.trunc(xBounds.size / 2),
+    cursorOffsetY: Math.trunc(yBounds.size / 2),
+    cursorTargetArea: 0,
+    dragBoxSizeX: xBounds.size,
+    dragBoxSizeY: yBounds.size,
+    primaryAreaIdx: 0,
+    areas: [area],
+    buildings: records,
+    patch: 1,
+  };
+
+  if (options?.author !== undefined) {
+    blueprint.author = options.author;
+  }
+  if (options?.customVersion !== undefined) {
+    blueprint.customVersion = options.customVersion;
+  }
+  if (options?.externalFields !== undefined) {
+    blueprint.externalFields = options.externalFields;
+  }
+
+  return blueprint;
 }
 
 /**
  * Projects a decoded native DSP {@link Blueprint} into a new {@link FactoryStore}.
  */
 export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
-  void blueprint;
-  throw new FactoryError(
-    FactoryErrorCode.UNSUPPORTED_BUILDING,
-    "Blueprint projection is not yet initialized.",
-  );
+  if (blueprint === null || typeof blueprint !== "object") {
+    throw invalidBlueprint("Native blueprint must be an object.");
+  }
+  const { areas, buildings: records } = blueprint;
+  if (!Array.isArray(areas) || !Array.isArray(records)) {
+    throw invalidBlueprint("Native factory projection requires building and area arrays.");
+  }
+  if (areas.length > 1) {
+    throw invalidBlueprint(
+      `Multi-area blueprints (${areas.length} areas) are not supported; expected a single area.`,
+    );
+  }
+  if (records.length === 0) {
+    if (areas.length === 1 && areas[0]?.index !== 0) {
+      throw invalidBlueprint(`Blueprint area 0 has invalid index ${String(areas[0]?.index)}.`);
+    }
+    return createFactoryStore();
+  }
+  if (areas.length !== 1 || areas[0] === undefined || areas[0].index !== 0) {
+    throw invalidBlueprint("Blueprint projection requires a single area with index 0.");
+  }
+
+  const store = createFactoryStore(Math.max(64, records.length));
+  const slotByIndex = new Int32Array(records.length);
+
+  for (let i = 0; i < records.length; i += 1) {
+    const rec = records[i];
+    if (rec === undefined || rec === null || typeof rec !== "object") {
+      throw invalidBlueprint(`Native building ${i} has no record.`);
+    }
+    if (!Number.isInteger(rec.index) || rec.index !== i) {
+      throw invalidBlueprint(`Native building ${i}: invalid or non-contiguous index ${rec.index}.`);
+    }
+    if (rec.areaIndex !== 0) {
+      throw invalidBlueprint(
+        `Native building ${i}: occupies unsupported area ${rec.areaIndex} (expected area 0).`,
+      );
+    }
+    slotByIndex[i] = importBuildingFromRecord(store, rec);
+  }
+
+  importConnectionsAndStacks(store, records, slotByIndex);
+  normalizeVerticalBeltsOnImport(store);
+  restoreSplitterSettingsFromRecords(store, records, slotByIndex);
+  rebuildAddonLinks(store);
+
+  store.stateVersion = 1;
+  store.revision = 0;
+  store.geometryRevision = 0;
+  store.topologyRevision = 0;
+  return store;
 }

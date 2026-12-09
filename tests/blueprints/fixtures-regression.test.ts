@@ -1,0 +1,278 @@
+import fs from "node:fs";
+import path from "node:path";
+import { type Blueprint, decodeBlueprint, encodeBlueprint } from "@dspws/blueprint";
+import {
+  type AnyBuilding,
+  BuildingKind,
+  blueprintToFactory,
+  decodeFactory,
+  encodeFactory,
+  type Factory,
+  FactoryError,
+  FactoryErrorCode,
+  factoryToBlueprint,
+  type SorterEndpoint,
+} from "@dspws/core";
+import { describe, expect, it } from "vitest";
+
+interface FixtureManifestEntry {
+  readonly id: string;
+  readonly category: string;
+  readonly path: string;
+  readonly bytes: number;
+  readonly description: string;
+}
+
+interface FixtureManifest {
+  readonly version: number;
+  readonly sampleCount: number;
+  readonly samples: readonly FixtureManifestEntry[];
+}
+
+const researchRoot = path.resolve(import.meta.dirname, "..", "..", "..", "research");
+const manifestPath = path.join(researchRoot, "fixtures", "blueprints", "manifest.json");
+const hasFixtures = fs.existsSync(manifestPath);
+
+const manifest: FixtureManifest | null = hasFixtures
+  ? (JSON.parse(fs.readFileSync(manifestPath, "utf8")) as FixtureManifest)
+  : null;
+
+/**
+ * Six captures from the corpus intentionally exercise building kinds excluded from the v1 factory model:
+ * power network poles beyond the 18 v1 kinds (`power-*`), Battlefield Analysis Base (`storage-mkii-filtered-stack`),
+ * and planetary/interstellar logistics stations (`pls-full-config`, `ils-full-config`).
+ */
+const NON_V1_FIXTURE_IDS = new Set([
+  "power/power-chain-tesla",
+  "power/power-chain-wireless",
+  "power/power-chain-satellite",
+  "logistics-storage/storage-mkii-filtered-stack",
+  "logistics-storage/pls-full-config",
+  "logistics-storage/ils-full-config",
+]);
+
+/**
+ * Hand-constructed binary envelope fixture (`basic/native-sample`) with `PileSorter` `modelIndex = 0`
+ * (real game model `483`) for binary decoder coverage; strict model validation rejects it as unsupported.
+ */
+const CONSTRUCTED_INVALID_MODEL_FIXTURE_IDS = new Set(["basic/native-sample"]);
+
+function kindHistogram(buildings: readonly AnyBuilding[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const b of buildings) {
+    counts[b.kind] = (counts[b.kind] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function sorterEndpointIdentity(endpoint: SorterEndpoint): string {
+  if (endpoint.belt !== undefined) {
+    return `belt:${endpoint.belt.id}:${endpoint.offset ?? 0}`;
+  }
+  if (endpoint.slot !== undefined) {
+    return `slot:${endpoint.slot.building.id}:${endpoint.slot.index}`;
+  }
+  return "none";
+}
+
+function wrappedAngleDelta(a: number, b: number): number {
+  let d = (a - b) % 360;
+  if (d > 180) d -= 360;
+  else if (d < -180) d += 360;
+  return Math.abs(d);
+}
+
+function assertBlueprintRecordsMatch(
+  expected: Blueprint,
+  actual: Blueprint,
+  fixtureId: string,
+): void {
+  expect(actual.buildings, fixtureId).toHaveLength(expected.buildings.length);
+  for (let i = 0; i < expected.buildings.length; i += 1) {
+    const a = expected.buildings[i];
+    const b = actual.buildings[i];
+    expect(a, `${fixtureId}[${i}]`).toBeDefined();
+    expect(b, `${fixtureId}[${i}]`).toBeDefined();
+    if (!a || !b) continue;
+
+    expect(b.itemId, `${fixtureId}[${i}].itemId`).toBe(a.itemId);
+    expect(b.modelIndex, `${fixtureId}[${i}].modelIndex`).toBe(a.modelIndex);
+    expect(b.recipeId, `${fixtureId}[${i}].recipeId`).toBe(a.recipeId);
+    expect(b.filterId, `${fixtureId}[${i}].filterId`).toBe(a.filterId);
+    expect([...b.parameters], `${fixtureId}[${i}].parameters`).toEqual([...a.parameters]);
+    expect(b.outputObjIndex, `${fixtureId}[${i}].outputObjIndex`).toBe(a.outputObjIndex);
+    expect(b.outputFromSlot, `${fixtureId}[${i}].outputFromSlot`).toBe(a.outputFromSlot);
+    expect(b.outputToSlot, `${fixtureId}[${i}].outputToSlot`).toBe(a.outputToSlot);
+    expect(b.inputObjIndex, `${fixtureId}[${i}].inputObjIndex`).toBe(a.inputObjIndex);
+    expect(b.inputFromSlot, `${fixtureId}[${i}].inputFromSlot`).toBe(a.inputFromSlot);
+    expect(b.inputToSlot, `${fixtureId}[${i}].inputToSlot`).toBe(a.inputToSlot);
+    expect(b.outputOffset, `${fixtureId}[${i}].outputOffset`).toBe(a.outputOffset);
+    expect(b.inputOffset, `${fixtureId}[${i}].inputOffset`).toBe(a.inputOffset);
+
+    expect(Math.abs(b.localOffsetX - a.localOffsetX), `${fixtureId}[${i}].x`).toBeLessThan(1e-4);
+    expect(Math.abs(b.localOffsetY - a.localOffsetY), `${fixtureId}[${i}].y`).toBeLessThan(1e-4);
+    expect(Math.abs(b.localOffsetZ - a.localOffsetZ), `${fixtureId}[${i}].z`).toBeLessThan(1e-5);
+    expect(wrappedAngleDelta(b.yaw, a.yaw), `${fixtureId}[${i}].yaw`).toBeLessThan(2e-3);
+  }
+}
+
+function assertFactorySemanticsMatch(f1: Factory, f2: Factory, fixtureId: string): void {
+  expect(f2.buildings, fixtureId).toHaveLength(f1.buildings.length);
+  expect(kindHistogram(f2.buildings), fixtureId).toEqual(kindHistogram(f1.buildings));
+
+  for (let i = 0; i < f1.buildings.length; i += 1) {
+    const b1 = f1.buildings[i];
+    const b2 = f2.buildings[i];
+    expect(b1, `${fixtureId}[${i}]`).toBeDefined();
+    expect(b2, `${fixtureId}[${i}]`).toBeDefined();
+    if (!b1 || !b2) continue;
+
+    expect(b2.kind, `${fixtureId}[${i}].kind`).toBe(b1.kind);
+    expect(b2.itemId, `${fixtureId}[${i}].itemId`).toBe(b1.itemId);
+
+    if (b1.kind === BuildingKind.ConveyorBelt && b2.kind === BuildingKind.ConveyorBelt) {
+      expect(b2.signal, `${fixtureId}[${i}].signal`).toEqual(b1.signal);
+      expect(b2.outputBelt?.id ?? null).toBe(b1.outputBelt?.id ?? null);
+      expect(b2.inputBelts.map((x) => x.id)).toEqual(b1.inputBelts.map((x) => x.id));
+      expect(b2.inputPort?.building.id ?? null).toBe(b1.inputPort?.building.id ?? null);
+      expect(b2.inputPort?.index ?? -1).toBe(b1.inputPort?.index ?? -1);
+      expect(b2.outputPort?.building.id ?? null).toBe(b1.outputPort?.building.id ?? null);
+      expect(b2.outputPort?.index ?? -1).toBe(b1.outputPort?.index ?? -1);
+      expect(b2.inputSorters.map((s) => s.id)).toEqual(b1.inputSorters.map((s) => s.id));
+      expect(b2.outputSorters.map((s) => s.id)).toEqual(b1.outputSorters.map((s) => s.id));
+    } else if (b1.kind === BuildingKind.Sorter && b2.kind === BuildingKind.Sorter) {
+      expect(b2.filterId).toBe(b1.filterId);
+      expect(sorterEndpointIdentity(b2.input)).toBe(sorterEndpointIdentity(b1.input));
+      expect(sorterEndpointIdentity(b2.output)).toBe(sorterEndpointIdentity(b1.output));
+    } else if (b1.kind === BuildingKind.Splitter && b2.kind === BuildingKind.Splitter) {
+      expect(b2.layout).toBe(b1.layout);
+      expect(b2.priorityInput?.index ?? -1).toBe(b1.priorityInput?.index ?? -1);
+      expect(b2.priorityOutput?.index ?? -1).toBe(b1.priorityOutput?.index ?? -1);
+      expect(b2.priorityFilterId).toBe(b1.priorityFilterId);
+      expect(b2.stackBottom?.id ?? null).toBe(b1.stackBottom?.id ?? null);
+      expect(b2.stackTop?.id ?? null).toBe(b1.stackTop?.id ?? null);
+      expect(b2.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`)).toEqual(
+        b1.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`),
+      );
+    } else if (b1.kind === BuildingKind.Lab && b2.kind === BuildingKind.Lab) {
+      expect(b2.researchMode).toBe(b1.researchMode);
+      expect(b2.recipeId).toBe(b1.recipeId);
+      expect(b2.forceAcceleration).toBe(b1.forceAcceleration);
+      expect(b2.stackBottom?.id ?? null).toBe(b1.stackBottom?.id ?? null);
+      expect(b2.stackTop?.id ?? null).toBe(b1.stackTop?.id ?? null);
+      expect(b2.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`)).toEqual(
+        b1.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`),
+      );
+    } else if (b1.kind === BuildingKind.TrafficMonitor && b2.kind === BuildingKind.TrafficMonitor) {
+      expect(b2.targetBelt?.id ?? null).toBe(b1.targetBelt?.id ?? null);
+      expect(b2.offset).toBe(b1.offset);
+      expect(b2.filterId).toBe(b1.filterId);
+      expect(b2.periodSeconds).toBe(b1.periodSeconds);
+      expect(b2.targetItemsPerMinute).toBe(b1.targetItemsPerMinute);
+      expect(b2.comparison).toBe(b1.comparison);
+      expect(b2.warningTrigger).toBe(b1.warningTrigger);
+      expect(b2.speakerTrigger).toBe(b1.speakerTrigger);
+      expect(b2.passColor).toBe(b1.passColor);
+      expect(b2.failColor).toBe(b1.failColor);
+      expect(b2.toneId).toBe(b1.toneId);
+      expect(b2.volume).toBe(b1.volume);
+      expect(b2.soundPitch).toBe(b1.soundPitch);
+      expect(b2.repeatSound).toBe(b1.repeatSound);
+      expect(b2.soundLengthSeconds).toBe(b1.soundLengthSeconds);
+      expect(b2.warningIconId).toBe(b1.warningIconId);
+      expect(b2.soundFalloff).toEqual(b1.soundFalloff);
+      expect(b2.sandboxMode).toBe(b1.sandboxMode);
+      expect(b2.digitalSignalChannel).toBe(b1.digitalSignalChannel);
+    } else if (
+      (b1.kind === BuildingKind.DepotMkI || b1.kind === BuildingKind.DepotMkII) &&
+      b2.kind === b1.kind
+    ) {
+      expect(b2.bannedCount).toBe(b1.bannedCount);
+      expect(b2.filterIds).toEqual(b1.filterIds);
+      expect(b2.stackBottom?.id ?? null).toBe(b1.stackBottom?.id ?? null);
+      expect(b2.stackTop?.id ?? null).toBe(b1.stackTop?.id ?? null);
+      expect(b2.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`)).toEqual(
+        b1.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`),
+      );
+    } else if (b1.kind === BuildingKind.StorageTank && b2.kind === BuildingKind.StorageTank) {
+      expect(b2.inputEnabled).toBe(b1.inputEnabled);
+      expect(b2.outputEnabled).toBe(b1.outputEnabled);
+      expect(b2.stackBottom?.id ?? null).toBe(b1.stackBottom?.id ?? null);
+      expect(b2.stackTop?.id ?? null).toBe(b1.stackTop?.id ?? null);
+      expect(b2.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`)).toEqual(
+        b1.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`),
+      );
+    } else if (b1.kind === BuildingKind.Fractionator && b2.kind === BuildingKind.Fractionator) {
+      expect(b2.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`)).toEqual(
+        b1.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`),
+      );
+    } else if (b1.kind === BuildingKind.SprayCoater && b2.kind === BuildingKind.SprayCoater) {
+      expect(b2.cargoBelt?.id ?? null).toBe(b1.cargoBelt?.id ?? null);
+      expect(b2.proliferatorBelt?.id ?? null).toBe(b1.proliferatorBelt?.id ?? null);
+    } else if (
+      (b1.kind === BuildingKind.AssemblingMachine ||
+        b1.kind === BuildingKind.Smelter ||
+        b1.kind === BuildingKind.ChemicalPlant ||
+        b1.kind === BuildingKind.OilRefinery ||
+        b1.kind === BuildingKind.MiniatureParticleCollider) &&
+      b2.kind === b1.kind
+    ) {
+      expect(b2.recipeId).toBe(b1.recipeId);
+      expect(b2.forceAcceleration).toBe(b1.forceAcceleration);
+      expect(b2.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`)).toEqual(
+        b1.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`),
+      );
+    }
+  }
+}
+
+describe.skipIf(!hasFixtures)("Real-game 101 blueprint fixtures regression suite", () => {
+  it("accounts for all 101 fixtures (6 non-v1 + 1 synthetic invalid model + 94 supported captures)", () => {
+    expect(manifest).not.toBeNull();
+    if (!manifest) return;
+
+    expect(manifest.samples).toHaveLength(101);
+    const nonV1Samples = manifest.samples.filter((s) => NON_V1_FIXTURE_IDS.has(s.id));
+    const invalidModelSamples = manifest.samples.filter((s) =>
+      CONSTRUCTED_INVALID_MODEL_FIXTURE_IDS.has(s.id),
+    );
+    const supportedSamples = manifest.samples.filter(
+      (s) => !NON_V1_FIXTURE_IDS.has(s.id) && !CONSTRUCTED_INVALID_MODEL_FIXTURE_IDS.has(s.id),
+    );
+
+    expect(nonV1Samples).toHaveLength(6);
+    expect(invalidModelSamples).toHaveLength(1);
+    expect(supportedSamples).toHaveLength(94);
+
+    for (const sample of [...nonV1Samples, ...invalidModelSamples]) {
+      const raw = fs.readFileSync(path.join(researchRoot, sample.path), "utf8");
+      const decoded = decodeBlueprint(raw);
+      try {
+        blueprintToFactory(decoded);
+        expect.unreachable(`Expected UNSUPPORTED_BUILDING for ${sample.id}`);
+      } catch (err) {
+        expect(err, sample.id).toBeInstanceOf(FactoryError);
+        expect((err as FactoryError).code, sample.id).toBe(FactoryErrorCode.UNSUPPORTED_BUILDING);
+      }
+    }
+
+    for (const sample of supportedSamples) {
+      const raw = fs.readFileSync(path.join(researchRoot, sample.path), "utf8");
+      const bp0 = decodeBlueprint(raw);
+      const f1 = blueprintToFactory(bp0);
+      expect(f1.buildings, sample.id).toHaveLength(bp0.buildings.length);
+
+      const snapshotCopy = decodeFactory(encodeFactory(f1));
+      assertFactorySemanticsMatch(f1, snapshotCopy, `${sample.id} (snapshot)`);
+
+      const bp1 = factoryToBlueprint(f1);
+      const encodedText = encodeBlueprint(bp1);
+      const bp1Decoded = decodeBlueprint(encodedText);
+      const f2 = blueprintToFactory(bp1Decoded);
+      const bp2 = factoryToBlueprint(f2);
+
+      assertFactorySemanticsMatch(f1, f2, sample.id);
+      assertBlueprintRecordsMatch(bp1, bp2, sample.id);
+    }
+  });
+});
