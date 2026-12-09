@@ -3,38 +3,41 @@ import type { ItemId } from "../items.js";
 import type { RecipeId } from "../recipes.js";
 import type {
   AssemblingMachine,
-  AssemblingMachineAddOptions,
   AssemblingMachineDraft,
+  AssemblingMachineInitOptions,
 } from "./assembling-machine.js";
 import type {
   ChemicalPlant,
-  ChemicalPlantAddOptions,
   ChemicalPlantDraft,
+  ChemicalPlantInitOptions,
 } from "./chemical-plant.js";
-import type { ConveyorBelt, ConveyorBeltAddOptions, ConveyorBeltDraft } from "./conveyor-belt.js";
-import type { DepotMkI, DepotMkIAddOptions, DepotMkIDraft } from "./depot-mk-i.js";
-import type { DepotMkII, DepotMkIIAddOptions, DepotMkIIDraft } from "./depot-mk-ii.js";
-import type { Fractionator, FractionatorAddOptions } from "./fractionator.js";
-import type { Lab, LabAddOptions, LabDraft } from "./lab.js";
+import type { ConveyorBelt, ConveyorBeltDraft, ConveyorBeltInitOptions } from "./conveyor-belt.js";
+import type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./depot-mk-i.js";
+import type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./depot-mk-ii.js";
+import type { Fractionator, FractionatorInitOptions } from "./fractionator.js";
+import type { Lab, LabDraft, LabInitOptions } from "./lab.js";
 import type {
   MiniatureParticleCollider,
-  MiniatureParticleColliderAddOptions,
   MiniatureParticleColliderDraft,
+  MiniatureParticleColliderInitOptions,
 } from "./miniature-particle-collider.js";
-import type { OilRefinery, OilRefineryAddOptions, OilRefineryDraft } from "./oil-refinery.js";
-import type { SatelliteSubstation, SatelliteSubstationAddOptions } from "./satellite-substation.js";
-import type { Smelter, SmelterAddOptions, SmelterDraft } from "./smelter.js";
-import type { Sorter, SorterAddOptions, SorterDraft } from "./sorter.js";
-import type { Splitter, SplitterAddOptions, SplitterDraft } from "./splitter.js";
-import type { SprayCoater, SprayCoaterAddOptions } from "./spray-coater.js";
-import type { StorageTank, StorageTankAddOptions, StorageTankDraft } from "./storage-tank.js";
-import type { TeslaTower, TeslaTowerAddOptions } from "./tesla-tower.js";
+import type { OilRefinery, OilRefineryDraft, OilRefineryInitOptions } from "./oil-refinery.js";
+import type {
+  SatelliteSubstation,
+  SatelliteSubstationInitOptions,
+} from "./satellite-substation.js";
+import type { Smelter, SmelterDraft, SmelterInitOptions } from "./smelter.js";
+import type { Sorter, SorterDraft, SorterInitOptions } from "./sorter.js";
+import type { Splitter, SplitterDraft, SplitterInitOptions } from "./splitter.js";
+import type { SprayCoater, SprayCoaterInitOptions } from "./spray-coater.js";
+import type { StorageTank, StorageTankDraft, StorageTankInitOptions } from "./storage-tank.js";
+import type { TeslaTower, TeslaTowerInitOptions } from "./tesla-tower.js";
 import type {
   TrafficMonitor,
-  TrafficMonitorAddOptions,
   TrafficMonitorDraft,
+  TrafficMonitorInitOptions,
 } from "./traffic-monitor.js";
-import type { WirelessPowerTower, WirelessPowerTowerAddOptions } from "./wireless-power-tower.js";
+import type { WirelessPowerTower, WirelessPowerTowerInitOptions } from "./wireless-power-tower.js";
 
 /** Supported building kind identifiers (single source of truth for {@link Building.kind}). */
 export declare const BuildingKind: {
@@ -79,16 +82,16 @@ export interface Building {
   readonly itemId: BuildingItemId;
 }
 
-/** Capability for single-pose upright buildings placed at a grid coordinate with horizontal yaw (`float32`). */
-export interface CanPlace {
+/** Base read-only handle for single-pose upright buildings placed at a grid coordinate with horizontal yaw (`float32`). */
+export interface UprightBuilding extends Building {
   /** Building position in factory grid coordinates. */
   readonly position: Vector3;
   /** Horizontal yaw angle around the vertical axis in degrees. */
   readonly yaw: number;
 }
 
-/** Shared placement creation options for {@link CanPlace} buildings (`yaw` defaults to `0`). */
-export interface PlacementAddOptions {
+/** Shared initialization options for {@link UprightBuilding} (`yaw` defaults to `0`). */
+export interface UprightBuildingInitOptions {
   /** Building position in factory grid coordinates. */
   readonly position: Vector3;
   /** Horizontal yaw angle around the vertical axis in degrees (defaults to `0`). */
@@ -271,22 +274,22 @@ export type BuildingItemId =
   | typeof ItemId.SelfEvolutionLab;
 
 /** Discriminated union of all 18 building creation option objects keyed by `itemId`. */
-export type BuildingAddOptions =
-  | ConveyorBeltAddOptions
-  | SorterAddOptions
-  | SplitterAddOptions
-  | TrafficMonitorAddOptions
-  | SprayCoaterAddOptions
-  | FractionatorAddOptions
-  | AssemblingMachineAddOptions
-  | SmelterAddOptions
-  | ChemicalPlantAddOptions
-  | OilRefineryAddOptions
-  | MiniatureParticleColliderAddOptions
-  | LabAddOptions
-  | TeslaTowerAddOptions
-  | WirelessPowerTowerAddOptions
-  | SatelliteSubstationAddOptions
-  | DepotMkIAddOptions
-  | DepotMkIIAddOptions
-  | StorageTankAddOptions;
+export type BuildingInitOptions =
+  | ConveyorBeltInitOptions
+  | SorterInitOptions
+  | SplitterInitOptions
+  | TrafficMonitorInitOptions
+  | SprayCoaterInitOptions
+  | FractionatorInitOptions
+  | AssemblingMachineInitOptions
+  | SmelterInitOptions
+  | ChemicalPlantInitOptions
+  | OilRefineryInitOptions
+  | MiniatureParticleColliderInitOptions
+  | LabInitOptions
+  | TeslaTowerInitOptions
+  | WirelessPowerTowerInitOptions
+  | SatelliteSubstationInitOptions
+  | DepotMkIInitOptions
+  | DepotMkIIInitOptions
+  | StorageTankInitOptions;

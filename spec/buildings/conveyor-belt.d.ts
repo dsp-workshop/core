@@ -1,7 +1,12 @@
 import type { Box3, CubicBezier3, Pose } from "../geometry.js";
 import type { ItemId } from "../items.js";
 import type { SignalIconId } from "../signal-icons.js";
-import type { Building, BuildingKind, CanPlace, PlacementAddOptions, Port } from "./building.js";
+import type {
+  BuildingKind,
+  Port,
+  UprightBuilding,
+  UprightBuildingInitOptions,
+} from "./building.js";
 import type { Sorter } from "./sorter.js";
 import type { SprayCoater } from "./spray-coater.js";
 import type { TrafficMonitor } from "./traffic-monitor.js";
@@ -48,7 +53,7 @@ export interface ConveyorBeltPath {
 }
 
 /** Creation options for adding a {@link ConveyorBelt} via {@link FactoryDraft.add}. */
-export interface ConveyorBeltAddOptions extends PlacementAddOptions {
+export interface ConveyorBeltInitOptions extends UprightBuildingInitOptions {
   /** Conveyor belt tier item identifier. */
   readonly itemId: ConveyorBeltItemId;
   /** Bank tilt angle around the travel direction in degrees (defaults to `0`). */
@@ -56,7 +61,7 @@ export interface ConveyorBeltAddOptions extends PlacementAddOptions {
 }
 
 /** Read-only conveyor belt segment supporting up to three merging inputs, one output, and up to eight sorter ends. */
-export interface ConveyorBelt extends Building, CanPlace {
+export interface ConveyorBelt extends UprightBuilding {
   /** Fixed building kind tag (`"ConveyorBelt"`). */
   readonly kind: typeof BuildingKind.ConveyorBelt;
   /** Active conveyor belt tier. */

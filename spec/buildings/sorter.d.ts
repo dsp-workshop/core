@@ -23,7 +23,7 @@ export interface SorterEndpoint extends Pose {
 }
 
 /** Creation options for adding a {@link Sorter} via {@link FactoryDraft.add}. */
-export interface SorterAddOptions {
+export interface SorterInitOptions {
   /** Sorter tier item identifier. */
   readonly itemId: SorterItemId;
   /** Physical placement of the input (pickup) endpoint. */

@@ -1,18 +1,17 @@
 import type { ItemId } from "../items.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanStack,
   CanStore,
   CanStoreDraft,
   HasSlots,
-  PlacementAddOptions,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 import type { Splitter } from "./splitter.js";
 
 /** Creation options for adding a {@link DepotMkI} via {@link FactoryDraft.add}. */
-export interface DepotMkIAddOptions extends PlacementAddOptions {
+export interface DepotMkIInitOptions extends UprightBuildingInitOptions {
   /** Fixed Mk.I storage depot item identifier. */
   readonly itemId: typeof ItemId.DepotMkI;
 }
@@ -23,7 +22,7 @@ export interface DepotMkIAddOptions extends PlacementAddOptions {
  * May stack directly onto another {@link DepotMkI} or onto a {@link Splitter} with matching yaw;
  * the combined stack height cannot exceed 8 layers.
  */
-export interface DepotMkI extends Building, CanPlace, HasSlots, CanStack, CanStore {
+export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanStore {
   /** Fixed building kind tag (`"DepotMkI"`). */
   readonly kind: typeof BuildingKind.DepotMkI;
   /** Fixed Mk.I storage depot item identifier. */

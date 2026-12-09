@@ -1,13 +1,12 @@
 import type { ItemId } from "../items.js";
 import type { RecipeId } from "../recipes.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanProduce,
   CanProduceDraft,
   HasSlots,
-  PlacementAddOptions,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 
 /** Union of miniature particle collider recipe identifiers. */
@@ -17,13 +16,13 @@ export type MiniatureParticleColliderRecipeId =
   | typeof RecipeId.StrangeMatter;
 
 /** Creation options for adding a {@link MiniatureParticleCollider} via {@link FactoryDraft.add}. */
-export interface MiniatureParticleColliderAddOptions extends PlacementAddOptions {
+export interface MiniatureParticleColliderInitOptions extends UprightBuildingInitOptions {
   /** Fixed miniature particle collider item identifier. */
   readonly itemId: typeof ItemId.MiniatureParticleCollider;
 }
 
 /** Read-only miniature particle collider with 9 fixed sorter slots. */
-export interface MiniatureParticleCollider extends Building, CanPlace, HasSlots, CanProduce {
+export interface MiniatureParticleCollider extends UprightBuilding, HasSlots, CanProduce {
   /** Fixed building kind tag (`"MiniatureParticleCollider"`). */
   readonly kind: typeof BuildingKind.MiniatureParticleCollider;
   /** Fixed miniature particle collider item identifier. */

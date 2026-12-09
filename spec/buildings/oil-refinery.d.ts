@@ -1,13 +1,12 @@
 import type { ItemId } from "../items.js";
 import type { RecipeId } from "../recipes.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanProduce,
   CanProduceDraft,
   HasSlots,
-  PlacementAddOptions,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 
 /** Union of oil refinery recipe identifiers. */
@@ -17,13 +16,13 @@ export type OilRefineryRecipeId =
   | typeof RecipeId.ReformedRefinement;
 
 /** Creation options for adding an {@link OilRefinery} via {@link FactoryDraft.add}. */
-export interface OilRefineryAddOptions extends PlacementAddOptions {
+export interface OilRefineryInitOptions extends UprightBuildingInitOptions {
   /** Fixed oil refinery item identifier. */
   readonly itemId: typeof ItemId.OilRefinery;
 }
 
 /** Read-only oil refinery with 9 fixed sorter slots. */
-export interface OilRefinery extends Building, CanPlace, HasSlots, CanProduce {
+export interface OilRefinery extends UprightBuilding, HasSlots, CanProduce {
   /** Fixed building kind tag (`"OilRefinery"`). */
   readonly kind: typeof BuildingKind.OilRefinery;
   /** Fixed oil refinery item identifier. */

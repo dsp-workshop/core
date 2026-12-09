@@ -1,13 +1,12 @@
 import type { ItemId } from "../items.js";
 import type { RecipeId } from "../recipes.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanProduce,
   CanProduceDraft,
   HasSlots,
-  PlacementAddOptions,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 
 /** Chemical plant item identifiers supporting in-place model upgrades. */
@@ -26,13 +25,13 @@ export type ChemicalPlantRecipeId =
   | typeof RecipeId.CrystalExplosiveUnit;
 
 /** Creation options for adding a {@link ChemicalPlant} via {@link FactoryDraft.add}. */
-export interface ChemicalPlantAddOptions extends PlacementAddOptions {
+export interface ChemicalPlantInitOptions extends UprightBuildingInitOptions {
   /** Chemical plant tier item identifier. */
   readonly itemId: ChemicalPlantItemId;
 }
 
 /** Read-only chemical plant with 8 fixed sorter slots supporting in-place tier upgrades. */
-export interface ChemicalPlant extends Building, CanPlace, HasSlots, CanProduce {
+export interface ChemicalPlant extends UprightBuilding, HasSlots, CanProduce {
   /** Fixed building kind tag (`"ChemicalPlant"`). */
   readonly kind: typeof BuildingKind.ChemicalPlant;
   /** Active chemical plant tier. */

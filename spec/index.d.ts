@@ -5,8 +5,8 @@ export {
 } from "./blueprint.js";
 export type {
   AssemblingMachine,
-  AssemblingMachineAddOptions,
   AssemblingMachineDraft,
+  AssemblingMachineInitOptions,
   AssemblingMachineItemId,
   AssemblingMachineRecipeId,
 } from "./buildings/assembling-machine.js";
@@ -14,10 +14,9 @@ export {
   type AnyBuilding,
   type AnyBuildingDraft,
   type Building,
-  type BuildingAddOptions,
+  type BuildingInitOptions,
   type BuildingItemId,
   BuildingKind,
-  type CanPlace,
   type CanPower,
   type CanProduce,
   type CanProduceDraft,
@@ -26,90 +25,91 @@ export {
   type CanStoreDraft,
   type HasPorts,
   type HasSlots,
-  type PlacementAddOptions,
   type Port,
   type Slot,
+  type UprightBuilding,
+  type UprightBuildingInitOptions,
 } from "./buildings/building.js";
 export type {
   ChemicalPlant,
-  ChemicalPlantAddOptions,
   ChemicalPlantDraft,
+  ChemicalPlantInitOptions,
   ChemicalPlantItemId,
   ChemicalPlantRecipeId,
 } from "./buildings/chemical-plant.js";
 export type {
   ConveyorBelt,
-  ConveyorBeltAddOptions,
   ConveyorBeltDraft,
+  ConveyorBeltInitOptions,
   ConveyorBeltItemId,
   ConveyorBeltPath,
   ConveyorBeltSignal,
 } from "./buildings/conveyor-belt.js";
-export type { DepotMkI, DepotMkIAddOptions, DepotMkIDraft } from "./buildings/depot-mk-i.js";
-export type { DepotMkII, DepotMkIIAddOptions, DepotMkIIDraft } from "./buildings/depot-mk-ii.js";
-export type { Fractionator, FractionatorAddOptions } from "./buildings/fractionator.js";
+export type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
+export type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
+export type { Fractionator, FractionatorInitOptions } from "./buildings/fractionator.js";
 export type {
   Lab,
-  LabAddOptions,
   LabDraft,
+  LabInitOptions,
   LabItemId,
   LabRecipeId,
 } from "./buildings/lab.js";
 export type {
   MiniatureParticleCollider,
-  MiniatureParticleColliderAddOptions,
   MiniatureParticleColliderDraft,
+  MiniatureParticleColliderInitOptions,
   MiniatureParticleColliderRecipeId,
 } from "./buildings/miniature-particle-collider.js";
 export type {
   OilRefinery,
-  OilRefineryAddOptions,
   OilRefineryDraft,
+  OilRefineryInitOptions,
   OilRefineryRecipeId,
 } from "./buildings/oil-refinery.js";
 export type {
   SatelliteSubstation,
-  SatelliteSubstationAddOptions,
+  SatelliteSubstationInitOptions,
 } from "./buildings/satellite-substation.js";
 export type {
   Smelter,
-  SmelterAddOptions,
   SmelterDraft,
+  SmelterInitOptions,
   SmelterItemId,
   SmelterRecipeId,
 } from "./buildings/smelter.js";
 export type {
   Sorter,
-  SorterAddOptions,
   SorterDraft,
   SorterEndpoint,
+  SorterInitOptions,
   SorterItemId,
 } from "./buildings/sorter.js";
 export {
   type Splitter,
-  type SplitterAddOptions,
   type SplitterDraft,
+  type SplitterInitOptions,
   SplitterLayout,
 } from "./buildings/splitter.js";
-export type { SprayCoater, SprayCoaterAddOptions } from "./buildings/spray-coater.js";
+export type { SprayCoater, SprayCoaterInitOptions } from "./buildings/spray-coater.js";
 export type {
   StorageTank,
-  StorageTankAddOptions,
   StorageTankDraft,
+  StorageTankInitOptions,
 } from "./buildings/storage-tank.js";
-export type { TeslaTower, TeslaTowerAddOptions } from "./buildings/tesla-tower.js";
+export type { TeslaTower, TeslaTowerInitOptions } from "./buildings/tesla-tower.js";
 export {
   type TrafficMonitor,
-  type TrafficMonitorAddOptions,
   TrafficMonitorComparison,
   type TrafficMonitorDraft,
+  type TrafficMonitorInitOptions,
   TrafficMonitorSandboxMode,
   type TrafficMonitorSoundFalloff,
   TrafficMonitorTrigger,
 } from "./buildings/traffic-monitor.js";
 export type {
   WirelessPowerTower,
-  WirelessPowerTowerAddOptions,
+  WirelessPowerTowerInitOptions,
 } from "./buildings/wireless-power-tower.js";
 export { decodeFactory, encodeFactory } from "./codec.js";
 export { FactoryError, FactoryErrorCode } from "./error.js";

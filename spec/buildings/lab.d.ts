@@ -1,14 +1,13 @@
 import type { ItemId } from "../items.js";
 import type { RecipeId } from "../recipes.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanProduce,
   CanProduceDraft,
   CanStack,
   HasSlots,
-  PlacementAddOptions,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 
 /** Matrix lab item identifiers supporting in-place model upgrades. */
@@ -24,7 +23,7 @@ export type LabRecipeId =
   | typeof RecipeId.GravityMatrix;
 
 /** Creation options for adding a {@link Lab} via {@link FactoryDraft.add}. */
-export interface LabAddOptions extends PlacementAddOptions {
+export interface LabInitOptions extends UprightBuildingInitOptions {
   /** Lab tier item identifier. */
   readonly itemId: LabItemId;
 }
@@ -35,7 +34,7 @@ export interface LabAddOptions extends PlacementAddOptions {
  * Each layer has its own ID, placement, and model tier, while `researchMode`, `recipeId`,
  * and `forceAcceleration` are synchronized across the entire stack. Only the bottom layer exposes active slots.
  */
-export interface Lab extends Building, CanPlace, HasSlots, CanStack, CanProduce {
+export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce {
   /** Fixed building kind tag (`"Lab"`). */
   readonly kind: typeof BuildingKind.Lab;
   /** Active lab tier. */

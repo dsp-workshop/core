@@ -1,7 +1,7 @@
 import type { ItemId } from "../items.js";
 import type { SignalIconId } from "../signal-icons.js";
 import type { ToneId } from "../tones.js";
-import type { Building, BuildingKind, CanPlace, PlacementAddOptions } from "./building.js";
+import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "./building.js";
 import type { ConveyorBelt } from "./conveyor-belt.js";
 
 /** Cargo flow comparison operators for traffic monitors. */
@@ -53,13 +53,13 @@ export interface TrafficMonitorSoundFalloff {
 }
 
 /** Creation options for adding a {@link TrafficMonitor} via {@link FactoryDraft.add}. */
-export interface TrafficMonitorAddOptions extends PlacementAddOptions {
+export interface TrafficMonitorInitOptions extends UprightBuildingInitOptions {
   /** Fixed traffic monitor item identifier. */
   readonly itemId: typeof ItemId.TrafficMonitor;
 }
 
 /** Read-only traffic monitor that measures cargo flow on a nearby belt and triggers alarms or speaker output. */
-export interface TrafficMonitor extends Building, CanPlace {
+export interface TrafficMonitor extends UprightBuilding {
   /** Fixed building kind tag (`"TrafficMonitor"`). */
   readonly kind: typeof BuildingKind.TrafficMonitor;
   /** Fixed traffic monitor item identifier. */

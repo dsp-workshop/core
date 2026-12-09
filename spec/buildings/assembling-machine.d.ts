@@ -1,13 +1,12 @@
 import type { ItemId } from "../items.js";
 import type { RecipeId } from "../recipes.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanProduce,
   CanProduceDraft,
   HasSlots,
-  PlacementAddOptions,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 
 /** Assembling machine item identifiers supporting in-place model upgrades. */
@@ -64,13 +63,13 @@ export type AssemblingMachineRecipeId =
   | typeof RecipeId.DarkFogLens;
 
 /** Creation options for adding an {@link AssemblingMachine} via {@link FactoryDraft.add}. */
-export interface AssemblingMachineAddOptions extends PlacementAddOptions {
+export interface AssemblingMachineInitOptions extends UprightBuildingInitOptions {
   /** Assembling machine tier item identifier. */
   readonly itemId: AssemblingMachineItemId;
 }
 
 /** Read-only assembling machine with 12 fixed sorter slots supporting in-place tier upgrades. */
-export interface AssemblingMachine extends Building, CanPlace, HasSlots, CanProduce {
+export interface AssemblingMachine extends UprightBuilding, HasSlots, CanProduce {
   /** Fixed building kind tag (`"AssemblingMachine"`). */
   readonly kind: typeof BuildingKind.AssemblingMachine;
   /** Active assembling machine tier. */

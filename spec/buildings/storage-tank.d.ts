@@ -1,15 +1,14 @@
 import type { ItemId } from "../items.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanStack,
   HasPorts,
-  PlacementAddOptions,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 
 /** Creation options for adding a {@link StorageTank} via {@link FactoryDraft.add}. */
-export interface StorageTankAddOptions extends PlacementAddOptions {
+export interface StorageTankInitOptions extends UprightBuildingInitOptions {
   /** Fixed fluid storage tank item identifier. */
   readonly itemId: typeof ItemId.StorageTank;
 }
@@ -19,7 +18,7 @@ export interface StorageTankAddOptions extends PlacementAddOptions {
  *
  * Every layer exposes 4 independent physical conveyor belt ports matching native entity slots.
  */
-export interface StorageTank extends Building, CanPlace, HasPorts, CanStack {
+export interface StorageTank extends UprightBuilding, HasPorts, CanStack {
   /** Fixed building kind tag (`"StorageTank"`). */
   readonly kind: typeof BuildingKind.StorageTank;
   /** Fixed fluid storage tank item identifier. */

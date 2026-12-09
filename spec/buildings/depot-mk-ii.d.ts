@@ -1,17 +1,16 @@
 import type { ItemId } from "../items.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanStack,
   CanStore,
   CanStoreDraft,
   HasSlots,
-  PlacementAddOptions,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 
 /** Creation options for adding a {@link DepotMkII} via {@link FactoryDraft.add}. */
-export interface DepotMkIIAddOptions extends PlacementAddOptions {
+export interface DepotMkIIInitOptions extends UprightBuildingInitOptions {
   /** Fixed Mk.II storage depot item identifier. */
   readonly itemId: typeof ItemId.DepotMkII;
 }
@@ -19,7 +18,7 @@ export interface DepotMkIIAddOptions extends PlacementAddOptions {
 /**
  * Read-only Mk.II storage depot (60 inventory cells, 12 external sorter slots per layer, stackable up to 8 layers).
  */
-export interface DepotMkII extends Building, CanPlace, HasSlots, CanStack, CanStore {
+export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanStore {
   /** Fixed building kind tag (`"DepotMkII"`). */
   readonly kind: typeof BuildingKind.DepotMkII;
   /** Fixed Mk.II storage depot item identifier. */

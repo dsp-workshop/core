@@ -1,12 +1,11 @@
 import type { ItemId } from "../items.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanStack,
   HasPorts,
-  PlacementAddOptions,
   Port,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 import type { DepotMkI } from "./depot-mk-i.js";
 
@@ -24,7 +23,7 @@ export declare const SplitterLayout: {
 export type SplitterLayout = (typeof SplitterLayout)[keyof typeof SplitterLayout];
 
 /** Creation options for adding a {@link Splitter} via {@link FactoryDraft.add}. */
-export interface SplitterAddOptions extends PlacementAddOptions {
+export interface SplitterInitOptions extends UprightBuildingInitOptions {
   /** Fixed splitter item identifier. */
   readonly itemId: typeof ItemId.Splitter;
   /** Port arrangement variant (`A = 0`, `B = 1`, `C = 2`). */
@@ -32,7 +31,7 @@ export interface SplitterAddOptions extends PlacementAddOptions {
 }
 
 /** Read-only four-way conveyor belt splitter supporting priority routing, filtering, and vertical stacking up to 8 layers. */
-export interface Splitter extends Building, CanPlace, HasPorts, CanStack {
+export interface Splitter extends UprightBuilding, HasPorts, CanStack {
   /** Fixed building kind tag (`"Splitter"`). */
   readonly kind: typeof BuildingKind.Splitter;
   /** Fixed splitter item identifier. */

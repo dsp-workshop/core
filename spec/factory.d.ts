@@ -1,49 +1,52 @@
 import type {
-  AssemblingMachineAddOptions,
   AssemblingMachineDraft,
+  AssemblingMachineInitOptions,
 } from "./buildings/assembling-machine.js";
 import type {
   AnyBuilding,
   AnyBuildingDraft,
   Building,
-  BuildingAddOptions,
+  BuildingInitOptions,
   CanStack,
   Port,
   Slot,
 } from "./buildings/building.js";
-import type { ChemicalPlantAddOptions, ChemicalPlantDraft } from "./buildings/chemical-plant.js";
+import type { ChemicalPlantDraft, ChemicalPlantInitOptions } from "./buildings/chemical-plant.js";
 import type {
   ConveyorBelt,
-  ConveyorBeltAddOptions,
   ConveyorBeltDraft,
+  ConveyorBeltInitOptions,
 } from "./buildings/conveyor-belt.js";
-import type { DepotMkI, DepotMkIAddOptions, DepotMkIDraft } from "./buildings/depot-mk-i.js";
-import type { DepotMkII, DepotMkIIAddOptions, DepotMkIIDraft } from "./buildings/depot-mk-ii.js";
-import type { Fractionator, FractionatorAddOptions } from "./buildings/fractionator.js";
-import type { Lab, LabAddOptions, LabDraft } from "./buildings/lab.js";
+import type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
+import type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
+import type { Fractionator, FractionatorInitOptions } from "./buildings/fractionator.js";
+import type { Lab, LabDraft, LabInitOptions } from "./buildings/lab.js";
 import type {
-  MiniatureParticleColliderAddOptions,
   MiniatureParticleColliderDraft,
+  MiniatureParticleColliderInitOptions,
 } from "./buildings/miniature-particle-collider.js";
-import type { OilRefineryAddOptions, OilRefineryDraft } from "./buildings/oil-refinery.js";
+import type { OilRefineryDraft, OilRefineryInitOptions } from "./buildings/oil-refinery.js";
 import type {
   SatelliteSubstation,
-  SatelliteSubstationAddOptions,
+  SatelliteSubstationInitOptions,
 } from "./buildings/satellite-substation.js";
-import type { SmelterAddOptions, SmelterDraft } from "./buildings/smelter.js";
-import type { Sorter, SorterAddOptions, SorterDraft, SorterEndpoint } from "./buildings/sorter.js";
-import type { Splitter, SplitterAddOptions, SplitterDraft } from "./buildings/splitter.js";
-import type { SprayCoater, SprayCoaterAddOptions } from "./buildings/spray-coater.js";
+import type { SmelterDraft, SmelterInitOptions } from "./buildings/smelter.js";
+import type { Sorter, SorterDraft, SorterEndpoint, SorterInitOptions } from "./buildings/sorter.js";
+import type { Splitter, SplitterDraft, SplitterInitOptions } from "./buildings/splitter.js";
+import type { SprayCoater, SprayCoaterInitOptions } from "./buildings/spray-coater.js";
 import type {
   StorageTank,
-  StorageTankAddOptions,
   StorageTankDraft,
+  StorageTankInitOptions,
 } from "./buildings/storage-tank.js";
-import type { TeslaTower, TeslaTowerAddOptions } from "./buildings/tesla-tower.js";
-import type { TrafficMonitorAddOptions, TrafficMonitorDraft } from "./buildings/traffic-monitor.js";
+import type { TeslaTower, TeslaTowerInitOptions } from "./buildings/tesla-tower.js";
+import type {
+  TrafficMonitorDraft,
+  TrafficMonitorInitOptions,
+} from "./buildings/traffic-monitor.js";
 import type {
   WirelessPowerTower,
-  WirelessPowerTowerAddOptions,
+  WirelessPowerTowerInitOptions,
 } from "./buildings/wireless-power-tower.js";
 
 type FactoryColumnView<T extends Float32Array | Int32Array | Uint16Array | Uint8Array> = Pick<
@@ -166,43 +169,43 @@ export interface FactoryDraft {
   getBuilding(id: number): AnyBuildingDraft | undefined;
 
   /** Adds a new conveyor belt segment to the factory. */
-  add(options: ConveyorBeltAddOptions): ConveyorBeltDraft;
+  add(options: ConveyorBeltInitOptions): ConveyorBeltDraft;
   /** Adds a new cargo sorter to the factory. */
-  add(options: SorterAddOptions): SorterDraft;
+  add(options: SorterInitOptions): SorterDraft;
   /** Adds a new four-way splitter to the factory. */
-  add(options: SplitterAddOptions): SplitterDraft;
+  add(options: SplitterInitOptions): SplitterDraft;
   /** Adds a new traffic monitor to the factory. */
-  add(options: TrafficMonitorAddOptions): TrafficMonitorDraft;
+  add(options: TrafficMonitorInitOptions): TrafficMonitorDraft;
   /** Adds a new spray coater to the factory. */
-  add(options: SprayCoaterAddOptions): SprayCoater;
+  add(options: SprayCoaterInitOptions): SprayCoater;
   /** Adds a new fractionator to the factory. */
-  add(options: FractionatorAddOptions): Fractionator;
+  add(options: FractionatorInitOptions): Fractionator;
   /** Adds a new assembling machine to the factory. */
-  add(options: AssemblingMachineAddOptions): AssemblingMachineDraft;
+  add(options: AssemblingMachineInitOptions): AssemblingMachineDraft;
   /** Adds a new smelter to the factory. */
-  add(options: SmelterAddOptions): SmelterDraft;
+  add(options: SmelterInitOptions): SmelterDraft;
   /** Adds a new chemical plant to the factory. */
-  add(options: ChemicalPlantAddOptions): ChemicalPlantDraft;
+  add(options: ChemicalPlantInitOptions): ChemicalPlantDraft;
   /** Adds a new oil refinery to the factory. */
-  add(options: OilRefineryAddOptions): OilRefineryDraft;
+  add(options: OilRefineryInitOptions): OilRefineryDraft;
   /** Adds a new miniature particle collider to the factory. */
-  add(options: MiniatureParticleColliderAddOptions): MiniatureParticleColliderDraft;
+  add(options: MiniatureParticleColliderInitOptions): MiniatureParticleColliderDraft;
   /** Adds a new matrix lab layer to the factory. */
-  add(options: LabAddOptions): LabDraft;
+  add(options: LabInitOptions): LabDraft;
   /** Adds a new Tesla tower to the factory. */
-  add(options: TeslaTowerAddOptions): TeslaTower;
+  add(options: TeslaTowerInitOptions): TeslaTower;
   /** Adds a new wireless power tower to the factory. */
-  add(options: WirelessPowerTowerAddOptions): WirelessPowerTower;
+  add(options: WirelessPowerTowerInitOptions): WirelessPowerTower;
   /** Adds a new satellite substation to the factory. */
-  add(options: SatelliteSubstationAddOptions): SatelliteSubstation;
+  add(options: SatelliteSubstationInitOptions): SatelliteSubstation;
   /** Adds a new Mk.I storage depot to the factory. */
-  add(options: DepotMkIAddOptions): DepotMkIDraft;
+  add(options: DepotMkIInitOptions): DepotMkIDraft;
   /** Adds a new Mk.II storage depot to the factory. */
-  add(options: DepotMkIIAddOptions): DepotMkIIDraft;
+  add(options: DepotMkIIInitOptions): DepotMkIIDraft;
   /** Adds a new fluid storage tank to the factory. */
-  add(options: StorageTankAddOptions): StorageTankDraft;
+  add(options: StorageTankInitOptions): StorageTankDraft;
   /** Adds a new building matching the discriminated `itemId` inside `options`. */
-  add(options: BuildingAddOptions): AnyBuildingDraft;
+  add(options: BuildingInitOptions): AnyBuildingDraft;
 
   /**
    * Removes an active building from this factory.

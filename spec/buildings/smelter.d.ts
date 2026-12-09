@@ -1,13 +1,12 @@
 import type { ItemId } from "../items.js";
 import type { RecipeId } from "../recipes.js";
 import type {
-  Building,
   BuildingKind,
-  CanPlace,
   CanProduce,
   CanProduceDraft,
   HasSlots,
-  PlacementAddOptions,
+  UprightBuilding,
+  UprightBuildingInitOptions,
 } from "./building.js";
 
 /** Smelter item identifiers supporting in-place model upgrades. */
@@ -34,13 +33,13 @@ export type SmelterRecipeId =
   | typeof RecipeId.TitaniumAlloy;
 
 /** Creation options for adding a {@link Smelter} via {@link FactoryDraft.add}. */
-export interface SmelterAddOptions extends PlacementAddOptions {
+export interface SmelterInitOptions extends UprightBuildingInitOptions {
   /** Smelter tier item identifier. */
   readonly itemId: SmelterItemId;
 }
 
 /** Read-only smelter with 12 fixed sorter slots supporting in-place tier upgrades. */
-export interface Smelter extends Building, CanPlace, HasSlots, CanProduce {
+export interface Smelter extends UprightBuilding, HasSlots, CanProduce {
   /** Fixed building kind tag (`"Smelter"`). */
   readonly kind: typeof BuildingKind.Smelter;
   /** Active smelter tier. */
