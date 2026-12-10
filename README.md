@@ -150,10 +150,10 @@ Measured across deterministic 18-building-kind synthetic factories (`tests/bench
 
 | Scale | SoA Footprint | Linear Scan | `encodeFactory` / `decodeFactory` | Incremental `edit` (150 edits) | `apply` Undo / Redo | Full Clone / 1k Subset | Blueprint Export / Import |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `10,000` | `590 KB` (`59.0 B/bldg`) | `0.60 ms` | `11.3 ms` / `55.6 ms` (`0.71 MB`) | `2.32 ms` (`3,744 B`) | `2.03 ms` / `0.48 ms` | `2.1 ms` / `7.95 ms` | `25.7 ms` / `53.2 ms` |
-| `50,000` | `2.95 MB` (`59.0 B/bldg`) | `1.57 ms` | `59.3 ms` / `124.6 ms` (`3.54 MB`) | `1.79 ms` (`3,744 B`) | `0.76 ms` / `0.72 ms` | `5.0 ms` / `3.71 ms` | — |
-| `100,000` | `5.90 MB` (`59.0 B/bldg`) | `4.30 ms` | `80.9 ms` / `253.2 ms` (`7.09 MB`) | `2.48 ms` (`3,744 B`) | `1.48 ms` / `1.75 ms` | `11.3 ms` / `6.21 ms` | `77.3 ms` / `433.1 ms` |
-| `500,000` | `29.50 MB` (`59.0 B/bldg`) | `26.10 ms` | `1,611 ms` / `2,042 ms` (`35.43 MB`) | `967 ms` (`3,744 B`) | `6.62 ms` / `7.08 ms` | `479.9 ms` / `4.92 ms` | — |
+| `10,000` | `590 KB` (`59.0 B/bldg`) | `0.39 ms` | `4.9 ms` / `31.3 ms` (`0.71 MB`) | `0.49 ms` (`3,744 B`) | `0.64 ms` / `0.08 ms` | `1.3 ms` / `3.79 ms` | `18.4 ms` / `38.4 ms` |
+| `50,000` | `2.95 MB` (`59.0 B/bldg`) | `0.25 ms` | `19.8 ms` / `65.1 ms` (`3.54 MB`) | `0.38 ms` (`3,744 B`) | `0.07 ms` / `0.04 ms` | `3.2 ms` / `4.50 ms` | — |
+| `100,000` | `5.90 MB` (`59.0 B/bldg`) | `3.85 ms` | `24.9 ms` / `120.2 ms` (`7.09 MB`) | `0.22 ms` (`3,744 B`) | `0.05 ms` / `0.05 ms` | `8.8 ms` / `4.20 ms` | `86.7 ms` / `204.6 ms` |
+| `500,000` | `29.50 MB` (`59.0 B/bldg`) | `1.03 ms` | `59.6 ms` / `431.6 ms` (`35.43 MB`) | `0.21 ms` (`3,744 B`) | `0.03 ms` / `0.02 ms` | `23.4 ms` / `3.03 ms` | — |
 
 ## Development
 
