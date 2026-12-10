@@ -92,9 +92,14 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
     // Read-only handles carry no mutators or setters
     const roBelt = factory.getBuilding(ids[0] ?? 0) as AnyBuilding;
     expect(roBelt.isRemoved).toBe(false);
+    expect(Object.isFrozen(roBelt)).toBe(true);
+    expect(Object.keys(roBelt)).toEqual([]);
     expect("setFilter" in (factory.getBuilding(ids[15] ?? 0) as object)).toBe(false);
     expect(() => {
       (roBelt as unknown as { itemId: number }).itemId = ItemId.ConveyorBeltMkIII;
+    }).toThrow();
+    expect(() => {
+      (roBelt as unknown as { customProp: number }).customProp = 1;
     }).toThrow();
 
     // In-place upgrades work on all 6 upgradeable kinds and reject mismatched building itemIds
@@ -795,5 +800,102 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, AddonSpatialIndex, 
     expect(typeof requireSlot).toBe("function");
     expect(typeof computeSlotWorldGridPosition).toBe("function");
     void verifyStore;
+  });
+
+  it("enforces frozen shared-prototype handles, endpoint rollback tracking, cache eviction/resurrection, and extreme power coordinates", () => {
+    const factory = createFactory();
+    let beltAId = 0;
+    let beltBId = 0;
+
+    factory.edit((d) => {
+      const a = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
+      const b = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
+      expect(Object.isFrozen(a)).toBe(true);
+      expect(Object.keys(a)).toEqual([]);
+      expect(Object.getPrototypeOf(a)).toBe(Object.getPrototypeOf(b));
+      expect(() => {
+        (a as unknown as { extraField: number }).extraField = 123;
+      }).toThrow();
+      a.itemId = ItemId.ConveyorBeltMkII;
+      expect(a.itemId).toBe(ItemId.ConveyorBeltMkII);
+      beltAId = a.id;
+      beltBId = b.id;
+    });
+
+    const roA = factory.getBuilding(beltAId) as ConveyorBelt;
+    const roB = factory.getBuilding(beltBId) as ConveyorBelt;
+    expect(Object.getPrototypeOf(roA)).toBe(Object.getPrototypeOf(roB));
+
+    // Accessing endpoints on newly added building before rollback still marks endpoint owner rolled back
+    let leakedPort: NonNullable<ConveyorBelt["inputPort"]> | undefined;
+    let leakedSlot: AnyBuilding | undefined;
+    expect(() =>
+      factory.edit((d) => {
+        const sp = d.add({
+          itemId: ItemId.Splitter,
+          layout: SplitterLayout.A,
+          position: { x: 5, y: 5, z: 0 },
+        });
+        const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: { x: 10, y: 5, z: 0 } });
+        leakedPort = sp.ports[0];
+        leakedSlot = asm;
+        expect(leakedPort).toBeDefined();
+        if (leakedPort) {
+          expect(Object.isFrozen(leakedPort)).toBe(true);
+          expect(Object.keys(leakedPort)).toEqual([]);
+        }
+        throw new Error("abort-with-endpoints");
+      }),
+    ).toThrow("abort-with-endpoints");
+
+    expect(leakedSlot?.isRemoved).toBe(true);
+    expect(leakedPort?.building.isRemoved).toBe(true);
+    expectFactoryError(() => void leakedPort?.inputBelt, FactoryErrorCode.BUILDING_REMOVED);
+
+    // Removing a cached read handle evicts it, and undoing resurrects both old handle & getBuilding()
+    const undoRemove = factory.edit((d) => {
+      expect(d.remove(beltBId)).toBe(true);
+    });
+    expect(roB.isRemoved).toBe(true);
+    expect(factory.getBuilding(beltBId)).toBeUndefined();
+    if (undoRemove) {
+      factory.apply(undoRemove);
+      expect(roB.isRemoved).toBe(false);
+      expect(factory.getBuilding(beltBId)?.id).toBe(beltBId);
+    }
+
+    // Extreme & negative coordinates in PowerSpatialIndex
+    let negTowerId = 0;
+    let negAsmId = 0;
+    let farTower1Id = 0;
+    let farTower2Id = 0;
+    let farAsmId = 0;
+    factory.edit((d) => {
+      const nt = d.add({ itemId: ItemId.TeslaTower, position: { x: -100, y: -200, z: 0 } });
+      const na = d.add({
+        itemId: ItemId.AssemblingMachineMkI,
+        position: { x: -96, y: -200, z: 0 },
+      });
+      const ft1 = d.add({ itemId: ItemId.TeslaTower, position: { x: 4e8, y: 4e8, z: 0 } });
+      const ft2 = d.add({ itemId: ItemId.TeslaTower, position: { x: 4e8 + 10, y: 4e8, z: 0 } });
+      const fa = d.add({
+        itemId: ItemId.AssemblingMachineMkI,
+        position: { x: 4e8 + 4, y: 4e8, z: 0 },
+      });
+      negTowerId = nt.id;
+      negAsmId = na.id;
+      farTower1Id = ft1.id;
+      farTower2Id = ft2.id;
+      farAsmId = fa.id;
+    });
+
+    const negTower = factory.getBuilding(negTowerId);
+    const farTower1 = factory.getBuilding(farTower1Id);
+    if (negTower?.kind !== BuildingKind.TeslaTower || farTower1?.kind !== BuildingKind.TeslaTower) {
+      throw new Error("Expected TeslaTowers");
+    }
+    expect(negTower.coveredBuildings.map((b) => b.id)).toEqual([negAsmId]);
+    expect(farTower1.connectedNodes.map((n) => n.id)).toEqual([farTower2Id]);
+    expect(farTower1.coveredBuildings.map((b) => b.id)).toEqual([farAsmId]);
   });
 });

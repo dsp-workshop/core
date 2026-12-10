@@ -430,7 +430,12 @@ function findEdgeId(
   return -1;
 }
 
-function applyOp(store: FactoryStore, op: PatchOp, inverseOut: PatchOp[] | null): void {
+function applyOp(
+  store: FactoryStore,
+  op: PatchOp,
+  inverseOut: PatchOp[] | null,
+  removedIdsOut?: number[],
+): void {
   switch (op.op) {
     case "removeBuilding": {
       const slot = requireSlot(store, op.buildingId);
@@ -445,6 +450,9 @@ function applyOp(store: FactoryStore, op: PatchOp, inverseOut: PatchOp[] | null)
         });
       }
       removeBuildingSlotDirect(store, slot);
+      if (removedIdsOut !== undefined) {
+        removedIdsOut.push(op.buildingId);
+      }
       if (op.prevNextId !== null) {
         store.nextId = op.prevNextId;
       }
@@ -783,6 +791,7 @@ function applyOp(store: FactoryStore, op: PatchOp, inverseOut: PatchOp[] | null)
 export class EditSession {
   readonly store: FactoryStore;
   readonly undoOps: PatchOp[] = [];
+  readonly removedIds: number[] = [];
   closed = false;
   dirtyGeometry = false;
   dirtyTopology = false;
@@ -852,6 +861,7 @@ export class EditSession {
     this.recordDerivedAddonsCleared(slot);
     const snapshot = captureBuildingSnapshot(this.store, slot);
     removeBuildingSlotDirect(this.store, slot);
+    this.removedIds.push(buildingId);
     this.undoOps.push({
       op: "restoreBuilding",
       snapshot,
@@ -1563,7 +1573,11 @@ export function runEdit(
 /**
  * Replays an incremental {@link FactoryPatch} against `store` in `O(Δ)` time, returning its symmetric inverse patch.
  */
-export function applyPatch(store: FactoryStore, patch: FactoryPatch): FactoryPatch {
+export function applyPatch(
+  store: FactoryStore,
+  patch: FactoryPatch,
+  removedIdsOut?: number[],
+): FactoryPatch {
   if (store.activeEdit !== null) {
     throw new FactoryError(
       FactoryErrorCode.EDIT_ACTIVE,
@@ -1589,7 +1603,7 @@ export function applyPatch(store: FactoryStore, patch: FactoryPatch): FactoryPat
   for (let i = 0; i < data.ops.length; i += 1) {
     const op = data.ops[i];
     if (op !== undefined) {
-      applyOp(store, op, inverseOps);
+      applyOp(store, op, inverseOps, removedIdsOut);
     }
   }
 

@@ -170,6 +170,7 @@ export interface BeltPool {
   outPortIndex: Int8Array;
   outPortEdgeId: Int32Array;
   aux: (BeltAux | undefined)[];
+  auxCount: number;
 }
 
 export interface SorterPool {
@@ -451,6 +452,7 @@ function createBeltPool(capacity: number): BeltPool {
     outPortIndex: new Int8Array(capacity).fill(-1),
     outPortEdgeId: createInt32Filled(capacity, -1),
     aux: new Array<BeltAux | undefined>(capacity),
+    auxCount: 0,
   };
 }
 
@@ -622,6 +624,199 @@ export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryS
     productionPool: createSlotPool(16),
     fractionatorPool: createPortPool(16, 3),
   };
+}
+
+/**
+ * Creates a {@link FactoryStore} shell sized for bulk cloning without redundant fills on copied prefixes.
+ */
+export function createFactoryStoreForClone(
+  count: number,
+  edgeCount: number,
+  idToSlot: Int32Array,
+  overflowIdToSlot: Map<number, number> | null,
+): FactoryStore {
+  const cap = Math.max(INITIAL_CAPACITY, count);
+  const edgeCap = Math.max(cap, edgeCount);
+  const beltOutSlot = new Int32Array(cap);
+  const beltMainInSlot = new Int32Array(cap);
+  const stackBottomSlot = new Int32Array(cap);
+  const stackTopSlot = new Int32Array(cap);
+  const sparseIndex = new Int32Array(cap);
+  const beltExplicitYaw = new Float32Array(cap);
+  if (count < cap) {
+    beltOutSlot.fill(-1, count);
+    beltMainInSlot.fill(-1, count);
+    stackBottomSlot.fill(-1, count);
+    stackTopSlot.fill(-1, count);
+    sparseIndex.fill(-1, count);
+    beltExplicitYaw.fill(Number.NaN, count);
+  }
+  const edgeFromSlot = new Int32Array(edgeCap);
+  const edgeToSlot = new Int32Array(edgeCap);
+  if (edgeCount < edgeCap) {
+    edgeFromSlot.fill(-1, edgeCount);
+    edgeToSlot.fill(-1, edgeCount);
+  }
+
+  return {
+    token: Symbol("FactoryStore"),
+    count,
+    capacity: cap,
+    nextId: 1,
+    stateVersion: 0,
+    revision: 0,
+    geometryRevision: 0,
+    topologyRevision: 0,
+    activeEdit: null,
+
+    idToSlot,
+    overflowIdToSlot,
+
+    buildingId: new Int32Array(cap),
+    kind: new Uint8Array(cap),
+    itemId: new Uint16Array(cap),
+    variant: new Uint8Array(cap),
+    posX: new Float32Array(cap),
+    posY: new Float32Array(cap),
+    posZ: new Float32Array(cap),
+    endPosX: new Float32Array(cap),
+    endPosY: new Float32Array(cap),
+    endPosZ: new Float32Array(cap),
+    yaw: new Float32Array(cap),
+    tilt: new Float32Array(cap),
+    flags: new Uint32Array(cap),
+    recipeId: new Uint16Array(cap),
+    filterId: new Uint16Array(cap),
+    beltOutSlot,
+    beltMainInSlot,
+    stackBottomSlot,
+    stackTopSlot,
+    sparseIndex,
+    beltExplicitYaw,
+
+    edgeCount,
+    edgeCapacity: edgeCap,
+    edgeKind: new Uint8Array(edgeCap),
+    edgeFromSlot,
+    edgeToSlot,
+    edgeFromIndex: new Uint8Array(edgeCap),
+    edgeToIndex: new Uint8Array(edgeCap),
+    edgeOffset: new Int8Array(edgeCap),
+
+    beltPool: createBeltPool(16),
+    sorterPool: createSorterPool(16),
+    splitterPool: createSplitterPool(16),
+    labPool: createSlotPool(16),
+    monitorPool: createMonitorPool(16),
+    sprayCoaterPool: createSprayCoaterPool(16),
+    depotPool: createDepotPool(16),
+    tankPool: createPortPool(16, 4),
+    productionPool: createSlotPool(16),
+    fractionatorPool: createPortPool(16, 3),
+  };
+}
+
+/** Pre-sizes sparse pools and edge buffers on a fresh decoded store to exact header counts. */
+export function reserveDecodedStoreCapacities(
+  store: FactoryStore,
+  counts: {
+    readonly edges: number;
+    readonly sorters: number;
+    readonly splitters: number;
+    readonly labs: number;
+    readonly monitors: number;
+    readonly sprayCoaters: number;
+    readonly depots: number;
+    readonly tanks: number;
+  },
+): void {
+  if (counts.edges > store.edgeCapacity) {
+    const cap = counts.edges;
+    store.edgeCapacity = cap;
+    store.edgeKind = new Uint8Array(cap);
+    store.edgeFromSlot = createInt32Filled(cap, -1);
+    store.edgeToSlot = createInt32Filled(cap, -1);
+    store.edgeFromIndex = new Uint8Array(cap);
+    store.edgeToIndex = new Uint8Array(cap);
+    store.edgeOffset = new Int8Array(cap);
+  }
+  if (counts.sorters > store.sorterPool.capacity) {
+    store.sorterPool = createSorterPool(counts.sorters);
+  }
+  if (counts.splitters > store.splitterPool.capacity) {
+    store.splitterPool = createSplitterPool(counts.splitters);
+  }
+  if (counts.labs > store.labPool.capacity) {
+    store.labPool = createSlotPool(counts.labs);
+  }
+  if (counts.monitors > store.monitorPool.capacity) {
+    store.monitorPool = createMonitorPool(counts.monitors);
+  }
+  if (counts.sprayCoaters > store.sprayCoaterPool.capacity) {
+    store.sprayCoaterPool = createSprayCoaterPool(counts.sprayCoaters);
+  }
+  if (counts.depots > store.depotPool.capacity) {
+    store.depotPool = createDepotPool(counts.depots);
+  }
+  if (counts.tanks > store.tankPool.capacity) {
+    store.tankPool = createPortPool(counts.tanks, 4);
+  }
+}
+
+/** Reserves exact `BeltPool` capacity when `store.beltPool` is still empty during bulk decode. */
+export function reserveBeltPoolCapacity(store: FactoryStore, needed: number): void {
+  if (needed <= store.beltPool.capacity) {
+    return;
+  }
+  if (store.beltPool.count === 0) {
+    store.beltPool = createBeltPool(needed);
+    return;
+  }
+  ensureBeltPoolCapacity(store.beltPool, needed);
+}
+
+/** Allocates the default sparse pool entry for a decoded building slot without temporary objects. */
+export function allocDecodedSparseEntry(
+  store: FactoryStore,
+  slot: number,
+  kindCode: KindCode,
+): void {
+  switch (kindCode) {
+    case KIND_CODE.Sorter:
+      allocSorterEntryValues(store, slot, 0, 0, 0, 1, 0, 0, 0, 1);
+      return;
+    case KIND_CODE.Splitter:
+      allocSplitterEntry(store, slot);
+      return;
+    case KIND_CODE.Lab:
+      allocSlotEntry(store.labPool, store, slot);
+      return;
+    case KIND_CODE.TrafficMonitor:
+      allocMonitorEntry(store, slot);
+      return;
+    case KIND_CODE.SprayCoater:
+      allocSprayCoaterEntry(store, slot);
+      return;
+    case KIND_CODE.DepotMkI:
+    case KIND_CODE.DepotMkII:
+      allocDepotEntry(store, slot, kindCode === KIND_CODE.DepotMkI ? 30 : 60);
+      return;
+    case KIND_CODE.StorageTank:
+      allocPortEntry(store.tankPool, store, slot);
+      return;
+    case KIND_CODE.Fractionator:
+      allocPortEntry(store.fractionatorPool, store, slot);
+      return;
+    case KIND_CODE.AssemblingMachine:
+    case KIND_CODE.Smelter:
+    case KIND_CODE.ChemicalPlant:
+    case KIND_CODE.OilRefinery:
+    case KIND_CODE.MiniatureParticleCollider:
+      allocSlotEntry(store.productionPool, store, slot);
+      return;
+    default:
+      return;
+  }
 }
 
 /** Resolves `buildingId` to its dense slot in `[0..count - 1]`, or `-1` if missing or removed. */
@@ -948,29 +1143,36 @@ export function ensureBeltAux(pool: BeltPool, poolIdx: number): BeltAux {
       pathCache: undefined,
     };
     pool.aux[poolIdx] = aux;
+    pool.auxCount += 1;
   }
   return aux;
 }
 
-function allocSorterEntry(
+function allocSorterEntryValues(
   store: FactoryStore,
   slot: number,
-  inRot: Quaternion,
-  outRot: Quaternion,
+  inRotX: number,
+  inRotY: number,
+  inRotZ: number,
+  inRotW: number,
+  outRotX: number,
+  outRotY: number,
+  outRotZ: number,
+  outRotW: number,
 ): number {
   const pool = store.sorterPool;
   const idx = pool.count;
   ensureSorterPoolCapacity(pool, idx + 1);
   pool.count = idx + 1;
   pool.ownerSlot[idx] = slot;
-  pool.inRotX[idx] = inRot.x;
-  pool.inRotY[idx] = inRot.y;
-  pool.inRotZ[idx] = inRot.z;
-  pool.inRotW[idx] = inRot.w;
-  pool.outRotX[idx] = outRot.x;
-  pool.outRotY[idx] = outRot.y;
-  pool.outRotZ[idx] = outRot.z;
-  pool.outRotW[idx] = outRot.w;
+  pool.inRotX[idx] = inRotX;
+  pool.inRotY[idx] = inRotY;
+  pool.inRotZ[idx] = inRotZ;
+  pool.inRotW[idx] = inRotW;
+  pool.outRotX[idx] = outRotX;
+  pool.outRotY[idx] = outRotY;
+  pool.outRotZ[idx] = outRotZ;
+  pool.outRotW[idx] = outRotW;
   pool.inTargetKind[idx] = SORTER_TARGET_KIND.None;
   pool.inTargetSlot[idx] = -1;
   pool.inTargetSubIndex[idx] = 0;
@@ -984,6 +1186,26 @@ function allocSorterEntry(
   pool.nativeSpan[idx] = 0;
   store.sparseIndex[slot] = idx;
   return idx;
+}
+
+function allocSorterEntry(
+  store: FactoryStore,
+  slot: number,
+  inRot: Quaternion,
+  outRot: Quaternion,
+): number {
+  return allocSorterEntryValues(
+    store,
+    slot,
+    inRot.x,
+    inRot.y,
+    inRot.z,
+    inRot.w,
+    outRot.x,
+    outRot.y,
+    outRot.z,
+    outRot.w,
+  );
 }
 
 function allocPortEntry(pool: PortPool, store: FactoryStore, slot: number): number {
@@ -1099,6 +1321,9 @@ function allocSprayCoaterEntry(store: FactoryStore, slot: number): number {
 
 function freeBeltPoolEntry(store: FactoryStore, idx: number): void {
   const pool = store.beltPool;
+  if (pool.aux[idx] !== undefined) {
+    pool.auxCount -= 1;
+  }
   const last = pool.count - 1;
   pool.count = last;
   if (idx !== last) {
@@ -2755,6 +2980,7 @@ export function connectEdgeDirect(
   toIndexArg: number,
   offset = 0,
   preferredBeltEndpoint?: number,
+  skipBeltRecompute = false,
 ): DirectEdgeResult {
   if (fromSlot === toSlot) {
     throw new FactoryError(FactoryErrorCode.INVALID_STATE, "A building cannot connect to itself.");
@@ -2826,8 +3052,10 @@ export function connectEdgeDirect(
       store.beltPool.occupiedEndpoints[toB] =
         (store.beltPool.occupiedEndpoints[toB] ?? 0) | (1 << toIndex);
 
-      if (recomputeBeltDerivedState(store, fromSlot)) yawChanged = true;
-      if (recomputeBeltDerivedState(store, toSlot)) yawChanged = true;
+      if (!skipBeltRecompute) {
+        if (recomputeBeltDerivedState(store, fromSlot)) yawChanged = true;
+        if (recomputeBeltDerivedState(store, toSlot)) yawChanged = true;
+      }
       return { edgeId, fromIndex, toIndex, yawChanged };
     }
 
@@ -2886,7 +3114,7 @@ export function connectEdgeDirect(
       if ((store.kind[toSlot] ?? 0) === KIND_CODE.Splitter) {
         applySplitterPriorityOnPortAttach(store, toSlot, toIndex, true);
       }
-      if (recomputeBeltDerivedState(store, fromSlot)) yawChanged = true;
+      if (!skipBeltRecompute && recomputeBeltDerivedState(store, fromSlot)) yawChanged = true;
       return { edgeId, fromIndex, toIndex, yawChanged };
     }
 
@@ -2948,7 +3176,7 @@ export function connectEdgeDirect(
       if ((store.kind[fromSlot] ?? 0) === KIND_CODE.Splitter) {
         applySplitterPriorityOnPortAttach(store, fromSlot, fromIndex, false);
       }
-      if (recomputeBeltDerivedState(store, toSlot)) yawChanged = true;
+      if (!skipBeltRecompute && recomputeBeltDerivedState(store, toSlot)) yawChanged = true;
       return { edgeId, fromIndex, toIndex, yawChanged };
     }
 

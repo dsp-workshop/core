@@ -12,6 +12,7 @@ import {
   SplitterLayout,
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
+import { BUILDING_SPECS, type BuildingItemId } from "../../src/generated/catalog.js";
 
 interface BenchmarkRow {
   readonly scale: number;
@@ -89,9 +90,9 @@ function synthesizeFactory(
 
     const placeCoord = (idx: number, z = 0) => {
       const col = idx % gridWidth;
-      const row = Math.floor(idx / gridWidth) % 80;
+      const row = Math.floor(idx / gridWidth);
       const x = Math.fround(col * 2);
-      const y = Math.fround(row * 2);
+      const y = Math.fround(350 + row * 2);
       expectedChecksum += x + y + z;
       return { x, y, z };
     };
@@ -107,7 +108,7 @@ function synthesizeFactory(
       const laneIdx = Math.floor(i / 8);
       const stepInLane = i % 8;
       const baseCol = (laneIdx % 1000) * 2;
-      const baseRow = (Math.floor(laneIdx / 1000) % 40) * 9;
+      const baseRow = Math.floor(laneIdx / 1000) * 9;
       const x = Math.fround(baseCol);
       const y = Math.fround(baseRow + stepInLane);
       const z = 0;
@@ -287,7 +288,15 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
   const { factory, beltIds, asmIds, expectedChecksum } = synthesizeFactory(scale, seed);
   expect(factory.columns.count).toBe(scale);
   if (scale >= 10_000) {
-    expect(new Set(factory.buildings.map((b) => b.kind)).size).toBe(18);
+    const kindsSeen = new Set<BuildingKind>();
+    const itemIds = factory.columns.itemId;
+    for (let i = 0; i < itemIds.length; i += 1) {
+      const id = itemIds[i] as BuildingItemId | undefined;
+      if (id !== undefined) {
+        kindsSeen.add(BUILDING_SPECS[id].kind);
+      }
+    }
+    expect(kindsSeen.size).toBe(18);
   }
 
   const soaBytes = measureSoaFootprintBytes(factory);
@@ -421,9 +430,15 @@ describe("@dspws/core 10k-500k SoA & Blueprint projection benchmarks", () => {
         `| ${r.scale.toLocaleString("en-US")} | ${r.soaBytes.toLocaleString("en-US")} (${r.bytesPerBuilding.toFixed(1)}) | ${r.scanMs.toFixed(2)} | ${r.encodeMs.toFixed(1)} | ${r.decodeMs.toFixed(1)} | ${(r.snapshotBytes / (1024 * 1024)).toFixed(2)} MB | ${r.editMs.toFixed(2)} | ${r.patchBytes} | ${r.undoMs.toFixed(2)} / ${r.redoMs.toFixed(2)} | ${r.fullCloneMs.toFixed(1)} | ${r.subsetCloneMs.toFixed(2)} | ${bpCol} |`,
       );
     }
+    const mem = process.memoryUsage();
+    lines.push(
+      "",
+      `Process memory after 500k suite: heapUsed=${(mem.heapUsed / (1024 * 1024)).toFixed(1)} MB, arrayBuffers=${(mem.arrayBuffers / (1024 * 1024)).toFixed(1)} MB`,
+    );
     console.info(lines.join("\n"));
 
     expect(rows).toHaveLength(4);
+    expect(mem.heapUsed).toBeLessThan(1024 * 1024 * 1024);
     for (const row of rows) {
       expect(row.bytesPerBuilding).toBeCloseTo(59, 0);
     }

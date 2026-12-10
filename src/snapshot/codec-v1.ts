@@ -1,12 +1,13 @@
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
+  allocDecodedSparseEntry,
   BUILDING_FLAGS,
-  type BuildingSnapshot,
   connectEdgeDirect,
   createFactoryStore,
   type EdgeKind,
   ensureBeltPoolEntry,
   type FactoryStore,
+  indexBuildingId,
   isValidItemId,
   isValidRecipeForKind,
   isValidSignalIconId,
@@ -16,13 +17,14 @@ import {
   type KindCode,
   PORT_DIR,
   recomputeBeltDerivedState,
-  restoreBuildingSnapshotAtSlot,
+  reserveBeltPoolCapacity,
+  reserveDecodedStoreCapacities,
   setDerivedAddonBeltLink,
   slotOf,
 } from "../engine/factory-store.js";
 import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
 import { crc32 } from "../math/crc32.js";
-import { GRID_METRES, LAYER_METRES, validateQuat } from "../math/vec3.js";
+import { GRID_METRES, LAYER_METRES } from "../math/vec3.js";
 
 const MAGIC_0 = 0x44; // 'D'
 const MAGIC_1 = 0x53; // 'S'
@@ -48,6 +50,75 @@ const MAX_MONITOR_CARGO_BYTES = 120 * 60 * 10;
 const MIN_PERIOD_TICKS = 60;
 const MAX_PERIOD_TICKS = 3600;
 const MAX_FALLOFF_TENTHS = 4000;
+
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
+
+type DenseTypedArray = Int32Array | Uint32Array | Uint16Array | Uint8Array | Float32Array;
+
+function writeTypedColumn(
+  out: Uint8Array,
+  pos: number,
+  col: DenseTypedArray,
+  count: number,
+): number {
+  const byteLen = count * col.BYTES_PER_ELEMENT;
+  out.set(new Uint8Array(col.buffer, col.byteOffset, byteLen), pos);
+  return pos + byteLen;
+}
+
+function readTypedColumn(
+  src: Uint8Array,
+  pos: number,
+  col: DenseTypedArray,
+  count: number,
+): number {
+  const byteLen = count * col.BYTES_PER_ELEMENT;
+  new Uint8Array(col.buffer, col.byteOffset, byteLen).set(src.subarray(pos, pos + byteLen));
+  return pos + byteLen;
+}
+
+function validateQuatToPool(
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  outX: Float32Array,
+  outY: Float32Array,
+  outZ: Float32Array,
+  outW: Float32Array,
+  idx: number,
+): boolean {
+  const fx = Math.fround(x);
+  const fy = Math.fround(y);
+  const fz = Math.fround(z);
+  const fw = Math.fround(w);
+  const lenSq = Math.fround(
+    Math.fround(fx * fx) + Math.fround(fy * fy) + Math.fround(fz * fz) + Math.fround(fw * fw),
+  );
+  if (
+    !Number.isFinite(fx) ||
+    !Number.isFinite(fy) ||
+    !Number.isFinite(fz) ||
+    !Number.isFinite(fw) ||
+    !Number.isFinite(lenSq) ||
+    lenSq <= 1e-12
+  ) {
+    return false;
+  }
+  if (Math.abs(lenSq - 1) <= 1e-6) {
+    outX[idx] = fx;
+    outY[idx] = fy;
+    outZ[idx] = fz;
+    outW[idx] = fw;
+    return true;
+  }
+  const invLen = Math.fround(1 / Math.fround(Math.sqrt(lenSq)));
+  outX[idx] = Math.fround(fx * invLen);
+  outY[idx] = Math.fround(fy * invLen);
+  outZ[idx] = Math.fround(fz * invLen);
+  outW[idx] = Math.fround(fw * invLen);
+  return true;
+}
 
 function invalidBytes(message: string): FactoryError {
   return new FactoryError(FactoryErrorCode.INVALID_BYTES, message);
@@ -136,73 +207,95 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
   let pos = HEADER_BYTES;
 
   // Dense SoA columns block
-  for (let i = 0; i < count; i += 1) {
-    view.setInt32(pos, store.buildingId[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setUint16(pos, store.itemId[i] ?? 0, true);
-    pos += 2;
-  }
-  for (let i = 0; i < count; i += 1) {
-    out[pos] = store.variant[i] ?? 0;
-    pos += 1;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setFloat32(pos, store.posX[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setFloat32(pos, store.posY[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setFloat32(pos, store.posZ[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setFloat32(pos, store.endPosX[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setFloat32(pos, store.endPosY[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setFloat32(pos, store.endPosZ[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setFloat32(pos, store.yaw[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setFloat32(pos, store.tilt[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setFloat32(pos, store.beltExplicitYaw[i] ?? Number.NaN, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setUint32(pos, store.flags[i] ?? 0, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setUint16(pos, store.recipeId[i] ?? 0, true);
-    pos += 2;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setUint16(pos, store.filterId[i] ?? 0, true);
-    pos += 2;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setInt32(pos, store.stackBottomSlot[i] ?? -1, true);
-    pos += 4;
-  }
-  for (let i = 0; i < count; i += 1) {
-    view.setInt32(pos, store.stackTopSlot[i] ?? -1, true);
-    pos += 4;
+  if (count > 0) {
+    if (IS_LITTLE_ENDIAN) {
+      pos = writeTypedColumn(out, pos, store.buildingId, count);
+      pos = writeTypedColumn(out, pos, store.itemId, count);
+      pos = writeTypedColumn(out, pos, store.variant, count);
+      pos = writeTypedColumn(out, pos, store.posX, count);
+      pos = writeTypedColumn(out, pos, store.posY, count);
+      pos = writeTypedColumn(out, pos, store.posZ, count);
+      pos = writeTypedColumn(out, pos, store.endPosX, count);
+      pos = writeTypedColumn(out, pos, store.endPosY, count);
+      pos = writeTypedColumn(out, pos, store.endPosZ, count);
+      pos = writeTypedColumn(out, pos, store.yaw, count);
+      pos = writeTypedColumn(out, pos, store.tilt, count);
+      pos = writeTypedColumn(out, pos, store.beltExplicitYaw, count);
+      pos = writeTypedColumn(out, pos, store.flags, count);
+      pos = writeTypedColumn(out, pos, store.recipeId, count);
+      pos = writeTypedColumn(out, pos, store.filterId, count);
+      pos = writeTypedColumn(out, pos, store.stackBottomSlot, count);
+      pos = writeTypedColumn(out, pos, store.stackTopSlot, count);
+    } else {
+      for (let i = 0; i < count; i += 1) {
+        view.setInt32(pos, store.buildingId[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setUint16(pos, store.itemId[i] ?? 0, true);
+        pos += 2;
+      }
+      for (let i = 0; i < count; i += 1) {
+        out[pos] = store.variant[i] ?? 0;
+        pos += 1;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setFloat32(pos, store.posX[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setFloat32(pos, store.posY[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setFloat32(pos, store.posZ[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setFloat32(pos, store.endPosX[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setFloat32(pos, store.endPosY[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setFloat32(pos, store.endPosZ[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setFloat32(pos, store.yaw[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setFloat32(pos, store.tilt[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setFloat32(pos, store.beltExplicitYaw[i] ?? Number.NaN, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setUint32(pos, store.flags[i] ?? 0, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setUint16(pos, store.recipeId[i] ?? 0, true);
+        pos += 2;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setUint16(pos, store.filterId[i] ?? 0, true);
+        pos += 2;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setInt32(pos, store.stackBottomSlot[i] ?? -1, true);
+        pos += 4;
+      }
+      for (let i = 0; i < count; i += 1) {
+        view.setInt32(pos, store.stackTopSlot[i] ?? -1, true);
+        pos += 4;
+      }
+    }
   }
 
   // Explicit connections block
@@ -409,26 +502,80 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   }
 
   const denseEnd = HEADER_BYTES + count * DENSE_BYTES_PER_BUILDING;
-  const offId = HEADER_BYTES;
-  const offItem = offId + count * 4;
-  const offVar = offItem + count * 2;
-  const offPosX = offVar + count;
-  const offPosY = offPosX + count * 4;
-  const offPosZ = offPosY + count * 4;
-  const offEndX = offPosZ + count * 4;
-  const offEndY = offEndX + count * 4;
-  const offEndZ = offEndY + count * 4;
-  const offYaw = offEndZ + count * 4;
-  const offTilt = offYaw + count * 4;
-  const offExpYaw = offTilt + count * 4;
-  const offFlags = offExpYaw + count * 4;
-  const offRecipe = offFlags + count * 4;
-  const offFilter = offRecipe + count * 2;
-  const offStackBottom = offFilter + count * 2;
-  const offStackTop = offStackBottom + count * 4;
 
   const store = createFactoryStore(Math.max(64, count));
   store.nextId = nextId;
+  store.count = count;
+  reserveDecodedStoreCapacities(store, {
+    edges: connectionCount,
+    sorters: sorterCount,
+    splitters: splitterCount,
+    labs: labCount,
+    monitors: monitorCount,
+    sprayCoaters: sprayCoaterCount,
+    depots: depotCount,
+    tanks: tankCount,
+  });
+
+  if (count > 0) {
+    if (IS_LITTLE_ENDIAN) {
+      let rPos = HEADER_BYTES;
+      rPos = readTypedColumn(bytes, rPos, store.buildingId, count);
+      rPos = readTypedColumn(bytes, rPos, store.itemId, count);
+      rPos = readTypedColumn(bytes, rPos, store.variant, count);
+      rPos = readTypedColumn(bytes, rPos, store.posX, count);
+      rPos = readTypedColumn(bytes, rPos, store.posY, count);
+      rPos = readTypedColumn(bytes, rPos, store.posZ, count);
+      rPos = readTypedColumn(bytes, rPos, store.endPosX, count);
+      rPos = readTypedColumn(bytes, rPos, store.endPosY, count);
+      rPos = readTypedColumn(bytes, rPos, store.endPosZ, count);
+      rPos = readTypedColumn(bytes, rPos, store.yaw, count);
+      rPos = readTypedColumn(bytes, rPos, store.tilt, count);
+      rPos = readTypedColumn(bytes, rPos, store.beltExplicitYaw, count);
+      rPos = readTypedColumn(bytes, rPos, store.flags, count);
+      rPos = readTypedColumn(bytes, rPos, store.recipeId, count);
+      rPos = readTypedColumn(bytes, rPos, store.filterId, count);
+      rPos = readTypedColumn(bytes, rPos, store.stackBottomSlot, count);
+      rPos = readTypedColumn(bytes, rPos, store.stackTopSlot, count);
+    } else {
+      const offId = HEADER_BYTES;
+      const offItem = offId + count * 4;
+      const offVar = offItem + count * 2;
+      const offPosX = offVar + count;
+      const offPosY = offPosX + count * 4;
+      const offPosZ = offPosY + count * 4;
+      const offEndX = offPosZ + count * 4;
+      const offEndY = offEndX + count * 4;
+      const offEndZ = offEndY + count * 4;
+      const offYaw = offEndZ + count * 4;
+      const offTilt = offYaw + count * 4;
+      const offExpYaw = offTilt + count * 4;
+      const offFlags = offExpYaw + count * 4;
+      const offRecipe = offFlags + count * 4;
+      const offFilter = offRecipe + count * 2;
+      const offStackBottom = offFilter + count * 2;
+      const offStackTop = offStackBottom + count * 4;
+      for (let slot = 0; slot < count; slot += 1) {
+        store.buildingId[slot] = view.getInt32(offId + slot * 4, true);
+        store.itemId[slot] = view.getUint16(offItem + slot * 2, true);
+        store.variant[slot] = bytes[offVar + slot] ?? 0;
+        store.posX[slot] = view.getFloat32(offPosX + slot * 4, true);
+        store.posY[slot] = view.getFloat32(offPosY + slot * 4, true);
+        store.posZ[slot] = view.getFloat32(offPosZ + slot * 4, true);
+        store.endPosX[slot] = view.getFloat32(offEndX + slot * 4, true);
+        store.endPosY[slot] = view.getFloat32(offEndY + slot * 4, true);
+        store.endPosZ[slot] = view.getFloat32(offEndZ + slot * 4, true);
+        store.yaw[slot] = view.getFloat32(offYaw + slot * 4, true);
+        store.tilt[slot] = view.getFloat32(offTilt + slot * 4, true);
+        store.beltExplicitYaw[slot] = view.getFloat32(offExpYaw + slot * 4, true);
+        store.flags[slot] = view.getUint32(offFlags + slot * 4, true);
+        store.recipeId[slot] = view.getUint16(offRecipe + slot * 2, true);
+        store.filterId[slot] = view.getUint16(offFilter + slot * 2, true);
+        store.stackBottomSlot[slot] = view.getInt32(offStackBottom + slot * 4, true);
+        store.stackTopSlot[slot] = view.getInt32(offStackTop + slot * 4, true);
+      }
+    }
+  }
 
   let actualSorters = 0;
   let actualSplitters = 0;
@@ -439,21 +586,21 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   let actualTanks = 0;
   let actualBelts = 0;
 
+  const specsMap = BUILDING_SPECS as Record<number, (typeof BUILDING_SPECS)[BuildingItemId]>;
+
   for (let slot = 0; slot < count; slot += 1) {
-    const id = view.getInt32(offId + slot * 4, true);
+    const id = store.buildingId[slot] ?? 0;
     if (id < 1 || id >= nextId || slotOf(store, id) >= 0) {
       throw invalidBytes(`Invalid or duplicate buildingId ${id} at slot ${slot}.`);
     }
 
-    const itemId = view.getUint16(offItem + slot * 2, true);
-    const spec = (BUILDING_SPECS as Record<number, (typeof BUILDING_SPECS)[BuildingItemId]>)[
-      itemId
-    ];
+    const itemId = store.itemId[slot] ?? 0;
+    const spec = specsMap[itemId];
     if (spec === undefined) {
       throw invalidBytes(`Unsupported building itemId ${itemId} at slot ${slot}.`);
     }
     const kindCode = KIND_TO_CODE[spec.kind] as KindCode;
-    const variant = bytes[offVar + slot] ?? 0;
+    const variant = store.variant[slot] ?? 0;
     if (kindCode === KIND_CODE.Splitter) {
       if (variant !== 0 && variant !== 1 && variant !== 2) {
         throw invalidBytes(`Invalid splitter variant ${variant} at slot ${slot}.`);
@@ -462,12 +609,12 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       throw invalidBytes(`Non-zero variant ${variant} for non-splitter at slot ${slot}.`);
     }
 
-    const posX = view.getFloat32(offPosX + slot * 4, true);
-    const posY = view.getFloat32(offPosY + slot * 4, true);
-    const posZ = view.getFloat32(offPosZ + slot * 4, true);
-    const endPosX = view.getFloat32(offEndX + slot * 4, true);
-    const endPosY = view.getFloat32(offEndY + slot * 4, true);
-    const endPosZ = view.getFloat32(offEndZ + slot * 4, true);
+    const posX = store.posX[slot] ?? 0;
+    const posY = store.posY[slot] ?? 0;
+    const posZ = store.posZ[slot] ?? 0;
+    const endPosX = store.endPosX[slot] ?? 0;
+    const endPosY = store.endPosY[slot] ?? 0;
+    const endPosZ = store.endPosZ[slot] ?? 0;
     if (!isFinitePosition(posX, posY, posZ) || !isFinitePosition(endPosX, endPosY, endPosZ)) {
       throw invalidBytes(`Non-finite building position at slot ${slot}.`);
     }
@@ -478,9 +625,9 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       throw invalidBytes(`Non-sorter endPos mismatch at slot ${slot}.`);
     }
 
-    const yaw = view.getFloat32(offYaw + slot * 4, true);
-    const tilt = view.getFloat32(offTilt + slot * 4, true);
-    const beltExplicitYaw = view.getFloat32(offExpYaw + slot * 4, true);
+    const yaw = store.yaw[slot] ?? 0;
+    const tilt = store.tilt[slot] ?? 0;
+    const beltExplicitYaw = store.beltExplicitYaw[slot] ?? Number.NaN;
     if (!isFiniteF32(yaw) || !isFiniteF32(tilt)) {
       throw invalidBytes(`Non-finite orientation angle at slot ${slot}.`);
     }
@@ -496,9 +643,9 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       }
     }
 
-    const bFlags = view.getUint32(offFlags + slot * 4, true);
-    const recipeId = view.getUint16(offRecipe + slot * 2, true);
-    const filterId = view.getUint16(offFilter + slot * 2, true);
+    const bFlags = store.flags[slot] ?? 0;
+    const recipeId = store.recipeId[slot] ?? 0;
+    const filterId = store.filterId[slot] ?? 0;
 
     if (recipeId !== 0 && !isValidRecipeForKind(kindCode, recipeId)) {
       throw invalidBytes(`Invalid recipeId ${recipeId} for kind ${spec.kind} at slot ${slot}.`);
@@ -560,50 +707,53 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         actualBelts += 1;
         break;
       case KIND_CODE.Sorter:
+        if (actualSorters >= sorterCount) {
+          throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+        }
         actualSorters += 1;
         break;
       case KIND_CODE.Splitter:
+        if (actualSplitters >= splitterCount) {
+          throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+        }
         actualSplitters += 1;
         break;
       case KIND_CODE.Lab:
+        if (actualLabs >= labCount) {
+          throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+        }
         actualLabs += 1;
         break;
       case KIND_CODE.TrafficMonitor:
+        if (actualMonitors >= monitorCount) {
+          throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+        }
         actualMonitors += 1;
         break;
       case KIND_CODE.SprayCoater:
+        if (actualSprayCoaters >= sprayCoaterCount) {
+          throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+        }
         actualSprayCoaters += 1;
         break;
       case KIND_CODE.DepotMkI:
       case KIND_CODE.DepotMkII:
+        if (actualDepots >= depotCount) {
+          throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+        }
         actualDepots += 1;
         break;
       case KIND_CODE.StorageTank:
+        if (actualTanks >= tankCount) {
+          throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+        }
         actualTanks += 1;
         break;
     }
 
-    const snap: BuildingSnapshot = {
-      buildingId: id,
-      kindCode,
-      itemId,
-      variant,
-      posX,
-      posY,
-      posZ,
-      endPosX,
-      endPosY,
-      endPosZ,
-      yaw,
-      tilt,
-      flags: bFlags,
-      recipeId,
-      filterId,
-      beltExplicitYaw,
-      beltSignalIconId: 0,
-      beltSignalNumber: 0,
-    };
-    restoreBuildingSnapshotAtSlot(store, snap, slot);
+    store.kind[slot] = kindCode;
+    indexBuildingId(store, id, slot);
+    allocDecodedSparseEntry(store, slot, kindCode);
   }
 
   if (
@@ -619,18 +769,20 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
   }
 
-  // Validate and assign stack links
+  if (connectionCount > 0 || beltSignalCount > 0) {
+    reserveBeltPoolCapacity(store, Math.min(actualBelts, connectionCount * 2 + beltSignalCount));
+  }
+
+  // Validate stack links
   for (let slot = 0; slot < count; slot += 1) {
-    const bottom = view.getInt32(offStackBottom + slot * 4, true);
-    const top = view.getInt32(offStackTop + slot * 4, true);
+    const bottom = store.stackBottomSlot[slot] ?? -1;
+    const top = store.stackTopSlot[slot] ?? -1;
     if (bottom < -1 || bottom >= count || bottom === slot) {
       throw invalidBytes(`Invalid stackBottomSlot ${bottom} at slot ${slot}.`);
     }
     if (top < -1 || top >= count || top === slot) {
       throw invalidBytes(`Invalid stackTopSlot ${top} at slot ${slot}.`);
     }
-    store.stackBottomSlot[slot] = bottom;
-    store.stackTopSlot[slot] = top;
   }
 
   const stackVisited = new Uint8Array(count);
@@ -709,6 +861,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         toIndex,
         offset,
         preferred,
+        true,
       );
     } catch (err) {
       if (err instanceof FactoryError) {
@@ -752,18 +905,14 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   }
   for (let i = 0; i < sorterCount; i += 1) {
     const slot = view.getUint32(pos, true);
-    const inRotRaw = {
-      x: view.getFloat32(pos + 4, true),
-      y: view.getFloat32(pos + 8, true),
-      z: view.getFloat32(pos + 12, true),
-      w: view.getFloat32(pos + 16, true),
-    };
-    const outRotRaw = {
-      x: view.getFloat32(pos + 20, true),
-      y: view.getFloat32(pos + 24, true),
-      z: view.getFloat32(pos + 28, true),
-      w: view.getFloat32(pos + 32, true),
-    };
+    const inX = view.getFloat32(pos + 4, true);
+    const inY = view.getFloat32(pos + 8, true);
+    const inZ = view.getFloat32(pos + 12, true);
+    const inW = view.getFloat32(pos + 16, true);
+    const outX = view.getFloat32(pos + 20, true);
+    const outY = view.getFloat32(pos + 24, true);
+    const outZ = view.getFloat32(pos + 28, true);
+    const outW = view.getFloat32(pos + 32, true);
     const span = bytes[pos + 36] ?? 0;
     pos += SORTER_BYTES;
 
@@ -776,24 +925,25 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       throw invalidBytes("Invalid sorter record.");
     }
     seenSlots[slot] = 1;
-    let inRot: { x: number; y: number; z: number; w: number };
-    let outRot: { x: number; y: number; z: number; w: number };
-    try {
-      inRot = validateQuat(inRotRaw, "sorter.input.rotation");
-      outRot = validateQuat(outRotRaw, "sorter.output.rotation");
-    } catch {
+    const sIdx = store.sparseIndex[slot] ?? -1;
+    const sp = store.sorterPool;
+    if (
+      !validateQuatToPool(inX, inY, inZ, inW, sp.inRotX, sp.inRotY, sp.inRotZ, sp.inRotW, sIdx) ||
+      !validateQuatToPool(
+        outX,
+        outY,
+        outZ,
+        outW,
+        sp.outRotX,
+        sp.outRotY,
+        sp.outRotZ,
+        sp.outRotW,
+        sIdx,
+      )
+    ) {
       throw invalidBytes("Invalid sorter rotation quaternion.");
     }
-    const sIdx = store.sparseIndex[slot] ?? -1;
-    store.sorterPool.inRotX[sIdx] = inRot.x;
-    store.sorterPool.inRotY[sIdx] = inRot.y;
-    store.sorterPool.inRotZ[sIdx] = inRot.z;
-    store.sorterPool.inRotW[sIdx] = inRot.w;
-    store.sorterPool.outRotX[sIdx] = outRot.x;
-    store.sorterPool.outRotY[sIdx] = outRot.y;
-    store.sorterPool.outRotZ[sIdx] = outRot.z;
-    store.sorterPool.outRotW[sIdx] = outRot.w;
-    store.sorterPool.nativeSpan[sIdx] = span;
+    sp.nativeSpan[sIdx] = span;
   }
 
   // Read splitters

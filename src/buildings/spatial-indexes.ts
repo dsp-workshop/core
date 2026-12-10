@@ -38,15 +38,24 @@ const ZERO_VEC: Vector3 = { x: 0, y: 0, z: 0 };
 const NODE_CELL_GRIDS = 43.0;
 const CONSUMER_CELL_GRIDS = 22.0;
 
+const ADDON_AXIS_MIN = -0x10000;
+const ADDON_AXIS_MAX = 0xffff;
+const ADDON_AXIS_BIAS = 0x10000;
+const ADDON_AXIS_STRIDE = 0x20000;
+
+const POWER_AXIS_MIN = -0x800000;
+const POWER_AXIS_MAX = 0x7fffff;
+const POWER_AXIS_BIAS = 0x800000;
+const POWER_AXIS_STRIDE = 0x1000000;
+
+type BucketKey = number | string;
+type AddonCellSpan = BucketKey | readonly [BucketKey, BucketKey];
+
 interface AddonProbe {
   readonly position: Vector3;
   readonly collisionCenter: Vector3;
   readonly axis: Vector3;
   readonly halfLength: number;
-}
-
-interface AddonCellSpan {
-  readonly keys: readonly string[];
 }
 
 export interface RemovedAddonTrackInfo {
@@ -59,10 +68,10 @@ interface AddonSpatialState {
   tracksBelts: boolean;
   syncedStateVersion: number;
   syncedEdit: unknown;
-  cells: Map<string, Set<number>>;
+  cells: Map<BucketKey, Set<number>>;
   locations: Map<number, AddonCellSpan>;
-  addonCells: Map<string, number>;
-  coveredCells: Map<string, number>;
+  addonCells: Map<BucketKey, number>;
+  coveredCells: Map<BucketKey, number>;
 }
 
 const ADDON_INDEX_MAP = new WeakMap<FactoryStore, AddonSpatialState>();
@@ -79,14 +88,32 @@ function createEmptyAddonState(): AddonSpatialState {
   };
 }
 
-function addonBucketKey(worldPos: Vector3): string {
-  const x = Math.floor(worldPos.x / ADDON_CELL_METRES);
-  const y = Math.floor(worldPos.y / ADDON_CELL_METRES);
-  const z = Math.floor(worldPos.z / ADDON_CELL_METRES);
-  return `${x},${y},${z}`;
+function packAddonCoords(cx: number, cy: number, cz: number): BucketKey {
+  if (
+    cx >= ADDON_AXIS_MIN &&
+    cx <= ADDON_AXIS_MAX &&
+    cy >= ADDON_AXIS_MIN &&
+    cy <= ADDON_AXIS_MAX &&
+    cz >= ADDON_AXIS_MIN &&
+    cz <= ADDON_AXIS_MAX
+  ) {
+    return (
+      ((cx + ADDON_AXIS_BIAS) * ADDON_AXIS_STRIDE + (cy + ADDON_AXIS_BIAS)) * ADDON_AXIS_STRIDE +
+      (cz + ADDON_AXIS_BIAS)
+    );
+  }
+  return `${cx},${cy},${cz}`;
 }
 
-function parseBucketKey(key: string): readonly [number, number, number] {
+function addonBucketKey(worldPos: Vector3): BucketKey {
+  return packAddonCoords(
+    Math.floor(worldPos.x / ADDON_CELL_METRES),
+    Math.floor(worldPos.y / ADDON_CELL_METRES),
+    Math.floor(worldPos.z / ADDON_CELL_METRES),
+  );
+}
+
+function parseFallbackBucketKey(key: string): readonly [number, number, number] {
   const firstComma = key.indexOf(",");
   const secondComma = key.indexOf(",", firstComma + 1);
   return [
@@ -153,25 +180,37 @@ function computeCellSpanForSlot(store: FactoryStore, slot: number): AddonCellSpa
       y: store.posY[slot] ?? 0,
       z: store.posZ[slot] ?? 0,
     });
-    return { keys: [addonBucketKey(worldPos)] };
+    return addonBucketKey(worldPos);
   }
   if (kindCode === KIND_CODE.TrafficMonitor) {
-    return { keys: [addonBucketKey(probeAddon(store, slot, 0).position)] };
+    return addonBucketKey(probeAddon(store, slot, 0).position);
   }
   if (kindCode === KIND_CODE.SprayCoater) {
     const k0 = addonBucketKey(probeAddon(store, slot, 0).position);
     const k1 = addonBucketKey(probeAddon(store, slot, 1).position);
-    return k0 === k1 ? { keys: [k0] } : { keys: [k0, k1] };
+    return k0 === k1 ? k0 : [k0, k1];
   }
   return null;
 }
 
-function changeAddonCoverage(state: AddonSpatialState, cellKey: string, delta: number): void {
-  const [cx, cy, cz] = parseBucketKey(cellKey);
+function changeAddonCoverage(state: AddonSpatialState, cellKey: BucketKey, delta: number): void {
+  let cx: number;
+  let cy: number;
+  let cz: number;
+  if (typeof cellKey === "number") {
+    const zBiased = cellKey % ADDON_AXIS_STRIDE;
+    const rem = (cellKey - zBiased) / ADDON_AXIS_STRIDE;
+    const yBiased = rem % ADDON_AXIS_STRIDE;
+    cx = (rem - yBiased) / ADDON_AXIS_STRIDE - ADDON_AXIS_BIAS;
+    cy = yBiased - ADDON_AXIS_BIAS;
+    cz = zBiased - ADDON_AXIS_BIAS;
+  } else {
+    [cx, cy, cz] = parseFallbackBucketKey(cellKey);
+  }
   for (let dx = -1; dx <= 1; dx += 1) {
     for (let dy = -1; dy <= 1; dy += 1) {
       for (let dz = -1; dz <= 1; dz += 1) {
-        const neighbor = `${cx + dx},${cy + dy},${cz + dz}`;
+        const neighbor = packAddonCoords(cx + dx, cy + dy, cz + dz);
         const nextCount = (state.coveredCells.get(neighbor) ?? 0) + delta;
         if (nextCount <= 0) {
           state.coveredCells.delete(neighbor);
@@ -186,17 +225,29 @@ function changeAddonCoverage(state: AddonSpatialState, cellKey: string, delta: n
 function collectAffectedAddons(
   store: FactoryStore,
   state: AddonSpatialState,
-  cellKey: string,
+  cellKey: BucketKey,
   affectedOut: Set<number>,
 ): void {
   if (!state.coveredCells.has(cellKey)) {
     return;
   }
-  const [cx, cy, cz] = parseBucketKey(cellKey);
+  let cx: number;
+  let cy: number;
+  let cz: number;
+  if (typeof cellKey === "number") {
+    const zBiased = cellKey % ADDON_AXIS_STRIDE;
+    const rem = (cellKey - zBiased) / ADDON_AXIS_STRIDE;
+    const yBiased = rem % ADDON_AXIS_STRIDE;
+    cx = (rem - yBiased) / ADDON_AXIS_STRIDE - ADDON_AXIS_BIAS;
+    cy = yBiased - ADDON_AXIS_BIAS;
+    cz = zBiased - ADDON_AXIS_BIAS;
+  } else {
+    [cx, cy, cz] = parseFallbackBucketKey(cellKey);
+  }
   for (let dx = -1; dx <= 1; dx += 1) {
     for (let dy = -1; dy <= 1; dy += 1) {
       for (let dz = -1; dz <= 1; dz += 1) {
-        const neighbor = `${cx + dx},${cy + dy},${cz + dz}`;
+        const neighbor = packAddonCoords(cx + dx, cy + dy, cz + dz);
         if (!state.addonCells.has(neighbor)) {
           continue;
         }
@@ -215,6 +266,33 @@ function collectAffectedAddons(
   }
 }
 
+function insertCellIntoAddonState(
+  store: FactoryStore,
+  state: AddonSpatialState,
+  buildingId: number,
+  cellKey: BucketKey,
+  isAddon: boolean,
+  queryNeighbors: boolean,
+  affectedOut: Set<number>,
+): void {
+  let entries = state.cells.get(cellKey);
+  if (entries === undefined) {
+    entries = new Set();
+    state.cells.set(cellKey, entries);
+  }
+  entries.add(buildingId);
+  if (isAddon) {
+    const prevCount = state.addonCells.get(cellKey) ?? 0;
+    state.addonCells.set(cellKey, prevCount + 1);
+    if (prevCount === 0) {
+      changeAddonCoverage(state, cellKey, 1);
+    }
+  }
+  if (queryNeighbors) {
+    collectAffectedAddons(store, state, cellKey, affectedOut);
+  }
+}
+
 function insertIntoAddonState(
   store: FactoryStore,
   state: AddonSpatialState,
@@ -224,25 +302,59 @@ function insertIntoAddonState(
   queryNeighbors: boolean,
   affectedOut: Set<number>,
 ): void {
-  for (const cellKey of span.keys) {
-    let entries = state.cells.get(cellKey);
-    if (entries === undefined) {
-      entries = new Set();
-      state.cells.set(cellKey, entries);
-    }
-    entries.add(buildingId);
-    if (isAddon) {
-      const prevCount = state.addonCells.get(cellKey) ?? 0;
-      state.addonCells.set(cellKey, prevCount + 1);
-      if (prevCount === 0) {
-        changeAddonCoverage(state, cellKey, 1);
-      }
-    }
-    if (queryNeighbors) {
-      collectAffectedAddons(store, state, cellKey, affectedOut);
-    }
+  if (typeof span === "number" || typeof span === "string") {
+    insertCellIntoAddonState(store, state, buildingId, span, isAddon, queryNeighbors, affectedOut);
+  } else {
+    insertCellIntoAddonState(
+      store,
+      state,
+      buildingId,
+      span[0],
+      isAddon,
+      queryNeighbors,
+      affectedOut,
+    );
+    insertCellIntoAddonState(
+      store,
+      state,
+      buildingId,
+      span[1],
+      isAddon,
+      queryNeighbors,
+      affectedOut,
+    );
   }
   state.locations.set(buildingId, span);
+}
+
+function removeCellFromAddonState(
+  store: FactoryStore,
+  state: AddonSpatialState,
+  buildingId: number,
+  cellKey: BucketKey,
+  isAddon: boolean,
+  queryNeighbors: boolean,
+  affectedOut: Set<number>,
+): void {
+  if (queryNeighbors) {
+    collectAffectedAddons(store, state, cellKey, affectedOut);
+  }
+  const entries = state.cells.get(cellKey);
+  if (entries !== undefined) {
+    entries.delete(buildingId);
+    if (entries.size === 0) {
+      state.cells.delete(cellKey);
+    }
+  }
+  if (isAddon) {
+    const nextCount = (state.addonCells.get(cellKey) ?? 0) - 1;
+    if (nextCount <= 0) {
+      state.addonCells.delete(cellKey);
+      changeAddonCoverage(state, cellKey, -1);
+    } else {
+      state.addonCells.set(cellKey, nextCount);
+    }
+  }
 }
 
 function removeFromAddonState(
@@ -257,26 +369,35 @@ function removeFromAddonState(
   if (prevSpan === undefined) {
     return;
   }
-  for (const cellKey of prevSpan.keys) {
-    if (queryNeighbors) {
-      collectAffectedAddons(store, state, cellKey, affectedOut);
-    }
-    const entries = state.cells.get(cellKey);
-    if (entries !== undefined) {
-      entries.delete(buildingId);
-      if (entries.size === 0) {
-        state.cells.delete(cellKey);
-      }
-    }
-    if (isAddon) {
-      const nextCount = (state.addonCells.get(cellKey) ?? 0) - 1;
-      if (nextCount <= 0) {
-        state.addonCells.delete(cellKey);
-        changeAddonCoverage(state, cellKey, -1);
-      } else {
-        state.addonCells.set(cellKey, nextCount);
-      }
-    }
+  if (typeof prevSpan === "number" || typeof prevSpan === "string") {
+    removeCellFromAddonState(
+      store,
+      state,
+      buildingId,
+      prevSpan,
+      isAddon,
+      queryNeighbors,
+      affectedOut,
+    );
+  } else {
+    removeCellFromAddonState(
+      store,
+      state,
+      buildingId,
+      prevSpan[0],
+      isAddon,
+      queryNeighbors,
+      affectedOut,
+    );
+    removeCellFromAddonState(
+      store,
+      state,
+      buildingId,
+      prevSpan[1],
+      isAddon,
+      queryNeighbors,
+      affectedOut,
+    );
   }
   state.locations.delete(buildingId);
 }
@@ -288,14 +409,16 @@ function findNearestBeltIdForAddon(
   role: 0 | 1,
 ): number {
   const probe = probeAddon(store, addonSlot, role);
-  const [cx, cy, cz] = parseBucketKey(addonBucketKey(probe.position));
+  const cx = Math.floor(probe.position.x / ADDON_CELL_METRES);
+  const cy = Math.floor(probe.position.y / ADDON_CELL_METRES);
+  const cz = Math.floor(probe.position.z / ADDON_CELL_METRES);
   let nearestId = 0;
   let bestDistSq = 1.0;
 
   for (let dx = -1; dx <= 1; dx += 1) {
     for (let dy = -1; dy <= 1; dy += 1) {
       for (let dz = -1; dz <= 1; dz += 1) {
-        const entries = state.cells.get(`${cx + dx},${cy + dy},${cz + dz}`);
+        const entries = state.cells.get(packAddonCoords(cx + dx, cy + dy, cz + dz));
         if (entries === undefined) continue;
         for (const candidateId of entries) {
           const beltSlot = slotOf(store, candidateId);
@@ -557,8 +680,8 @@ interface PowerSpatialCache {
   readonly geometryRevision: number;
   readonly editRef: unknown;
   readonly editOpCount: number;
-  nodeGrid: Map<string, NodeEntry[]> | null;
-  consumerGrid: Map<string, ConsumerEntry[]> | null;
+  nodeGrid: Map<BucketKey, NodeEntry[]> | null;
+  consumerGrid: Map<BucketKey, ConsumerEntry[]> | null;
   readonly connectedCache: Map<number, readonly number[]>;
   readonly coveredCache: Map<number, readonly number[]>;
 }
@@ -572,8 +695,20 @@ function withinPlanarDistance(first: Vector3, second: Vector3, metres: number): 
   return dx * dx + dy * dy <= radius * radius;
 }
 
-function powerBucketKey(x: number, y: number, cellSize: number): string {
-  return `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}`;
+function packPowerCoords(gx: number, gy: number): BucketKey {
+  if (
+    gx >= POWER_AXIS_MIN &&
+    gx <= POWER_AXIS_MAX &&
+    gy >= POWER_AXIS_MIN &&
+    gy <= POWER_AXIS_MAX
+  ) {
+    return (gx + POWER_AXIS_BIAS) * POWER_AXIS_STRIDE + (gy + POWER_AXIS_BIAS);
+  }
+  return `${gx},${gy}`;
+}
+
+function powerBucketKey(x: number, y: number, cellSize: number): BucketKey {
+  return packPowerCoords(Math.floor(x / cellSize), Math.floor(y / cellSize));
 }
 
 /**
@@ -649,11 +784,14 @@ function getOrCreatePowerCache(store: FactoryStore): PowerSpatialCache {
   return fresh;
 }
 
-function ensureNodeGrid(store: FactoryStore, cache: PowerSpatialCache): Map<string, NodeEntry[]> {
+function ensureNodeGrid(
+  store: FactoryStore,
+  cache: PowerSpatialCache,
+): Map<BucketKey, NodeEntry[]> {
   if (cache.nodeGrid !== null) {
     return cache.nodeGrid;
   }
-  const grid = new Map<string, NodeEntry[]>();
+  const grid = new Map<BucketKey, NodeEntry[]>();
   for (let slot = 0; slot < store.count; slot += 1) {
     const itemId = (store.itemId[slot] ?? 0) as BuildingItemId;
     const spec = BUILDING_SPECS[itemId];
@@ -685,11 +823,11 @@ function ensureNodeGrid(store: FactoryStore, cache: PowerSpatialCache): Map<stri
 function ensureConsumerGrid(
   store: FactoryStore,
   cache: PowerSpatialCache,
-): Map<string, ConsumerEntry[]> {
+): Map<BucketKey, ConsumerEntry[]> {
   if (cache.consumerGrid !== null) {
     return cache.consumerGrid;
   }
-  const grid = new Map<string, ConsumerEntry[]>();
+  const grid = new Map<BucketKey, ConsumerEntry[]>();
   for (let slot = 0; slot < store.count; slot += 1) {
     const point = getConsumerPowerPoint(store, slot);
     if (point === null) {
@@ -735,7 +873,7 @@ export function getConnectedPowerNodeIds(store: FactoryStore, nodeSlot: number):
   const matches: { id: number; slot: number }[] = [];
   for (let dx = -1; dx <= 1; dx += 1) {
     for (let dy = -1; dy <= 1; dy += 1) {
-      const bucket = grid.get(`${cx + dx},${cy + dy}`);
+      const bucket = grid.get(packPowerCoords(cx + dx, cy + dy));
       if (bucket === undefined) continue;
       for (let i = 0; i < bucket.length; i += 1) {
         const candidate = bucket[i];
@@ -793,7 +931,7 @@ export function getCoveredBuildingIds(store: FactoryStore, nodeSlot: number): re
   const matches: { id: number; slot: number }[] = [];
   for (let gx = minX; gx <= maxX; gx += 1) {
     for (let gy = minY; gy <= maxY; gy += 1) {
-      const bucket = grid.get(`${gx},${gy}`);
+      const bucket = grid.get(packPowerCoords(gx, gy));
       if (bucket === undefined) continue;
       for (let i = 0; i < bucket.length; i += 1) {
         const entry = bucket[i];

@@ -4,6 +4,7 @@ import {
   captureBuildingSnapshot,
   connectEdgeDirect,
   createFactoryStore,
+  createFactoryStoreForClone,
   EDGE_KIND,
   type EdgeKind,
   type FactoryStore,
@@ -35,12 +36,14 @@ function cloneBeltAux(aux: BeltAux | undefined): BeltAux | undefined {
  */
 export function cloneFactoryStore(source: FactoryStore): FactoryStore {
   const count = source.count;
-  const dst = createFactoryStore(Math.max(64, count));
-  dst.count = count;
+  const edgeCount = source.edgeCount;
+  const dst = createFactoryStoreForClone(
+    count,
+    edgeCount,
+    source.idToSlot.slice(),
+    source.overflowIdToSlot !== null ? new Map(source.overflowIdToSlot) : null,
+  );
   dst.nextId = source.nextId;
-
-  dst.idToSlot = source.idToSlot.slice();
-  dst.overflowIdToSlot = source.overflowIdToSlot !== null ? new Map(source.overflowIdToSlot) : null;
 
   if (count > 0) {
     dst.buildingId.set(source.buildingId.subarray(0, count));
@@ -66,19 +69,6 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
     dst.beltExplicitYaw.set(source.beltExplicitYaw.subarray(0, count));
   }
 
-  const edgeCount = source.edgeCount;
-  if (edgeCount > dst.edgeCapacity) {
-    let cap = dst.edgeCapacity;
-    while (cap < edgeCount) cap *= 2;
-    dst.edgeCapacity = cap;
-    dst.edgeKind = new Uint8Array(cap);
-    dst.edgeFromSlot = new Int32Array(cap).fill(-1);
-    dst.edgeToSlot = new Int32Array(cap).fill(-1);
-    dst.edgeFromIndex = new Uint8Array(cap);
-    dst.edgeToIndex = new Uint8Array(cap);
-    dst.edgeOffset = new Int8Array(cap);
-  }
-  dst.edgeCount = edgeCount;
   if (edgeCount > 0) {
     dst.edgeKind.set(source.edgeKind.subarray(0, edgeCount));
     dst.edgeFromSlot.set(source.edgeFromSlot.subarray(0, edgeCount));
@@ -91,25 +81,48 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
   const sb = source.beltPool;
   if (sb.count > 0) {
     const cap = Math.max(16, sb.count);
+    const ownerSlot = new Int32Array(cap);
+    const inBeltSlots = new Int32Array(cap * 3);
+    const inBeltEdges = new Int32Array(cap * 3);
+    const outEdgeId = new Int32Array(cap);
+    const inPortBuildingSlot = new Int32Array(cap);
+    const inPortIndex = new Int8Array(cap);
+    const inPortEdgeId = new Int32Array(cap);
+    const outPortBuildingSlot = new Int32Array(cap);
+    const outPortIndex = new Int8Array(cap);
+    const outPortEdgeId = new Int32Array(cap);
+    if (sb.count < cap) {
+      ownerSlot.fill(-1, sb.count);
+      inBeltSlots.fill(-1, sb.count * 3);
+      inBeltEdges.fill(-1, sb.count * 3);
+      outEdgeId.fill(-1, sb.count);
+      inPortBuildingSlot.fill(-1, sb.count);
+      inPortIndex.fill(-1, sb.count);
+      inPortEdgeId.fill(-1, sb.count);
+      outPortBuildingSlot.fill(-1, sb.count);
+      outPortIndex.fill(-1, sb.count);
+      outPortEdgeId.fill(-1, sb.count);
+    }
     dst.beltPool = {
       count: sb.count,
       capacity: cap,
-      ownerSlot: new Int32Array(cap).fill(-1),
+      ownerSlot,
       occupiedEndpoints: new Uint16Array(cap),
       signalIconId: new Uint16Array(cap),
       signalNumber: new Float32Array(cap),
       inBeltCount: new Uint8Array(cap),
-      inBeltSlots: new Int32Array(cap * 3).fill(-1),
+      inBeltSlots,
       inBeltEndIndices: new Uint8Array(cap * 3),
-      inBeltEdges: new Int32Array(cap * 3).fill(-1),
-      outEdgeId: new Int32Array(cap).fill(-1),
-      inPortBuildingSlot: new Int32Array(cap).fill(-1),
-      inPortIndex: new Int8Array(cap).fill(-1),
-      inPortEdgeId: new Int32Array(cap).fill(-1),
-      outPortBuildingSlot: new Int32Array(cap).fill(-1),
-      outPortIndex: new Int8Array(cap).fill(-1),
-      outPortEdgeId: new Int32Array(cap).fill(-1),
+      inBeltEdges,
+      outEdgeId,
+      inPortBuildingSlot,
+      inPortIndex,
+      inPortEdgeId,
+      outPortBuildingSlot,
+      outPortIndex,
+      outPortEdgeId,
       aux: new Array(cap),
+      auxCount: sb.auxCount,
     };
     const db = dst.beltPool;
     db.ownerSlot.set(sb.ownerSlot.subarray(0, sb.count));
@@ -127,8 +140,15 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
     db.outPortBuildingSlot.set(sb.outPortBuildingSlot.subarray(0, sb.count));
     db.outPortIndex.set(sb.outPortIndex.subarray(0, sb.count));
     db.outPortEdgeId.set(sb.outPortEdgeId.subarray(0, sb.count));
-    for (let i = 0; i < sb.count; i += 1) {
-      db.aux[i] = cloneBeltAux(sb.aux[i]);
+    if (sb.auxCount > 0) {
+      let remaining = sb.auxCount;
+      for (let i = 0; i < sb.count && remaining > 0; i += 1) {
+        const aux = sb.aux[i];
+        if (aux !== undefined) {
+          db.aux[i] = cloneBeltAux(aux);
+          remaining -= 1;
+        }
+      }
     }
   }
 

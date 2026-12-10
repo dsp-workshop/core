@@ -108,6 +108,7 @@ import { createFactoryColumns } from "./engine/columns-view.js";
 import { applyPatch, type EditSession, type FactoryPatch, runEdit } from "./engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "./engine/error.js";
 import {
+  type BeltAux,
   BUILDING_FLAGS,
   BuildingKind,
   CODE_TO_KIND,
@@ -131,44 +132,206 @@ import {
 import type { Quaternion, Vector3 } from "./math/vec3.js";
 import { decodeFactoryStoreV1, encodeFactoryStoreV1 } from "./snapshot/codec-v1.js";
 
-interface BuildingMeta {
-  readonly store: FactoryStore;
-  readonly id: number;
-  readonly kind: BuildingKind;
-  rolledBack: boolean;
-}
-
-interface PortMeta {
-  readonly owner: BuildingMeta;
-  readonly portIndex: number;
-}
-
-interface SlotMeta {
-  readonly owner: BuildingMeta;
-  readonly slotIndex: number;
-}
-
-interface SorterEndpointMeta {
-  readonly owner: BuildingMeta;
-  readonly end: "in" | "out";
-}
-
 const FACTORY_STORE = new WeakMap<Factory, FactoryStore>();
-const DRAFT_SESSION = new WeakMap<FactoryDraft, EditSession>();
-const BUILDING_META = new WeakMap<object, BuildingMeta>();
-const PORT_META = new WeakMap<object, PortMeta>();
-const SLOT_META = new WeakMap<object, SlotMeta>();
-const SORTER_END_META = new WeakMap<object, SorterEndpointMeta>();
 
 const READ_HANDLE_CACHE = new WeakMap<FactoryStore, Map<number, AnyBuilding>>();
-const READ_PORTS_CACHE = new WeakMap<BuildingMeta, readonly Port[]>();
-const READ_SLOTS_CACHE = new WeakMap<BuildingMeta, readonly Slot[]>();
+const READ_PORTS_CACHE = new WeakMap<BaseBuildingHandle, readonly Port[]>();
+const READ_SLOTS_CACHE = new WeakMap<BaseBuildingHandle, readonly Slot[]>();
 const READ_SORTER_ENDS_CACHE = new WeakMap<
-  BuildingMeta,
+  BaseBuildingHandle,
   { readonly input: SorterEndpoint; readonly output: SorterEndpoint }
 >();
 
-const EMPTY_SLOTS: readonly Slot[] = Object.freeze([]);
+const EMPTY_HANDLES: readonly never[] = Object.freeze([]);
+const EMPTY_SLOTS: readonly Slot[] = EMPTY_HANDLES;
+
+class BaseBuildingHandle {
+  #store: FactoryStore;
+  #id: number;
+  #kind: BuildingKind;
+  #rolledBack: boolean;
+  #session: EditSession | undefined;
+
+  constructor(
+    store: FactoryStore,
+    id: number,
+    kind: BuildingKind,
+    session: EditSession | undefined,
+  ) {
+    this.#store = store;
+    this.#id = id;
+    this.#kind = kind;
+    this.#rolledBack = false;
+    this.#session = session;
+    Object.freeze(this);
+  }
+
+  static from(obj: unknown): BaseBuildingHandle | undefined {
+    if (obj !== null && typeof obj === "object" && #id in obj) {
+      return obj as BaseBuildingHandle;
+    }
+    return undefined;
+  }
+
+  static require(obj: unknown): BaseBuildingHandle {
+    const handle = BaseBuildingHandle.from(obj);
+    if (handle === undefined) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a building handle.");
+    }
+    return handle;
+  }
+
+  static storeOf(h: BaseBuildingHandle): FactoryStore {
+    return h.#store;
+  }
+
+  static idOf(h: BaseBuildingHandle): number {
+    return h.#id;
+  }
+
+  static kindOf(h: BaseBuildingHandle): BuildingKind {
+    return h.#kind;
+  }
+
+  static isRolledBack(h: BaseBuildingHandle): boolean {
+    return h.#rolledBack;
+  }
+
+  static markRolledBack(h: BaseBuildingHandle): void {
+    h.#rolledBack = true;
+  }
+
+  static sessionOf(h: BaseBuildingHandle): EditSession | undefined {
+    return h.#session;
+  }
+
+  static requireSession(h: BaseBuildingHandle): EditSession {
+    const session = h.#session;
+    if (session === undefined) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building handle is read-only.");
+    }
+    return session;
+  }
+
+  static isRemoved(h: BaseBuildingHandle): boolean {
+    return h.#rolledBack || slotOf(h.#store, h.#id) < 0;
+  }
+
+  static requireLiveSlot(h: BaseBuildingHandle): number {
+    if (h.#rolledBack) {
+      throw new FactoryError(
+        FactoryErrorCode.BUILDING_REMOVED,
+        `Building ${h.#id} has been removed or rolled back.`,
+      );
+    }
+    return requireSlot(h.#store, h.#id);
+  }
+}
+
+class PortHandle {
+  #owner: BaseBuildingHandle;
+  #portIndex: number;
+
+  constructor(owner: BaseBuildingHandle, portIndex: number) {
+    this.#owner = owner;
+    this.#portIndex = portIndex;
+    Object.freeze(this);
+  }
+
+  static from(obj: unknown): PortHandle | undefined {
+    if (obj !== null && typeof obj === "object" && #portIndex in obj) {
+      return obj as PortHandle;
+    }
+    return undefined;
+  }
+
+  static require(obj: unknown): PortHandle {
+    const handle = PortHandle.from(obj);
+    if (handle === undefined) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a Port handle.");
+    }
+    return handle;
+  }
+
+  static ownerOf(p: PortHandle): BaseBuildingHandle {
+    return p.#owner;
+  }
+
+  static indexOf(p: PortHandle): number {
+    return p.#portIndex;
+  }
+}
+
+class SlotHandle {
+  #owner: BaseBuildingHandle;
+  #slotIndex: number;
+
+  constructor(owner: BaseBuildingHandle, slotIndex: number) {
+    this.#owner = owner;
+    this.#slotIndex = slotIndex;
+    Object.freeze(this);
+  }
+
+  static from(obj: unknown): SlotHandle | undefined {
+    if (obj !== null && typeof obj === "object" && #slotIndex in obj) {
+      return obj as SlotHandle;
+    }
+    return undefined;
+  }
+
+  static require(obj: unknown): SlotHandle {
+    const handle = SlotHandle.from(obj);
+    if (handle === undefined) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a Slot handle.");
+    }
+    return handle;
+  }
+
+  static ownerOf(s: SlotHandle): BaseBuildingHandle {
+    return s.#owner;
+  }
+
+  static indexOf(s: SlotHandle): number {
+    return s.#slotIndex;
+  }
+}
+
+class SorterEndpointHandle {
+  #owner: BaseBuildingHandle;
+  #end: "in" | "out";
+
+  constructor(owner: BaseBuildingHandle, end: "in" | "out") {
+    this.#owner = owner;
+    this.#end = end;
+    Object.freeze(this);
+  }
+
+  static from(obj: unknown): SorterEndpointHandle | undefined {
+    if (obj !== null && typeof obj === "object" && #end in obj) {
+      return obj as SorterEndpointHandle;
+    }
+    return undefined;
+  }
+
+  static require(obj: unknown): SorterEndpointHandle {
+    const handle = SorterEndpointHandle.from(obj);
+    if (handle === undefined) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Expected a SorterEndpoint handle.",
+      );
+    }
+    return handle;
+  }
+
+  static ownerOf(ep: SorterEndpointHandle): BaseBuildingHandle {
+    return ep.#owner;
+  }
+
+  static endOf(ep: SorterEndpointHandle): "in" | "out" {
+    return ep.#end;
+  }
+}
 
 function requireFactoryStore(factory: Factory): FactoryStore {
   if (factory === null || typeof factory !== "object") {
@@ -181,39 +344,41 @@ function requireFactoryStore(factory: Factory): FactoryStore {
   return store;
 }
 
-function isRemovedMeta(meta: BuildingMeta): boolean {
-  return meta.rolledBack || slotOf(meta.store, meta.id) < 0;
-}
-
-function requireLiveSlot(meta: BuildingMeta): number {
-  if (meta.rolledBack) {
-    throw new FactoryError(
-      FactoryErrorCode.BUILDING_REMOVED,
-      `Building ${meta.id} has been removed or rolled back.`,
-    );
-  }
-  return requireSlot(meta.store, meta.id);
-}
-
 function requireSameStoreBuilding(
   building: unknown,
   store: FactoryStore,
   allowRemoved = false,
-): BuildingMeta {
-  if (building === null || typeof building !== "object") {
-    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a building handle.");
+): BaseBuildingHandle {
+  const handle = BaseBuildingHandle.from(building);
+  if (handle === undefined) {
+    if (building === null || typeof building !== "object") {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a building handle.");
+    }
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building handle does not belong to this factory.",
+    );
   }
-  const meta = BUILDING_META.get(building);
-  if (meta === undefined || meta.store !== store) {
+  if (BaseBuildingHandle.storeOf(handle) !== store) {
     throw new FactoryError(
       FactoryErrorCode.INVALID_ARGUMENT,
       "Building handle does not belong to this factory.",
     );
   }
   if (!allowRemoved) {
-    requireLiveSlot(meta);
+    BaseBuildingHandle.requireLiveSlot(handle);
   }
-  return meta;
+  return handle;
+}
+
+function resolveEndpointOwner(h: BaseBuildingHandle): BaseBuildingHandle {
+  if (BaseBuildingHandle.sessionOf(h) !== undefined) {
+    return getReadHandle(
+      BaseBuildingHandle.storeOf(h),
+      BaseBuildingHandle.idOf(h),
+    ) as unknown as BaseBuildingHandle;
+  }
+  return h;
 }
 
 function freezeVec3(x: number, y: number, z: number): Vector3 {
@@ -224,226 +389,245 @@ function freezeQuat(x: number, y: number, z: number, w: number): Quaternion {
   return Object.freeze({ x, y, z, w });
 }
 
-function getPortArray(meta: BuildingMeta, count: number): readonly Port[] {
-  let cached = READ_PORTS_CACHE.get(meta);
+function readPortBelt(thisArg: unknown, expectedDir: number): ConveyorBelt | undefined {
+  const p = PortHandle.require(thisArg);
+  const owner = PortHandle.ownerOf(p);
+  const store = BaseBuildingHandle.storeOf(owner);
+  const slot = BaseBuildingHandle.requireLiveSlot(owner);
+  const sIdx = store.sparseIndex[slot] ?? -1;
+  if (sIdx < 0) return undefined;
+  const kindCode = store.kind[slot] ?? 0;
+  const pool =
+    kindCode === KIND_CODE.Splitter
+      ? store.splitterPool
+      : kindCode === KIND_CODE.StorageTank
+        ? store.tankPool
+        : store.fractionatorPool;
+  const off = sIdx * pool.stride + PortHandle.indexOf(p);
+  if (pool.portDirs[off] !== expectedDir) return undefined;
+  const beltSlot = pool.portBeltSlots[off] ?? -1;
+  return beltSlot >= 0 ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt) : undefined;
+}
+
+Object.defineProperties(PortHandle.prototype, {
+  building: {
+    enumerable: true,
+    get(this: unknown): AnyBuilding & HasPorts {
+      return PortHandle.ownerOf(PortHandle.require(this)) as unknown as AnyBuilding & HasPorts;
+    },
+  },
+  index: {
+    enumerable: true,
+    get(this: unknown): number {
+      return PortHandle.indexOf(PortHandle.require(this));
+    },
+  },
+  inputBelt: {
+    enumerable: true,
+    get(this: unknown): ConveyorBelt | undefined {
+      return readPortBelt(this, PORT_DIR.Input);
+    },
+  },
+  outputBelt: {
+    enumerable: true,
+    get(this: unknown): ConveyorBelt | undefined {
+      return readPortBelt(this, PORT_DIR.Output);
+    },
+  },
+});
+Object.freeze(PortHandle.prototype);
+
+function readSlotSorter(thisArg: unknown, expectedDir: number): Sorter | undefined {
+  const s = SlotHandle.require(thisArg);
+  const owner = SlotHandle.ownerOf(s);
+  const store = BaseBuildingHandle.storeOf(owner);
+  const slot = BaseBuildingHandle.requireLiveSlot(owner);
+  const sIdx = store.sparseIndex[slot] ?? -1;
+  if (sIdx < 0) return undefined;
+  const kindCode = store.kind[slot] ?? 0;
+  const pool =
+    kindCode === KIND_CODE.Lab
+      ? store.labPool
+      : kindCode === KIND_CODE.DepotMkI || kindCode === KIND_CODE.DepotMkII
+        ? store.depotPool
+        : store.productionPool;
+  const off = sIdx * 12 + SlotHandle.indexOf(s);
+  if (pool.slotDirs[off] !== expectedDir) return undefined;
+  const sorterSlot = pool.slotSorterSlots[off] ?? -1;
+  return sorterSlot >= 0 ? (getReadHandleBySlot(store, sorterSlot) as Sorter) : undefined;
+}
+
+Object.defineProperties(SlotHandle.prototype, {
+  building: {
+    enumerable: true,
+    get(this: unknown): AnyBuilding & HasSlots {
+      return SlotHandle.ownerOf(SlotHandle.require(this)) as unknown as AnyBuilding & HasSlots;
+    },
+  },
+  index: {
+    enumerable: true,
+    get(this: unknown): number {
+      return SlotHandle.indexOf(SlotHandle.require(this));
+    },
+  },
+  inputSorter: {
+    enumerable: true,
+    get(this: unknown): Sorter | undefined {
+      return readSlotSorter(this, SLOT_DIR.Input);
+    },
+  },
+  outputSorter: {
+    enumerable: true,
+    get(this: unknown): Sorter | undefined {
+      return readSlotSorter(this, SLOT_DIR.Output);
+    },
+  },
+});
+Object.freeze(SlotHandle.prototype);
+
+Object.defineProperties(SorterEndpointHandle.prototype, {
+  building: {
+    enumerable: true,
+    get(this: unknown): Sorter {
+      return SorterEndpointHandle.ownerOf(SorterEndpointHandle.require(this)) as unknown as Sorter;
+    },
+  },
+  position: {
+    enumerable: true,
+    get(this: unknown): Vector3 {
+      const ep = SorterEndpointHandle.require(this);
+      const owner = SorterEndpointHandle.ownerOf(ep);
+      const store = BaseBuildingHandle.storeOf(owner);
+      const slot = BaseBuildingHandle.requireLiveSlot(owner);
+      return SorterEndpointHandle.endOf(ep) === "in"
+        ? freezeVec3(store.posX[slot] ?? 0, store.posY[slot] ?? 0, store.posZ[slot] ?? 0)
+        : freezeVec3(store.endPosX[slot] ?? 0, store.endPosY[slot] ?? 0, store.endPosZ[slot] ?? 0);
+    },
+  },
+  rotation: {
+    enumerable: true,
+    get(this: unknown): Quaternion {
+      const ep = SorterEndpointHandle.require(this);
+      const owner = SorterEndpointHandle.ownerOf(ep);
+      const store = BaseBuildingHandle.storeOf(owner);
+      const slot = BaseBuildingHandle.requireLiveSlot(owner);
+      const sIdx = store.sparseIndex[slot] ?? -1;
+      const sp = store.sorterPool;
+      return SorterEndpointHandle.endOf(ep) === "in"
+        ? freezeQuat(
+            sp.inRotX[sIdx] ?? 0,
+            sp.inRotY[sIdx] ?? 0,
+            sp.inRotZ[sIdx] ?? 0,
+            sp.inRotW[sIdx] ?? 1,
+          )
+        : freezeQuat(
+            sp.outRotX[sIdx] ?? 0,
+            sp.outRotY[sIdx] ?? 0,
+            sp.outRotZ[sIdx] ?? 0,
+            sp.outRotW[sIdx] ?? 1,
+          );
+    },
+  },
+  offset: {
+    enumerable: true,
+    get(this: unknown): number | undefined {
+      const ep = SorterEndpointHandle.require(this);
+      const owner = SorterEndpointHandle.ownerOf(ep);
+      const store = BaseBuildingHandle.storeOf(owner);
+      const slot = BaseBuildingHandle.requireLiveSlot(owner);
+      const sIdx = store.sparseIndex[slot] ?? -1;
+      const sp = store.sorterPool;
+      const isIn = SorterEndpointHandle.endOf(ep) === "in";
+      const targetKind = isIn ? (sp.inTargetKind[sIdx] ?? 0) : (sp.outTargetKind[sIdx] ?? 0);
+      if (targetKind !== SORTER_TARGET_KIND.Belt) {
+        return undefined;
+      }
+      return isIn ? (sp.inOffset[sIdx] ?? 0) : (sp.outOffset[sIdx] ?? 0);
+    },
+  },
+  belt: {
+    enumerable: true,
+    get(this: unknown): ConveyorBelt | undefined {
+      const ep = SorterEndpointHandle.require(this);
+      const owner = SorterEndpointHandle.ownerOf(ep);
+      const store = BaseBuildingHandle.storeOf(owner);
+      const slot = BaseBuildingHandle.requireLiveSlot(owner);
+      const sIdx = store.sparseIndex[slot] ?? -1;
+      const sp = store.sorterPool;
+      const isIn = SorterEndpointHandle.endOf(ep) === "in";
+      const targetKind = isIn ? (sp.inTargetKind[sIdx] ?? 0) : (sp.outTargetKind[sIdx] ?? 0);
+      if (targetKind !== SORTER_TARGET_KIND.Belt) {
+        return undefined;
+      }
+      const targetSlot = isIn ? (sp.inTargetSlot[sIdx] ?? -1) : (sp.outTargetSlot[sIdx] ?? -1);
+      return targetSlot >= 0 ? (getReadHandleBySlot(store, targetSlot) as ConveyorBelt) : undefined;
+    },
+  },
+  slot: {
+    enumerable: true,
+    get(this: unknown): Slot | undefined {
+      const ep = SorterEndpointHandle.require(this);
+      const owner = SorterEndpointHandle.ownerOf(ep);
+      const store = BaseBuildingHandle.storeOf(owner);
+      const slot = BaseBuildingHandle.requireLiveSlot(owner);
+      const sIdx = store.sparseIndex[slot] ?? -1;
+      const sp = store.sorterPool;
+      const isIn = SorterEndpointHandle.endOf(ep) === "in";
+      const targetKind = isIn ? (sp.inTargetKind[sIdx] ?? 0) : (sp.outTargetKind[sIdx] ?? 0);
+      if (targetKind !== SORTER_TARGET_KIND.Slot) {
+        return undefined;
+      }
+      const targetSlot = isIn ? (sp.inTargetSlot[sIdx] ?? -1) : (sp.outTargetSlot[sIdx] ?? -1);
+      const subIndex = isIn ? (sp.inTargetSubIndex[sIdx] ?? 0) : (sp.outTargetSubIndex[sIdx] ?? 0);
+      if (targetSlot < 0) return undefined;
+      const targetHandle = getReadHandleBySlot(store, targetSlot) as AnyBuilding & HasSlots;
+      return targetHandle.slots[subIndex];
+    },
+  },
+});
+Object.freeze(SorterEndpointHandle.prototype);
+
+function getPortArray(owner: BaseBuildingHandle, count: number): readonly Port[] {
+  let cached = READ_PORTS_CACHE.get(owner);
   if (cached !== undefined) {
     return cached;
   }
-  const ownerHandle = getReadHandle(meta.store, meta.id) as AnyBuilding & HasPorts;
   const arr: Port[] = new Array(count);
   for (let i = 0; i < count; i += 1) {
-    const port: Port = Object.freeze({
-      get building() {
-        return ownerHandle;
-      },
-      get index() {
-        return i;
-      },
-      get inputBelt() {
-        const slot = requireLiveSlot(meta);
-        const sIdx = meta.store.sparseIndex[slot] ?? -1;
-        if (sIdx < 0) return undefined;
-        const kindCode = meta.store.kind[slot] ?? 0;
-        const pool =
-          kindCode === KIND_CODE.Splitter
-            ? meta.store.splitterPool
-            : kindCode === KIND_CODE.StorageTank
-              ? meta.store.tankPool
-              : meta.store.fractionatorPool;
-        const off = sIdx * pool.stride + i;
-        if (pool.portDirs[off] !== PORT_DIR.Input) return undefined;
-        const beltSlot = pool.portBeltSlots[off] ?? -1;
-        return beltSlot >= 0
-          ? (getReadHandleBySlot(meta.store, beltSlot) as ConveyorBelt)
-          : undefined;
-      },
-      get outputBelt() {
-        const slot = requireLiveSlot(meta);
-        const sIdx = meta.store.sparseIndex[slot] ?? -1;
-        if (sIdx < 0) return undefined;
-        const kindCode = meta.store.kind[slot] ?? 0;
-        const pool =
-          kindCode === KIND_CODE.Splitter
-            ? meta.store.splitterPool
-            : kindCode === KIND_CODE.StorageTank
-              ? meta.store.tankPool
-              : meta.store.fractionatorPool;
-        const off = sIdx * pool.stride + i;
-        if (pool.portDirs[off] !== PORT_DIR.Output) return undefined;
-        const beltSlot = pool.portBeltSlots[off] ?? -1;
-        return beltSlot >= 0
-          ? (getReadHandleBySlot(meta.store, beltSlot) as ConveyorBelt)
-          : undefined;
-      },
-    });
-    PORT_META.set(port, { owner: meta, portIndex: i });
-    arr[i] = port;
+    arr[i] = new PortHandle(owner, i) as unknown as Port;
   }
   cached = Object.freeze(arr);
-  READ_PORTS_CACHE.set(meta, cached);
+  READ_PORTS_CACHE.set(owner, cached);
   return cached;
 }
 
-function getSlotArray(meta: BuildingMeta, count: number): readonly Slot[] {
-  let cached = READ_SLOTS_CACHE.get(meta);
+function getSlotArray(owner: BaseBuildingHandle, count: number): readonly Slot[] {
+  let cached = READ_SLOTS_CACHE.get(owner);
   if (cached !== undefined) {
     return cached;
   }
-  const ownerHandle = getReadHandle(meta.store, meta.id) as AnyBuilding & HasSlots;
   const arr: Slot[] = new Array(count);
   for (let i = 0; i < count; i += 1) {
-    const slotObj: Slot = Object.freeze({
-      get building() {
-        return ownerHandle;
-      },
-      get index() {
-        return i;
-      },
-      get inputSorter() {
-        const slot = requireLiveSlot(meta);
-        const sIdx = meta.store.sparseIndex[slot] ?? -1;
-        if (sIdx < 0) return undefined;
-        const kindCode = meta.store.kind[slot] ?? 0;
-        const pool =
-          kindCode === KIND_CODE.Lab
-            ? meta.store.labPool
-            : kindCode === KIND_CODE.DepotMkI || kindCode === KIND_CODE.DepotMkII
-              ? meta.store.depotPool
-              : meta.store.productionPool;
-        const off = sIdx * 12 + i;
-        if (pool.slotDirs[off] !== SLOT_DIR.Input) return undefined;
-        const sorterSlot = pool.slotSorterSlots[off] ?? -1;
-        return sorterSlot >= 0
-          ? (getReadHandleBySlot(meta.store, sorterSlot) as Sorter)
-          : undefined;
-      },
-      get outputSorter() {
-        const slot = requireLiveSlot(meta);
-        const sIdx = meta.store.sparseIndex[slot] ?? -1;
-        if (sIdx < 0) return undefined;
-        const kindCode = meta.store.kind[slot] ?? 0;
-        const pool =
-          kindCode === KIND_CODE.Lab
-            ? meta.store.labPool
-            : kindCode === KIND_CODE.DepotMkI || kindCode === KIND_CODE.DepotMkII
-              ? meta.store.depotPool
-              : meta.store.productionPool;
-        const off = sIdx * 12 + i;
-        if (pool.slotDirs[off] !== SLOT_DIR.Output) return undefined;
-        const sorterSlot = pool.slotSorterSlots[off] ?? -1;
-        return sorterSlot >= 0
-          ? (getReadHandleBySlot(meta.store, sorterSlot) as Sorter)
-          : undefined;
-      },
-    });
-    SLOT_META.set(slotObj, { owner: meta, slotIndex: i });
-    arr[i] = slotObj;
+    arr[i] = new SlotHandle(owner, i) as unknown as Slot;
   }
   cached = Object.freeze(arr);
-  READ_SLOTS_CACHE.set(meta, cached);
+  READ_SLOTS_CACHE.set(owner, cached);
   return cached;
 }
 
-function getSorterEndpoints(meta: BuildingMeta): {
+function getSorterEndpoints(owner: BaseBuildingHandle): {
   readonly input: SorterEndpoint;
   readonly output: SorterEndpoint;
 } {
-  let cached = READ_SORTER_ENDS_CACHE.get(meta);
+  let cached = READ_SORTER_ENDS_CACHE.get(owner);
   if (cached !== undefined) {
     return cached;
   }
-  const ownerHandle = getReadHandle(meta.store, meta.id) as Sorter;
-
-  const makeEnd = (end: "in" | "out"): SorterEndpoint => {
-    const endpoint: SorterEndpoint = Object.freeze({
-      get building() {
-        return ownerHandle;
-      },
-      get position() {
-        const slot = requireLiveSlot(meta);
-        return end === "in"
-          ? freezeVec3(
-              meta.store.posX[slot] ?? 0,
-              meta.store.posY[slot] ?? 0,
-              meta.store.posZ[slot] ?? 0,
-            )
-          : freezeVec3(
-              meta.store.endPosX[slot] ?? 0,
-              meta.store.endPosY[slot] ?? 0,
-              meta.store.endPosZ[slot] ?? 0,
-            );
-      },
-      get rotation() {
-        const slot = requireLiveSlot(meta);
-        const sIdx = meta.store.sparseIndex[slot] ?? -1;
-        const sp = meta.store.sorterPool;
-        return end === "in"
-          ? freezeQuat(
-              sp.inRotX[sIdx] ?? 0,
-              sp.inRotY[sIdx] ?? 0,
-              sp.inRotZ[sIdx] ?? 0,
-              sp.inRotW[sIdx] ?? 1,
-            )
-          : freezeQuat(
-              sp.outRotX[sIdx] ?? 0,
-              sp.outRotY[sIdx] ?? 0,
-              sp.outRotZ[sIdx] ?? 0,
-              sp.outRotW[sIdx] ?? 1,
-            );
-      },
-      get offset() {
-        const slot = requireLiveSlot(meta);
-        const sIdx = meta.store.sparseIndex[slot] ?? -1;
-        const sp = meta.store.sorterPool;
-        const targetKind =
-          end === "in" ? (sp.inTargetKind[sIdx] ?? 0) : (sp.outTargetKind[sIdx] ?? 0);
-        if (targetKind !== SORTER_TARGET_KIND.Belt) {
-          return undefined;
-        }
-        return end === "in" ? (sp.inOffset[sIdx] ?? 0) : (sp.outOffset[sIdx] ?? 0);
-      },
-      get belt() {
-        const slot = requireLiveSlot(meta);
-        const sIdx = meta.store.sparseIndex[slot] ?? -1;
-        const sp = meta.store.sorterPool;
-        const targetKind =
-          end === "in" ? (sp.inTargetKind[sIdx] ?? 0) : (sp.outTargetKind[sIdx] ?? 0);
-        if (targetKind !== SORTER_TARGET_KIND.Belt) {
-          return undefined;
-        }
-        const targetSlot =
-          end === "in" ? (sp.inTargetSlot[sIdx] ?? -1) : (sp.outTargetSlot[sIdx] ?? -1);
-        return targetSlot >= 0
-          ? (getReadHandleBySlot(meta.store, targetSlot) as ConveyorBelt)
-          : undefined;
-      },
-      get slot() {
-        const slot = requireLiveSlot(meta);
-        const sIdx = meta.store.sparseIndex[slot] ?? -1;
-        const sp = meta.store.sorterPool;
-        const targetKind =
-          end === "in" ? (sp.inTargetKind[sIdx] ?? 0) : (sp.outTargetKind[sIdx] ?? 0);
-        if (targetKind !== SORTER_TARGET_KIND.Slot) {
-          return undefined;
-        }
-        const targetSlot =
-          end === "in" ? (sp.inTargetSlot[sIdx] ?? -1) : (sp.outTargetSlot[sIdx] ?? -1);
-        const subIndex =
-          end === "in" ? (sp.inTargetSubIndex[sIdx] ?? 0) : (sp.outTargetSubIndex[sIdx] ?? 0);
-        if (targetSlot < 0) return undefined;
-        const targetHandle = getReadHandleBySlot(meta.store, targetSlot) as AnyBuilding & HasSlots;
-        return targetHandle.slots[subIndex];
-      },
-    });
-    SORTER_END_META.set(endpoint, { owner: meta, end });
-    return endpoint;
-  };
-
   cached = Object.freeze({
-    input: makeEnd("in"),
-    output: makeEnd("out"),
+    input: new SorterEndpointHandle(owner, "in") as unknown as SorterEndpoint,
+    output: new SorterEndpointHandle(owner, "out") as unknown as SorterEndpoint,
   });
-  READ_SORTER_ENDS_CACHE.set(meta, cached);
+  READ_SORTER_ENDS_CACHE.set(owner, cached);
   return cached;
 }
 
@@ -452,811 +636,1084 @@ function getSlotReadHandleCount(store: FactoryStore, slot: number): number {
   return BUILDING_SPECS[itemId].slotPoses.length;
 }
 
-function defineBaseProps(target: Record<string, unknown>, meta: BuildingMeta): void {
-  Object.defineProperties(target, {
-    isRemoved: {
-      enumerable: true,
-      get: () => isRemovedMeta(meta),
-    },
-    id: {
-      enumerable: true,
-      get: () => meta.id,
-    },
-    kind: {
-      enumerable: true,
-      get: () => meta.kind,
-    },
-  });
+function mapBeltAuxSlots<T>(
+  thisArg: unknown,
+  pick: (aux: BeltAux) => readonly number[],
+): readonly T[] {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const slot = BaseBuildingHandle.requireLiveSlot(h);
+  const bIdx = store.sparseIndex[slot] ?? -1;
+  const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
+  if (aux === undefined) {
+    return EMPTY_HANDLES as readonly T[];
+  }
+  const slots = pick(aux);
+  if (slots.length === 0) {
+    return EMPTY_HANDLES as readonly T[];
+  }
+  const out = new Array<T>(slots.length);
+  for (let i = 0; i < slots.length; i += 1) {
+    out[i] = getReadHandleBySlot(store, slots[i] ?? 0) as T;
+  }
+  return Object.freeze(out);
 }
 
-function defineUprightReadProps(
-  target: Record<string, unknown>,
-  meta: BuildingMeta,
-  session?: EditSession,
-  allowItemIdWrite = false,
+function readItemId(thisArg: unknown): BuildingItemId {
+  const h = BaseBuildingHandle.require(thisArg);
+  const slot = BaseBuildingHandle.requireLiveSlot(h);
+  return BaseBuildingHandle.storeOf(h).itemId[slot] as BuildingItemId;
+}
+
+function readSplitterPriorityPort(thisArg: unknown, isInput: boolean): Port | undefined {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const slot = BaseBuildingHandle.requireLiveSlot(h);
+  const sIdx = store.sparseIndex[slot] ?? -1;
+  if (sIdx < 0) return undefined;
+  const pIdx = isInput
+    ? (store.splitterPool.priorityInputPort[sIdx] ?? -1)
+    : (store.splitterPool.priorityOutputPort[sIdx] ?? -1);
+  return pIdx >= 0 ? getPortArray(resolveEndpointOwner(h), 4)[pIdx] : undefined;
+}
+
+function writeSplitterPriorityPort(
+  thisArg: unknown,
+  port: Port | undefined,
+  isInput: boolean,
 ): void {
-  defineBaseProps(target, meta);
-  Object.defineProperties(target, {
-    itemId:
-      allowItemIdWrite && session
-        ? {
-            enumerable: true,
-            get: () => {
-              const slot = requireLiveSlot(meta);
-              return meta.store.itemId[slot] as BuildingItemId;
-            },
-            set: (v: BuildingItemId) => {
-              if (meta.kind === BuildingKind.ConveyorBelt) {
-                setConveyorBeltItemId(session, meta.id, v);
-              } else {
-                setProductionItemId(session, meta.id, v);
-              }
-            },
-          }
-        : {
-            enumerable: true,
-            get: () => {
-              const slot = requireLiveSlot(meta);
-              return meta.store.itemId[slot] as BuildingItemId;
-            },
-          },
-    position: {
+  const h = BaseBuildingHandle.require(thisArg);
+  const session = BaseBuildingHandle.requireSession(h);
+  const store = BaseBuildingHandle.storeOf(h);
+  const id = BaseBuildingHandle.idOf(h);
+  session.assertOpen();
+  BaseBuildingHandle.requireLiveSlot(h);
+  if (port === undefined) {
+    if (isInput) {
+      setSplitterPriorityInput(session, id, undefined);
+    } else {
+      setSplitterPriorityOutput(session, id, undefined);
+    }
+    return;
+  }
+  if (port === null || typeof port !== "object") {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a Port handle.");
+  }
+  const pHandle = PortHandle.from(port);
+  if (pHandle === undefined || BaseBuildingHandle.storeOf(PortHandle.ownerOf(pHandle)) !== store) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Port handle does not belong to this factory.",
+    );
+  }
+  const pOwner = PortHandle.ownerOf(pHandle);
+  BaseBuildingHandle.requireLiveSlot(pOwner);
+  const ref = {
+    buildingId: BaseBuildingHandle.idOf(pOwner),
+    portIndex: PortHandle.indexOf(pHandle),
+  };
+  if (isInput) {
+    setSplitterPriorityInput(session, id, ref);
+  } else {
+    setSplitterPriorityOutput(session, id, ref);
+  }
+}
+
+class UprightBuildingHandle extends BaseBuildingHandle {}
+
+class ConveyorBeltReadHandle extends UprightBuildingHandle {}
+class ConveyorBeltDraftHandle extends ConveyorBeltReadHandle {}
+
+class SorterReadHandle extends BaseBuildingHandle {}
+class SorterDraftHandle extends SorterReadHandle {}
+
+class SplitterReadHandle extends UprightBuildingHandle {}
+class SplitterDraftHandle extends SplitterReadHandle {}
+
+class TrafficMonitorReadHandle extends UprightBuildingHandle {}
+class TrafficMonitorDraftHandle extends TrafficMonitorReadHandle {}
+
+class SprayCoaterReadHandle extends UprightBuildingHandle {}
+class FractionatorReadHandle extends UprightBuildingHandle {}
+
+class ProductionReadHandle extends UprightBuildingHandle {}
+class AssemblingMachineReadHandle extends ProductionReadHandle {}
+class AssemblingMachineDraftHandle extends AssemblingMachineReadHandle {}
+class SmelterReadHandle extends ProductionReadHandle {}
+class SmelterDraftHandle extends SmelterReadHandle {}
+class ChemicalPlantReadHandle extends ProductionReadHandle {}
+class ChemicalPlantDraftHandle extends ChemicalPlantReadHandle {}
+class OilRefineryReadHandle extends ProductionReadHandle {}
+class OilRefineryDraftHandle extends OilRefineryReadHandle {}
+class MiniatureParticleColliderReadHandle extends ProductionReadHandle {}
+class MiniatureParticleColliderDraftHandle extends MiniatureParticleColliderReadHandle {}
+
+class LabReadHandle extends UprightBuildingHandle {}
+class LabDraftHandle extends LabReadHandle {}
+
+class PowerNodeReadHandle extends UprightBuildingHandle {}
+class TeslaTowerReadHandle extends PowerNodeReadHandle {}
+class WirelessPowerTowerReadHandle extends PowerNodeReadHandle {}
+class SatelliteSubstationReadHandle extends PowerNodeReadHandle {}
+
+class DepotReadHandle extends UprightBuildingHandle {}
+class DepotMkIReadHandle extends DepotReadHandle {}
+class DepotMkIDraftHandle extends DepotMkIReadHandle {}
+class DepotMkIIReadHandle extends DepotReadHandle {}
+class DepotMkIIDraftHandle extends DepotMkIIReadHandle {}
+
+class StorageTankReadHandle extends UprightBuildingHandle {}
+class StorageTankDraftHandle extends StorageTankReadHandle {}
+
+Object.defineProperties(BaseBuildingHandle.prototype, {
+  isRemoved: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return BaseBuildingHandle.isRemoved(BaseBuildingHandle.require(this));
+    },
+  },
+  id: {
+    enumerable: true,
+    get(this: unknown): number {
+      return BaseBuildingHandle.idOf(BaseBuildingHandle.require(this));
+    },
+  },
+  kind: {
+    enumerable: true,
+    get(this: unknown): BuildingKind {
+      return BaseBuildingHandle.kindOf(BaseBuildingHandle.require(this));
+    },
+  },
+});
+
+Object.defineProperties(UprightBuildingHandle.prototype, {
+  itemId: {
+    enumerable: true,
+    get(this: unknown): BuildingItemId {
+      return readItemId(this);
+    },
+  },
+  position: {
+    enumerable: true,
+    get(this: unknown): Vector3 {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      return freezeVec3(store.posX[slot] ?? 0, store.posY[slot] ?? 0, store.posZ[slot] ?? 0);
+    },
+  },
+  yaw: {
+    enumerable: true,
+    get(this: unknown): number {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      return store.yaw[slot] ?? 0;
+    },
+  },
+});
+
+Object.defineProperties(ConveyorBeltReadHandle.prototype, {
+  signal: {
+    enumerable: true,
+    get(this: unknown): ConveyorBeltSignal | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const bIdx = store.sparseIndex[slot] ?? -1;
+      if (bIdx < 0) return undefined;
+      const iconId = store.beltPool.signalIconId[bIdx] ?? 0;
+      if (iconId === 0) return undefined;
+      return Object.freeze({
+        iconId: iconId as SignalIconId,
+        number: store.beltPool.signalNumber[bIdx] ?? 0,
+      });
+    },
+  },
+  path: {
+    enumerable: true,
+    get(this: unknown) {
+      const h = BaseBuildingHandle.require(this);
+      return getBeltPath(BaseBuildingHandle.storeOf(h), BaseBuildingHandle.requireLiveSlot(h));
+    },
+  },
+  tilt: {
+    enumerable: true,
+    get(this: unknown): number {
+      const h = BaseBuildingHandle.require(this);
+      return BaseBuildingHandle.storeOf(h).tilt[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+    },
+  },
+  inputBelts: {
+    enumerable: true,
+    get(this: unknown): readonly ConveyorBelt[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const bIdx = store.sparseIndex[slot] ?? -1;
+      if (bIdx < 0) return EMPTY_HANDLES;
+      const count = store.beltPool.inBeltCount[bIdx] ?? 0;
+      if (count === 0) return EMPTY_HANDLES;
+      const base3 = bIdx * 3;
+      const out: ConveyorBelt[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const s = store.beltPool.inBeltSlots[base3 + i] ?? -1;
+        if (s >= 0) out.push(getReadHandleBySlot(store, s) as ConveyorBelt);
+      }
+      return Object.freeze(out);
+    },
+  },
+  mainInputBelt: {
+    enumerable: true,
+    get(this: unknown): ConveyorBelt | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const s = store.beltMainInSlot[slot] ?? -1;
+      return s >= 0 ? (getReadHandleBySlot(store, s) as ConveyorBelt) : undefined;
+    },
+  },
+  outputBelt: {
+    enumerable: true,
+    get(this: unknown): ConveyorBelt | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const s = store.beltOutSlot[slot] ?? -1;
+      return s >= 0 ? (getReadHandleBySlot(store, s) as ConveyorBelt) : undefined;
+    },
+  },
+  inputPort: {
+    enumerable: true,
+    get(this: unknown): Port | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const bIdx = store.sparseIndex[slot] ?? -1;
+      if (bIdx < 0) return undefined;
+      const bSlot = store.beltPool.inPortBuildingSlot[bIdx] ?? -1;
+      const pIdx = store.beltPool.inPortIndex[bIdx] ?? -1;
+      if (bSlot < 0 || pIdx < 0) return undefined;
+      return (getReadHandleBySlot(store, bSlot) as AnyBuilding & HasPorts).ports[pIdx];
+    },
+  },
+  outputPort: {
+    enumerable: true,
+    get(this: unknown): Port | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const bIdx = store.sparseIndex[slot] ?? -1;
+      if (bIdx < 0) return undefined;
+      const bSlot = store.beltPool.outPortBuildingSlot[bIdx] ?? -1;
+      const pIdx = store.beltPool.outPortIndex[bIdx] ?? -1;
+      if (bSlot < 0 || pIdx < 0) return undefined;
+      return (getReadHandleBySlot(store, bSlot) as AnyBuilding & HasPorts).ports[pIdx];
+    },
+  },
+  inputSorters: {
+    enumerable: true,
+    get(this: unknown): readonly Sorter[] {
+      return mapBeltAuxSlots<Sorter>(this, (aux) => aux.inputSorterSlots);
+    },
+  },
+  outputSorters: {
+    enumerable: true,
+    get(this: unknown): readonly Sorter[] {
+      return mapBeltAuxSlots<Sorter>(this, (aux) => aux.outputSorterSlots);
+    },
+  },
+  trafficMonitors: {
+    enumerable: true,
+    get(this: unknown): readonly TrafficMonitor[] {
+      return mapBeltAuxSlots<TrafficMonitor>(this, (aux) => aux.trafficMonitorSlots);
+    },
+  },
+  cargoSprayCoaters: {
+    enumerable: true,
+    get(this: unknown): readonly SprayCoater[] {
+      return mapBeltAuxSlots<SprayCoater>(this, (aux) => aux.cargoSprayCoaterSlots);
+    },
+  },
+  proliferatorSprayCoaters: {
+    enumerable: true,
+    get(this: unknown): readonly SprayCoater[] {
+      return mapBeltAuxSlots<SprayCoater>(this, (aux) => aux.proliferatorSprayCoaterSlots);
+    },
+  },
+});
+
+Object.defineProperties(ConveyorBeltDraftHandle.prototype, {
+  itemId: {
+    enumerable: true,
+    get(this: unknown): BuildingItemId {
+      return readItemId(this);
+    },
+    set(this: unknown, v: BuildingItemId) {
+      const h = BaseBuildingHandle.require(this);
+      setConveyorBeltItemId(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  signal: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(ConveyorBeltReadHandle.prototype, "signal")?.get,
+    set(this: unknown, v: ConveyorBeltSignal | undefined) {
+      const h = BaseBuildingHandle.require(this);
+      setConveyorBeltSignal(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+});
+
+Object.defineProperties(SorterReadHandle.prototype, {
+  itemId: {
+    enumerable: true,
+    get(this: unknown): BuildingItemId {
+      return readItemId(this);
+    },
+  },
+  input: {
+    enumerable: true,
+    get(this: unknown): SorterEndpoint {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getSorterEndpoints(resolveEndpointOwner(h)).input;
+    },
+  },
+  output: {
+    enumerable: true,
+    get(this: unknown): SorterEndpoint {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getSorterEndpoints(resolveEndpointOwner(h)).output;
+    },
+  },
+  filterId: {
+    enumerable: true,
+    get(this: unknown): ItemId | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const f = store.filterId[slot] ?? 0;
+      return f === 0 ? undefined : (f as ItemId);
+    },
+  },
+});
+
+Object.defineProperties(SorterDraftHandle.prototype, {
+  itemId: {
+    enumerable: true,
+    get(this: unknown): BuildingItemId {
+      return readItemId(this);
+    },
+    set(this: unknown, v: number) {
+      const h = BaseBuildingHandle.require(this);
+      setSorterItemId(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  filterId: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(SorterReadHandle.prototype, "filterId")?.get,
+    set(this: unknown, v: ItemId | undefined) {
+      const h = BaseBuildingHandle.require(this);
+      setSorterFilterId(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+});
+
+Object.defineProperties(SplitterReadHandle.prototype, {
+  layout: {
+    enumerable: true,
+    get(this: unknown): SplitterLayout {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      return (store.variant[BaseBuildingHandle.requireLiveSlot(h)] ?? 0) as SplitterLayout;
+    },
+  },
+  ports: {
+    enumerable: true,
+    get(this: unknown): readonly Port[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getPortArray(resolveEndpointOwner(h), 4);
+    },
+  },
+  priorityInput: {
+    enumerable: true,
+    get(this: unknown): Port | undefined {
+      return readSplitterPriorityPort(this, true);
+    },
+  },
+  priorityOutput: {
+    enumerable: true,
+    get(this: unknown): Port | undefined {
+      return readSplitterPriorityPort(this, false);
+    },
+  },
+  priorityFilterId: {
+    enumerable: true,
+    get(this: unknown): ItemId | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const f = store.filterId[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+      return f === 0 ? undefined : (f as ItemId);
+    },
+  },
+  stackBottom: {
+    enumerable: true,
+    get(this: unknown): Splitter | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return bottom >= 0 ? (getReadHandleBySlot(store, bottom) as Splitter) : undefined;
+    },
+  },
+  stackTop: {
+    enumerable: true,
+    get(this: unknown): Splitter | DepotMkI | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return top >= 0 ? (getReadHandleBySlot(store, top) as Splitter | DepotMkI) : undefined;
+    },
+  },
+});
+
+Object.defineProperties(SplitterDraftHandle.prototype, {
+  priorityInput: {
+    enumerable: true,
+    get(this: unknown): Port | undefined {
+      return readSplitterPriorityPort(this, true);
+    },
+    set(this: unknown, port: Port | undefined) {
+      writeSplitterPriorityPort(this, port, true);
+    },
+  },
+  priorityOutput: {
+    enumerable: true,
+    get(this: unknown): Port | undefined {
+      return readSplitterPriorityPort(this, false);
+    },
+    set(this: unknown, port: Port | undefined) {
+      writeSplitterPriorityPort(this, port, false);
+    },
+  },
+  priorityFilterId: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(SplitterReadHandle.prototype, "priorityFilterId")?.get,
+    set(this: unknown, v: ItemId | undefined) {
+      const h = BaseBuildingHandle.require(this);
+      setSplitterPriorityFilterId(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+});
+
+function buildTrafficMonitorDescriptors(isDraft: boolean): PropertyDescriptorMap {
+  const make = <V>(
+    getter: (store: FactoryStore, slot: number, mIdx: number) => V,
+    setter?: (session: EditSession, id: number, v: V) => void,
+  ): PropertyDescriptor => {
+    const desc: PropertyDescriptor = {
       enumerable: true,
-      get: () => {
-        const slot = requireLiveSlot(meta);
-        return freezeVec3(
-          meta.store.posX[slot] ?? 0,
-          meta.store.posY[slot] ?? 0,
-          meta.store.posZ[slot] ?? 0,
+      get(this: unknown): V {
+        const h = BaseBuildingHandle.require(this);
+        const store = BaseBuildingHandle.storeOf(h);
+        const slot = BaseBuildingHandle.requireLiveSlot(h);
+        const mIdx = store.sparseIndex[slot] ?? -1;
+        return getter(store, slot, mIdx);
+      },
+    };
+    if (isDraft && setter !== undefined) {
+      desc.set = function (this: unknown, v: V) {
+        const h = BaseBuildingHandle.require(this);
+        setter(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+      };
+    }
+    return desc;
+  };
+
+  const map: PropertyDescriptorMap = {
+    offset: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? (store.monitorPool.offset[mIdx] ?? 0) : 0),
+      setMonitorOffset,
+    ),
+    filterId: make<ItemId | undefined>((store, slot) => {
+      const f = store.filterId[slot] ?? 0;
+      return f === 0 ? undefined : (f as ItemId);
+    }, setMonitorFilterId),
+    targetItemsPerMinute: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? readMonitorTargetItemsPerMinute(store, mIdx) : 0),
+      setMonitorTargetItemsPerMinute,
+    ),
+    periodSeconds: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? readMonitorPeriodSeconds(store, mIdx) : 6),
+      setMonitorPeriodSeconds,
+    ),
+    comparison: make<TrafficMonitorComparison>(
+      (store, _s, mIdx) =>
+        (mIdx >= 0 ? (store.monitorPool.comparison[mIdx] ?? 5) : 5) as TrafficMonitorComparison,
+      setMonitorComparison,
+    ),
+    warningTrigger: make<TrafficMonitorTrigger>(
+      (store, _s, mIdx) =>
+        (mIdx >= 0 ? (store.monitorPool.warningTrigger[mIdx] ?? 0) : 0) as TrafficMonitorTrigger,
+      setMonitorWarningTrigger,
+    ),
+    speakerTrigger: make<TrafficMonitorTrigger>(
+      (store, _s, mIdx) =>
+        (mIdx >= 0 ? (store.monitorPool.speakerTrigger[mIdx] ?? 0) : 0) as TrafficMonitorTrigger,
+      setMonitorSpeakerTrigger,
+    ),
+    passColor: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? (store.monitorPool.passColor[mIdx] ?? 113) : 113),
+      setMonitorPassColor,
+    ),
+    failColor: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? (store.monitorPool.failColor[mIdx] ?? 13) : 13),
+      setMonitorFailColor,
+    ),
+    toneId: make<ToneId>(
+      (store, _s, mIdx) => (mIdx >= 0 ? (store.monitorPool.toneId[mIdx] ?? 20) : 20) as ToneId,
+      setMonitorToneId,
+    ),
+    volume: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? (store.monitorPool.volume[mIdx] ?? 80) : 80),
+      setMonitorVolume,
+    ),
+    soundPitch: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? (store.monitorPool.soundPitch[mIdx] ?? 35) : 35),
+      setMonitorSoundPitch,
+    ),
+    repeatSound: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? (store.monitorPool.repeatSound[mIdx] ?? 1) !== 0 : true),
+      setMonitorRepeatSound,
+    ),
+    soundLengthSeconds: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? readMonitorSoundLengthSeconds(store, mIdx) : 4),
+      setMonitorSoundLengthSeconds,
+    ),
+    warningIconId: make<SignalIconId | undefined>((store, _s, mIdx) => {
+      const icon = mIdx >= 0 ? (store.monitorPool.warningIconId[mIdx] ?? 402) : 402;
+      return icon === 0 ? undefined : (icon as SignalIconId);
+    }, setMonitorWarningIconId),
+    soundFalloff: make<TrafficMonitorSoundFalloff>(
+      (store, _s, mIdx) =>
+        mIdx >= 0
+          ? readMonitorSoundFalloff(store, mIdx)
+          : Object.freeze({ innerMeters: 24, outerMeters: 72 }),
+      setMonitorSoundFalloff,
+    ),
+    sandboxMode: make<TrafficMonitorSandboxMode>(
+      (store, _s, mIdx) =>
+        (mIdx >= 0 ? (store.monitorPool.sandboxMode[mIdx] ?? 0) : 0) as TrafficMonitorSandboxMode,
+      setMonitorSandboxMode,
+    ),
+    digitalSignalChannel: make(
+      (store, _s, mIdx) => (mIdx >= 0 ? (store.monitorPool.digitalSignalChannel[mIdx] ?? 0) : 0),
+      setMonitorDigitalSignalChannel,
+    ),
+  };
+
+  if (!isDraft) {
+    map.targetBelt = {
+      enumerable: true,
+      get(this: unknown): ConveyorBelt | undefined {
+        const h = BaseBuildingHandle.require(this);
+        const store = BaseBuildingHandle.storeOf(h);
+        const slot = BaseBuildingHandle.requireLiveSlot(h);
+        const mIdx = store.sparseIndex[slot] ?? -1;
+        const beltSlot = mIdx >= 0 ? (store.monitorPool.targetBeltSlot[mIdx] ?? -1) : -1;
+        return beltSlot >= 0 ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt) : undefined;
+      },
+    };
+  }
+
+  return map;
+}
+
+Object.defineProperties(TrafficMonitorReadHandle.prototype, buildTrafficMonitorDescriptors(false));
+Object.defineProperties(TrafficMonitorDraftHandle.prototype, buildTrafficMonitorDescriptors(true));
+
+Object.defineProperties(SprayCoaterReadHandle.prototype, {
+  cargoBelt: {
+    enumerable: true,
+    get(this: unknown): ConveyorBelt | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const sIdx = store.sparseIndex[slot] ?? -1;
+      const beltSlot = sIdx >= 0 ? (store.sprayCoaterPool.cargoBeltSlot[sIdx] ?? -1) : -1;
+      return beltSlot >= 0 ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt) : undefined;
+    },
+  },
+  proliferatorBelt: {
+    enumerable: true,
+    get(this: unknown): ConveyorBelt | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const sIdx = store.sparseIndex[slot] ?? -1;
+      const beltSlot = sIdx >= 0 ? (store.sprayCoaterPool.proliferatorBeltSlot[sIdx] ?? -1) : -1;
+      return beltSlot >= 0 ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt) : undefined;
+    },
+  },
+});
+
+Object.defineProperty(FractionatorReadHandle.prototype, "ports", {
+  enumerable: true,
+  get(this: unknown): readonly Port[] {
+    const h = BaseBuildingHandle.require(this);
+    BaseBuildingHandle.requireLiveSlot(h);
+    return getPortArray(resolveEndpointOwner(h), 3);
+  },
+});
+
+function readRecipeId(thisArg: unknown): number | undefined {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const r = store.recipeId[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+  return r === 0 ? undefined : r;
+}
+
+function readForceAcceleration(thisArg: unknown): boolean {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  return (
+    ((store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0) &
+      BUILDING_FLAGS.FORCE_ACCELERATION) !==
+    0
+  );
+}
+
+Object.defineProperties(ProductionReadHandle.prototype, {
+  slots: {
+    enumerable: true,
+    get(this: unknown): readonly Slot[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      return getSlotArray(resolveEndpointOwner(h), getSlotReadHandleCount(store, slot));
+    },
+  },
+  recipeId: {
+    enumerable: true,
+    get(this: unknown): number | undefined {
+      return readRecipeId(this);
+    },
+  },
+  forceAcceleration: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readForceAcceleration(this);
+    },
+  },
+});
+
+function applyProductionDraftProps(proto: object, allowItemIdWrite: boolean): void {
+  const map: PropertyDescriptorMap = {
+    recipeId: {
+      enumerable: true,
+      get(this: unknown): number | undefined {
+        return readRecipeId(this);
+      },
+      set(this: unknown, v: number | undefined) {
+        const h = BaseBuildingHandle.require(this);
+        setFacilityRecipeId(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+      },
+    },
+    forceAcceleration: {
+      enumerable: true,
+      get(this: unknown): boolean {
+        return readForceAcceleration(this);
+      },
+      set(this: unknown, v: boolean) {
+        const h = BaseBuildingHandle.require(this);
+        setFacilityForceAcceleration(
+          BaseBuildingHandle.requireSession(h),
+          BaseBuildingHandle.idOf(h),
+          v,
         );
       },
     },
-    yaw: {
+  };
+  if (allowItemIdWrite) {
+    map.itemId = {
       enumerable: true,
-      get: () => {
-        const slot = requireLiveSlot(meta);
-        return meta.store.yaw[slot] ?? 0;
+      get(this: unknown): BuildingItemId {
+        return readItemId(this);
+      },
+      set(this: unknown, v: BuildingItemId) {
+        const h = BaseBuildingHandle.require(this);
+        setProductionItemId(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+      },
+    };
+  }
+  Object.defineProperties(proto, map);
+}
+
+applyProductionDraftProps(AssemblingMachineDraftHandle.prototype, true);
+applyProductionDraftProps(SmelterDraftHandle.prototype, true);
+applyProductionDraftProps(ChemicalPlantDraftHandle.prototype, true);
+applyProductionDraftProps(OilRefineryDraftHandle.prototype, false);
+applyProductionDraftProps(MiniatureParticleColliderDraftHandle.prototype, false);
+
+Object.defineProperties(LabReadHandle.prototype, {
+  slots: {
+    enumerable: true,
+    get(this: unknown): readonly Slot[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      if ((store.stackBottomSlot[slot] ?? -1) >= 0) {
+        return EMPTY_SLOTS;
+      }
+      return getSlotArray(resolveEndpointOwner(h), 12);
+    },
+  },
+  researchMode: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      return (
+        ((store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0) &
+          BUILDING_FLAGS.RESEARCH_MODE) !==
+        0
+      );
+    },
+  },
+  recipeId: {
+    enumerable: true,
+    get(this: unknown): LabRecipeId | undefined {
+      return readRecipeId(this) as LabRecipeId | undefined;
+    },
+  },
+  forceAcceleration: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readForceAcceleration(this);
+    },
+  },
+  stackBottom: {
+    enumerable: true,
+    get(this: unknown): Lab | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return bottom >= 0 ? (getReadHandleBySlot(store, bottom) as Lab) : undefined;
+    },
+  },
+  stackTop: {
+    enumerable: true,
+    get(this: unknown): Lab | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return top >= 0 ? (getReadHandleBySlot(store, top) as Lab) : undefined;
+    },
+  },
+});
+
+Object.defineProperties(LabDraftHandle.prototype, {
+  itemId: {
+    enumerable: true,
+    get(this: unknown): BuildingItemId {
+      return readItemId(this);
+    },
+    set(this: unknown, v: BuildingItemId) {
+      const h = BaseBuildingHandle.require(this);
+      setProductionItemId(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  researchMode: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(LabReadHandle.prototype, "researchMode")?.get,
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setLabResearchMode(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  recipeId: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(LabReadHandle.prototype, "recipeId")?.get,
+    set(this: unknown, v: LabRecipeId | undefined) {
+      const h = BaseBuildingHandle.require(this);
+      setFacilityRecipeId(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  forceAcceleration: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(LabReadHandle.prototype, "forceAcceleration")?.get,
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setFacilityForceAcceleration(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+});
+
+Object.defineProperties(PowerNodeReadHandle.prototype, {
+  connectedNodes: {
+    enumerable: true,
+    get(this: unknown): readonly (AnyBuilding & CanPower)[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const ids = getConnectedPowerNodeIds(store, slot);
+      if (ids.length === 0) return EMPTY_HANDLES;
+      const out = new Array<AnyBuilding & CanPower>(ids.length);
+      for (let i = 0; i < ids.length; i += 1) {
+        out[i] = getReadHandle(store, ids[i] ?? 0) as AnyBuilding & CanPower;
+      }
+      return Object.freeze(out);
+    },
+  },
+  coveredBuildings: {
+    enumerable: true,
+    get(this: unknown): readonly AnyBuilding[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const ids = getCoveredBuildingIds(store, slot);
+      if (ids.length === 0) return EMPTY_HANDLES;
+      const out = new Array<AnyBuilding>(ids.length);
+      for (let i = 0; i < ids.length; i += 1) {
+        out[i] = getReadHandle(store, ids[i] ?? 0);
+      }
+      return Object.freeze(out);
+    },
+  },
+});
+
+function readDepotBannedCount(thisArg: unknown): number {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const slot = BaseBuildingHandle.requireLiveSlot(h);
+  const dIdx = store.sparseIndex[slot] ?? -1;
+  return dIdx >= 0 ? (store.depotPool.bannedCount[dIdx] ?? 0) : 0;
+}
+
+Object.defineProperties(DepotReadHandle.prototype, {
+  slots: {
+    enumerable: true,
+    get(this: unknown): readonly Slot[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getSlotArray(resolveEndpointOwner(h), 12);
+    },
+  },
+  bannedCount: {
+    enumerable: true,
+    get(this: unknown): number {
+      return readDepotBannedCount(this);
+    },
+  },
+  filterIds: {
+    enumerable: true,
+    get(this: unknown): readonly (ItemId | undefined)[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const dIdx = store.sparseIndex[slot] ?? -1;
+      const cells = BaseBuildingHandle.kindOf(h) === BuildingKind.DepotMkI ? 30 : 60;
+      const out: (ItemId | undefined)[] = new Array(cells);
+      const base60 = dIdx * 60;
+      for (let i = 0; i < cells; i += 1) {
+        const f = dIdx >= 0 ? (store.depotPool.cellFilters[base60 + i] ?? 0) : 0;
+        out[i] = f === 0 ? undefined : (f as ItemId);
+      }
+      return Object.freeze(out);
+    },
+  },
+  stackBottom: {
+    enumerable: true,
+    get(this: unknown): DepotMkI | DepotMkII | Splitter | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return bottom >= 0
+        ? (getReadHandleBySlot(store, bottom) as DepotMkI | DepotMkII | Splitter)
+        : undefined;
+    },
+  },
+  stackTop: {
+    enumerable: true,
+    get(this: unknown): DepotMkI | DepotMkII | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return top >= 0 ? (getReadHandleBySlot(store, top) as DepotMkI | DepotMkII) : undefined;
+    },
+  },
+});
+
+function applyDepotDraftProps(proto: object): void {
+  Object.defineProperties(proto, {
+    bannedCount: {
+      enumerable: true,
+      get(this: unknown): number {
+        return readDepotBannedCount(this);
+      },
+      set(this: unknown, v: number) {
+        const h = BaseBuildingHandle.require(this);
+        setDepotBannedCount(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+      },
+    },
+    setFilter: {
+      enumerable: true,
+      value(this: unknown, index: number, filterId: ItemId | undefined): void {
+        const h = BaseBuildingHandle.require(this);
+        setDepotCellFilter(
+          BaseBuildingHandle.requireSession(h),
+          BaseBuildingHandle.idOf(h),
+          index,
+          filterId,
+        );
       },
     },
   });
 }
 
-function createBuildingHandle(
+applyDepotDraftProps(DepotMkIDraftHandle.prototype);
+applyDepotDraftProps(DepotMkIIDraftHandle.prototype);
+
+Object.defineProperties(StorageTankReadHandle.prototype, {
+  ports: {
+    enumerable: true,
+    get(this: unknown): readonly Port[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getPortArray(resolveEndpointOwner(h), 4);
+    },
+  },
+  inputEnabled: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      return (
+        ((store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0) &
+          BUILDING_FLAGS.TANK_INPUT_ENABLED) !==
+        0
+      );
+    },
+  },
+  outputEnabled: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      return (
+        ((store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0) &
+          BUILDING_FLAGS.TANK_OUTPUT_ENABLED) !==
+        0
+      );
+    },
+  },
+  stackBottom: {
+    enumerable: true,
+    get(this: unknown): StorageTank | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return bottom >= 0 ? (getReadHandleBySlot(store, bottom) as StorageTank) : undefined;
+    },
+  },
+  stackTop: {
+    enumerable: true,
+    get(this: unknown): StorageTank | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return top >= 0 ? (getReadHandleBySlot(store, top) as StorageTank) : undefined;
+    },
+  },
+});
+
+Object.defineProperties(StorageTankDraftHandle.prototype, {
+  inputEnabled: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(StorageTankReadHandle.prototype, "inputEnabled")?.get,
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setTankInputEnabled(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  outputEnabled: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(StorageTankReadHandle.prototype, "outputEnabled")?.get,
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setTankOutputEnabled(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+});
+
+type BuildingHandleCtor = new (
   store: FactoryStore,
   id: number,
   kind: BuildingKind,
-  session?: EditSession,
-  readMetaForEndpoints?: BuildingMeta,
-): AnyBuilding | AnyBuildingDraft {
-  const meta: BuildingMeta = { store, id, kind, rolledBack: false };
-  const endpointOwnerMeta = readMetaForEndpoints ?? meta;
-  const obj: Record<string, unknown> = {};
+  session: EditSession | undefined,
+) => BaseBuildingHandle;
 
-  switch (kind) {
-    case BuildingKind.ConveyorBelt: {
-      defineUprightReadProps(obj, meta, session, true);
-      const signalDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: (): ConveyorBeltSignal | undefined => {
-          const slot = requireLiveSlot(meta);
-          const bIdx = store.sparseIndex[slot] ?? -1;
-          if (bIdx < 0) return undefined;
-          const iconId = store.beltPool.signalIconId[bIdx] ?? 0;
-          if (iconId === 0) return undefined;
-          return Object.freeze({
-            iconId: iconId as SignalIconId,
-            number: store.beltPool.signalNumber[bIdx] ?? 0,
-          });
-        },
-      };
-      if (session) {
-        signalDesc.set = (v: ConveyorBeltSignal | undefined) => {
-          setConveyorBeltSignal(session, id, v);
-        };
-      }
-      Object.defineProperties(obj, {
-        signal: signalDesc,
-        path: {
-          enumerable: true,
-          get: () => getBeltPath(store, requireLiveSlot(meta)),
-        },
-        tilt: {
-          enumerable: true,
-          get: () => store.tilt[requireLiveSlot(meta)] ?? 0,
-        },
-        inputBelts: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const bIdx = store.sparseIndex[slot] ?? -1;
-            if (bIdx < 0) return Object.freeze([]);
-            const count = store.beltPool.inBeltCount[bIdx] ?? 0;
-            if (count === 0) return Object.freeze([]);
-            const base3 = bIdx * 3;
-            const out: ConveyorBelt[] = [];
-            for (let i = 0; i < count; i += 1) {
-              const s = store.beltPool.inBeltSlots[base3 + i] ?? -1;
-              if (s >= 0) out.push(getReadHandleBySlot(store, s) as ConveyorBelt);
-            }
-            return Object.freeze(out);
-          },
-        },
-        mainInputBelt: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const s = store.beltMainInSlot[slot] ?? -1;
-            return s >= 0 ? (getReadHandleBySlot(store, s) as ConveyorBelt) : undefined;
-          },
-        },
-        outputBelt: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const s = store.beltOutSlot[slot] ?? -1;
-            return s >= 0 ? (getReadHandleBySlot(store, s) as ConveyorBelt) : undefined;
-          },
-        },
-        inputPort: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const bIdx = store.sparseIndex[slot] ?? -1;
-            if (bIdx < 0) return undefined;
-            const bSlot = store.beltPool.inPortBuildingSlot[bIdx] ?? -1;
-            const pIdx = store.beltPool.inPortIndex[bIdx] ?? -1;
-            if (bSlot < 0 || pIdx < 0) return undefined;
-            return (getReadHandleBySlot(store, bSlot) as AnyBuilding & HasPorts).ports[pIdx];
-          },
-        },
-        outputPort: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const bIdx = store.sparseIndex[slot] ?? -1;
-            if (bIdx < 0) return undefined;
-            const bSlot = store.beltPool.outPortBuildingSlot[bIdx] ?? -1;
-            const pIdx = store.beltPool.outPortIndex[bIdx] ?? -1;
-            if (bSlot < 0 || pIdx < 0) return undefined;
-            return (getReadHandleBySlot(store, bSlot) as AnyBuilding & HasPorts).ports[pIdx];
-          },
-        },
-        inputSorters: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const bIdx = store.sparseIndex[slot] ?? -1;
-            const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-            if (aux === undefined || aux.inputSorterSlots.length === 0) {
-              return Object.freeze([]);
-            }
-            return Object.freeze(
-              aux.inputSorterSlots.map((s) => getReadHandleBySlot(store, s) as Sorter),
-            );
-          },
-        },
-        outputSorters: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const bIdx = store.sparseIndex[slot] ?? -1;
-            const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-            if (aux === undefined || aux.outputSorterSlots.length === 0) {
-              return Object.freeze([]);
-            }
-            return Object.freeze(
-              aux.outputSorterSlots.map((s) => getReadHandleBySlot(store, s) as Sorter),
-            );
-          },
-        },
-        trafficMonitors: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const bIdx = store.sparseIndex[slot] ?? -1;
-            const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-            if (aux === undefined || aux.trafficMonitorSlots.length === 0) {
-              return Object.freeze([]);
-            }
-            return Object.freeze(
-              aux.trafficMonitorSlots.map((s) => getReadHandleBySlot(store, s) as TrafficMonitor),
-            );
-          },
-        },
-        cargoSprayCoaters: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const bIdx = store.sparseIndex[slot] ?? -1;
-            const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-            if (aux === undefined || aux.cargoSprayCoaterSlots.length === 0) {
-              return Object.freeze([]);
-            }
-            return Object.freeze(
-              aux.cargoSprayCoaterSlots.map((s) => getReadHandleBySlot(store, s) as SprayCoater),
-            );
-          },
-        },
-        proliferatorSprayCoaters: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const bIdx = store.sparseIndex[slot] ?? -1;
-            const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-            if (aux === undefined || aux.proliferatorSprayCoaterSlots.length === 0) {
-              return Object.freeze([]);
-            }
-            return Object.freeze(
-              aux.proliferatorSprayCoaterSlots.map(
-                (s) => getReadHandleBySlot(store, s) as SprayCoater,
-              ),
-            );
-          },
-        },
-      });
-      break;
-    }
+const READ_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.freeze({
+  [BuildingKind.ConveyorBelt]: ConveyorBeltReadHandle,
+  [BuildingKind.Sorter]: SorterReadHandle,
+  [BuildingKind.Splitter]: SplitterReadHandle,
+  [BuildingKind.TrafficMonitor]: TrafficMonitorReadHandle,
+  [BuildingKind.SprayCoater]: SprayCoaterReadHandle,
+  [BuildingKind.Fractionator]: FractionatorReadHandle,
+  [BuildingKind.AssemblingMachine]: AssemblingMachineReadHandle,
+  [BuildingKind.Smelter]: SmelterReadHandle,
+  [BuildingKind.ChemicalPlant]: ChemicalPlantReadHandle,
+  [BuildingKind.OilRefinery]: OilRefineryReadHandle,
+  [BuildingKind.MiniatureParticleCollider]: MiniatureParticleColliderReadHandle,
+  [BuildingKind.Lab]: LabReadHandle,
+  [BuildingKind.TeslaTower]: TeslaTowerReadHandle,
+  [BuildingKind.WirelessPowerTower]: WirelessPowerTowerReadHandle,
+  [BuildingKind.SatelliteSubstation]: SatelliteSubstationReadHandle,
+  [BuildingKind.DepotMkI]: DepotMkIReadHandle,
+  [BuildingKind.DepotMkII]: DepotMkIIReadHandle,
+  [BuildingKind.StorageTank]: StorageTankReadHandle,
+});
 
-    case BuildingKind.Sorter: {
-      defineBaseProps(obj, meta);
-      const itemDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () => store.itemId[requireLiveSlot(meta)],
-      };
-      if (session) {
-        itemDesc.set = (v: number) => setSorterItemId(session, id, v);
-      }
-      const filterDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: (): ItemId | undefined => {
-          const slot = requireLiveSlot(meta);
-          const f = store.filterId[slot] ?? 0;
-          return f === 0 ? undefined : (f as ItemId);
-        },
-      };
-      if (session) {
-        filterDesc.set = (v: ItemId | undefined) => setSorterFilterId(session, id, v);
-      }
-      Object.defineProperties(obj, {
-        itemId: itemDesc,
-        input: {
-          enumerable: true,
-          get: () => {
-            requireLiveSlot(meta);
-            return getSorterEndpoints(endpointOwnerMeta).input;
-          },
-        },
-        output: {
-          enumerable: true,
-          get: () => {
-            requireLiveSlot(meta);
-            return getSorterEndpoints(endpointOwnerMeta).output;
-          },
-        },
-        filterId: filterDesc,
-      });
-      break;
-    }
+const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.freeze({
+  [BuildingKind.ConveyorBelt]: ConveyorBeltDraftHandle,
+  [BuildingKind.Sorter]: SorterDraftHandle,
+  [BuildingKind.Splitter]: SplitterDraftHandle,
+  [BuildingKind.TrafficMonitor]: TrafficMonitorDraftHandle,
+  [BuildingKind.SprayCoater]: SprayCoaterReadHandle,
+  [BuildingKind.Fractionator]: FractionatorReadHandle,
+  [BuildingKind.AssemblingMachine]: AssemblingMachineDraftHandle,
+  [BuildingKind.Smelter]: SmelterDraftHandle,
+  [BuildingKind.ChemicalPlant]: ChemicalPlantDraftHandle,
+  [BuildingKind.OilRefinery]: OilRefineryDraftHandle,
+  [BuildingKind.MiniatureParticleCollider]: MiniatureParticleColliderDraftHandle,
+  [BuildingKind.Lab]: LabDraftHandle,
+  [BuildingKind.TeslaTower]: TeslaTowerReadHandle,
+  [BuildingKind.WirelessPowerTower]: WirelessPowerTowerReadHandle,
+  [BuildingKind.SatelliteSubstation]: SatelliteSubstationReadHandle,
+  [BuildingKind.DepotMkI]: DepotMkIDraftHandle,
+  [BuildingKind.DepotMkII]: DepotMkIIDraftHandle,
+  [BuildingKind.StorageTank]: StorageTankDraftHandle,
+});
 
-    case BuildingKind.Splitter: {
-      defineUprightReadProps(obj, meta);
-      const getPriorityPort = (isInput: boolean): Port | undefined => {
-        const slot = requireLiveSlot(meta);
-        const sIdx = store.sparseIndex[slot] ?? -1;
-        if (sIdx < 0) return undefined;
-        const pIdx = isInput
-          ? (store.splitterPool.priorityInputPort[sIdx] ?? -1)
-          : (store.splitterPool.priorityOutputPort[sIdx] ?? -1);
-        return pIdx >= 0 ? getPortArray(endpointOwnerMeta, 4)[pIdx] : undefined;
-      };
-      const priorityInputDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () => getPriorityPort(true),
-      };
-      const priorityOutputDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () => getPriorityPort(false),
-      };
-      const priorityFilterDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: (): ItemId | undefined => {
-          const slot = requireLiveSlot(meta);
-          const f = store.filterId[slot] ?? 0;
-          return f === 0 ? undefined : (f as ItemId);
-        },
-      };
-      if (session) {
-        priorityInputDesc.set = (port: Port | undefined) => {
-          session.assertOpen();
-          requireLiveSlot(meta);
-          if (port === undefined) {
-            setSplitterPriorityInput(session, id, undefined);
-            return;
-          }
-          if (port === null || typeof port !== "object") {
-            throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a Port handle.");
-          }
-          const pMeta = PORT_META.get(port);
-          if (pMeta === undefined || pMeta.owner.store !== store) {
-            throw new FactoryError(
-              FactoryErrorCode.INVALID_ARGUMENT,
-              "Port handle does not belong to this factory.",
-            );
-          }
-          requireLiveSlot(pMeta.owner);
-          setSplitterPriorityInput(session, id, {
-            buildingId: pMeta.owner.id,
-            portIndex: pMeta.portIndex,
-          });
-        };
-        priorityOutputDesc.set = (port: Port | undefined) => {
-          session.assertOpen();
-          requireLiveSlot(meta);
-          if (port === undefined) {
-            setSplitterPriorityOutput(session, id, undefined);
-            return;
-          }
-          if (port === null || typeof port !== "object") {
-            throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a Port handle.");
-          }
-          const pMeta = PORT_META.get(port);
-          if (pMeta === undefined || pMeta.owner.store !== store) {
-            throw new FactoryError(
-              FactoryErrorCode.INVALID_ARGUMENT,
-              "Port handle does not belong to this factory.",
-            );
-          }
-          requireLiveSlot(pMeta.owner);
-          setSplitterPriorityOutput(session, id, {
-            buildingId: pMeta.owner.id,
-            portIndex: pMeta.portIndex,
-          });
-        };
-        priorityFilterDesc.set = (v: ItemId | undefined) =>
-          setSplitterPriorityFilterId(session, id, v);
-      }
-      Object.defineProperties(obj, {
-        layout: {
-          enumerable: true,
-          get: () => (store.variant[requireLiveSlot(meta)] ?? 0) as SplitterLayout,
-        },
-        ports: {
-          enumerable: true,
-          get: () => {
-            requireLiveSlot(meta);
-            return getPortArray(endpointOwnerMeta, 4);
-          },
-        },
-        priorityInput: priorityInputDesc,
-        priorityOutput: priorityOutputDesc,
-        priorityFilterId: priorityFilterDesc,
-        stackBottom: {
-          enumerable: true,
-          get: () => {
-            const bottom = store.stackBottomSlot[requireLiveSlot(meta)] ?? -1;
-            return bottom >= 0 ? (getReadHandleBySlot(store, bottom) as Splitter) : undefined;
-          },
-        },
-        stackTop: {
-          enumerable: true,
-          get: () => {
-            const top = store.stackTopSlot[requireLiveSlot(meta)] ?? -1;
-            return top >= 0 ? (getReadHandleBySlot(store, top) as Splitter | DepotMkI) : undefined;
-          },
-        },
-      });
-      break;
-    }
-
-    case BuildingKind.TrafficMonitor: {
-      defineUprightReadProps(obj, meta);
-      const readMonIdx = (): number => {
-        const slot = requireLiveSlot(meta);
-        return store.sparseIndex[slot] ?? -1;
-      };
-      const makeDesc = (
-        getter: (slot: number, mIdx: number) => unknown,
-        setter?: (v: never) => void,
-      ): PropertyDescriptor => {
-        const d: PropertyDescriptor = {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const mIdx = store.sparseIndex[slot] ?? -1;
-            return getter(slot, mIdx);
-          },
-        };
-        if (session && setter) {
-          d.set = setter;
-        }
-        return d;
-      };
-      Object.defineProperties(obj, {
-        targetBelt: {
-          enumerable: true,
-          get: () => {
-            const mIdx = readMonIdx();
-            const beltSlot = mIdx >= 0 ? (store.monitorPool.targetBeltSlot[mIdx] ?? -1) : -1;
-            return beltSlot >= 0
-              ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt)
-              : undefined;
-          },
-        },
-        offset: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? (store.monitorPool.offset[mIdx] ?? 0) : 0),
-          (v: number) => setMonitorOffset(session as EditSession, id, v),
-        ),
-        filterId: makeDesc(
-          (slot) => {
-            const f = store.filterId[slot] ?? 0;
-            return f === 0 ? undefined : (f as ItemId);
-          },
-          (v: ItemId | undefined) => setMonitorFilterId(session as EditSession, id, v),
-        ),
-        targetItemsPerMinute: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? readMonitorTargetItemsPerMinute(store, mIdx) : 0),
-          (v: number) => setMonitorTargetItemsPerMinute(session as EditSession, id, v),
-        ),
-        periodSeconds: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? readMonitorPeriodSeconds(store, mIdx) : 6),
-          (v: number) => setMonitorPeriodSeconds(session as EditSession, id, v),
-        ),
-        comparison: makeDesc(
-          (_s, mIdx) =>
-            (mIdx >= 0 ? (store.monitorPool.comparison[mIdx] ?? 5) : 5) as TrafficMonitorComparison,
-          (v: TrafficMonitorComparison) => setMonitorComparison(session as EditSession, id, v),
-        ),
-        warningTrigger: makeDesc(
-          (_s, mIdx) =>
-            (mIdx >= 0
-              ? (store.monitorPool.warningTrigger[mIdx] ?? 0)
-              : 0) as TrafficMonitorTrigger,
-          (v: TrafficMonitorTrigger) => setMonitorWarningTrigger(session as EditSession, id, v),
-        ),
-        speakerTrigger: makeDesc(
-          (_s, mIdx) =>
-            (mIdx >= 0
-              ? (store.monitorPool.speakerTrigger[mIdx] ?? 0)
-              : 0) as TrafficMonitorTrigger,
-          (v: TrafficMonitorTrigger) => setMonitorSpeakerTrigger(session as EditSession, id, v),
-        ),
-        passColor: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? (store.monitorPool.passColor[mIdx] ?? 113) : 113),
-          (v: number) => setMonitorPassColor(session as EditSession, id, v),
-        ),
-        failColor: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? (store.monitorPool.failColor[mIdx] ?? 13) : 13),
-          (v: number) => setMonitorFailColor(session as EditSession, id, v),
-        ),
-        toneId: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? (store.monitorPool.toneId[mIdx] ?? 20) : 20) as ToneId,
-          (v: ToneId) => setMonitorToneId(session as EditSession, id, v),
-        ),
-        volume: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? (store.monitorPool.volume[mIdx] ?? 80) : 80),
-          (v: number) => setMonitorVolume(session as EditSession, id, v),
-        ),
-        soundPitch: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? (store.monitorPool.soundPitch[mIdx] ?? 35) : 35),
-          (v: number) => setMonitorSoundPitch(session as EditSession, id, v),
-        ),
-        repeatSound: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? (store.monitorPool.repeatSound[mIdx] ?? 1) !== 0 : true),
-          (v: boolean) => setMonitorRepeatSound(session as EditSession, id, v),
-        ),
-        soundLengthSeconds: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? readMonitorSoundLengthSeconds(store, mIdx) : 4),
-          (v: number) => setMonitorSoundLengthSeconds(session as EditSession, id, v),
-        ),
-        warningIconId: makeDesc(
-          (_s, mIdx) => {
-            const icon = mIdx >= 0 ? (store.monitorPool.warningIconId[mIdx] ?? 402) : 402;
-            return icon === 0 ? undefined : (icon as SignalIconId);
-          },
-          (v: SignalIconId | undefined) => setMonitorWarningIconId(session as EditSession, id, v),
-        ),
-        soundFalloff: makeDesc(
-          (_s, mIdx) =>
-            mIdx >= 0
-              ? readMonitorSoundFalloff(store, mIdx)
-              : Object.freeze({ innerMeters: 24, outerMeters: 72 }),
-          (v: TrafficMonitorSoundFalloff) => setMonitorSoundFalloff(session as EditSession, id, v),
-        ),
-        sandboxMode: makeDesc(
-          (_s, mIdx) =>
-            (mIdx >= 0
-              ? (store.monitorPool.sandboxMode[mIdx] ?? 0)
-              : 0) as TrafficMonitorSandboxMode,
-          (v: TrafficMonitorSandboxMode) => setMonitorSandboxMode(session as EditSession, id, v),
-        ),
-        digitalSignalChannel: makeDesc(
-          (_s, mIdx) => (mIdx >= 0 ? (store.monitorPool.digitalSignalChannel[mIdx] ?? 0) : 0),
-          (v: number) => setMonitorDigitalSignalChannel(session as EditSession, id, v),
-        ),
-      });
-      break;
-    }
-
-    case BuildingKind.SprayCoater: {
-      defineUprightReadProps(obj, meta);
-      Object.defineProperties(obj, {
-        cargoBelt: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const sIdx = store.sparseIndex[slot] ?? -1;
-            const beltSlot = sIdx >= 0 ? (store.sprayCoaterPool.cargoBeltSlot[sIdx] ?? -1) : -1;
-            return beltSlot >= 0
-              ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt)
-              : undefined;
-          },
-        },
-        proliferatorBelt: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const sIdx = store.sparseIndex[slot] ?? -1;
-            const beltSlot =
-              sIdx >= 0 ? (store.sprayCoaterPool.proliferatorBeltSlot[sIdx] ?? -1) : -1;
-            return beltSlot >= 0
-              ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt)
-              : undefined;
-          },
-        },
-      });
-      break;
-    }
-
-    case BuildingKind.Fractionator: {
-      defineUprightReadProps(obj, meta);
-      Object.defineProperty(obj, "ports", {
-        enumerable: true,
-        get: () => {
-          requireLiveSlot(meta);
-          return getPortArray(endpointOwnerMeta, 3);
-        },
-      });
-      break;
-    }
-
-    case BuildingKind.AssemblingMachine:
-    case BuildingKind.Smelter:
-    case BuildingKind.ChemicalPlant:
-    case BuildingKind.OilRefinery:
-    case BuildingKind.MiniatureParticleCollider: {
-      const canUpgrade =
-        kind === BuildingKind.AssemblingMachine ||
-        kind === BuildingKind.Smelter ||
-        kind === BuildingKind.ChemicalPlant;
-      defineUprightReadProps(obj, meta, session, canUpgrade);
-      const recipeDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () => {
-          const r = store.recipeId[requireLiveSlot(meta)] ?? 0;
-          return r === 0 ? undefined : r;
-        },
-      };
-      const forceDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () =>
-          ((store.flags[requireLiveSlot(meta)] ?? 0) & BUILDING_FLAGS.FORCE_ACCELERATION) !== 0,
-      };
-      if (session) {
-        recipeDesc.set = (v: number | undefined) => setFacilityRecipeId(session, id, v);
-        forceDesc.set = (v: boolean) => setFacilityForceAcceleration(session, id, v);
-      }
-      Object.defineProperties(obj, {
-        slots: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            return getSlotArray(endpointOwnerMeta, getSlotReadHandleCount(store, slot));
-          },
-        },
-        recipeId: recipeDesc,
-        forceAcceleration: forceDesc,
-      });
-      break;
-    }
-
-    case BuildingKind.Lab: {
-      defineUprightReadProps(obj, meta, session, true);
-      const researchDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () => ((store.flags[requireLiveSlot(meta)] ?? 0) & BUILDING_FLAGS.RESEARCH_MODE) !== 0,
-      };
-      const recipeDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: (): LabRecipeId | undefined => {
-          const r = store.recipeId[requireLiveSlot(meta)] ?? 0;
-          return r === 0 ? undefined : (r as LabRecipeId);
-        },
-      };
-      const forceDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () =>
-          ((store.flags[requireLiveSlot(meta)] ?? 0) & BUILDING_FLAGS.FORCE_ACCELERATION) !== 0,
-      };
-      if (session) {
-        researchDesc.set = (v: boolean) => setLabResearchMode(session, id, v);
-        recipeDesc.set = (v: LabRecipeId | undefined) => setFacilityRecipeId(session, id, v);
-        forceDesc.set = (v: boolean) => setFacilityForceAcceleration(session, id, v);
-      }
-      Object.defineProperties(obj, {
-        slots: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            if ((store.stackBottomSlot[slot] ?? -1) >= 0) {
-              return EMPTY_SLOTS;
-            }
-            return getSlotArray(endpointOwnerMeta, 12);
-          },
-        },
-        researchMode: researchDesc,
-        recipeId: recipeDesc,
-        forceAcceleration: forceDesc,
-        stackBottom: {
-          enumerable: true,
-          get: () => {
-            const bottom = store.stackBottomSlot[requireLiveSlot(meta)] ?? -1;
-            return bottom >= 0 ? (getReadHandleBySlot(store, bottom) as Lab) : undefined;
-          },
-        },
-        stackTop: {
-          enumerable: true,
-          get: () => {
-            const top = store.stackTopSlot[requireLiveSlot(meta)] ?? -1;
-            return top >= 0 ? (getReadHandleBySlot(store, top) as Lab) : undefined;
-          },
-        },
-      });
-      break;
-    }
-
-    case BuildingKind.TeslaTower:
-    case BuildingKind.WirelessPowerTower:
-    case BuildingKind.SatelliteSubstation: {
-      defineUprightReadProps(obj, meta);
-      Object.defineProperties(obj, {
-        connectedNodes: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const ids = getConnectedPowerNodeIds(store, slot);
-            if (ids.length === 0) return Object.freeze([]);
-            return Object.freeze(
-              ids.map((nId) => getReadHandle(store, nId) as AnyBuilding & CanPower),
-            );
-          },
-        },
-        coveredBuildings: {
-          enumerable: true,
-          get: () => {
-            const slot = requireLiveSlot(meta);
-            const ids = getCoveredBuildingIds(store, slot);
-            if (ids.length === 0) return Object.freeze([]);
-            return Object.freeze(ids.map((bId) => getReadHandle(store, bId)));
-          },
-        },
-      });
-      break;
-    }
-
-    case BuildingKind.DepotMkI:
-    case BuildingKind.DepotMkII: {
-      defineUprightReadProps(obj, meta);
-      const bannedDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () => {
-          const slot = requireLiveSlot(meta);
-          const dIdx = store.sparseIndex[slot] ?? -1;
-          return dIdx >= 0 ? (store.depotPool.bannedCount[dIdx] ?? 0) : 0;
-        },
-      };
-      if (session) {
-        bannedDesc.set = (v: number) => setDepotBannedCount(session, id, v);
-      }
-      Object.defineProperties(obj, {
-        slots: {
-          enumerable: true,
-          get: () => {
-            requireLiveSlot(meta);
-            return getSlotArray(endpointOwnerMeta, 12);
-          },
-        },
-        bannedCount: bannedDesc,
-        filterIds: {
-          enumerable: true,
-          get: (): readonly (ItemId | undefined)[] => {
-            const slot = requireLiveSlot(meta);
-            const dIdx = store.sparseIndex[slot] ?? -1;
-            const cells = kind === BuildingKind.DepotMkI ? 30 : 60;
-            const out: (ItemId | undefined)[] = new Array(cells);
-            const base60 = dIdx * 60;
-            for (let i = 0; i < cells; i += 1) {
-              const f = dIdx >= 0 ? (store.depotPool.cellFilters[base60 + i] ?? 0) : 0;
-              out[i] = f === 0 ? undefined : (f as ItemId);
-            }
-            return Object.freeze(out);
-          },
-        },
-        stackBottom: {
-          enumerable: true,
-          get: () => {
-            const bottom = store.stackBottomSlot[requireLiveSlot(meta)] ?? -1;
-            return bottom >= 0
-              ? (getReadHandleBySlot(store, bottom) as DepotMkI | DepotMkII | Splitter)
-              : undefined;
-          },
-        },
-        stackTop: {
-          enumerable: true,
-          get: () => {
-            const top = store.stackTopSlot[requireLiveSlot(meta)] ?? -1;
-            return top >= 0 ? (getReadHandleBySlot(store, top) as DepotMkI | DepotMkII) : undefined;
-          },
-        },
-      });
-      if (session) {
-        Object.defineProperty(obj, "setFilter", {
-          enumerable: true,
-          value: (index: number, filterId: ItemId | undefined) => {
-            setDepotCellFilter(session, id, index, filterId);
-          },
-        });
-      }
-      break;
-    }
-
-    case BuildingKind.StorageTank: {
-      defineUprightReadProps(obj, meta);
-      const inDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () =>
-          ((store.flags[requireLiveSlot(meta)] ?? 0) & BUILDING_FLAGS.TANK_INPUT_ENABLED) !== 0,
-      };
-      const outDesc: PropertyDescriptor = {
-        enumerable: true,
-        get: () =>
-          ((store.flags[requireLiveSlot(meta)] ?? 0) & BUILDING_FLAGS.TANK_OUTPUT_ENABLED) !== 0,
-      };
-      if (session) {
-        inDesc.set = (v: boolean) => setTankInputEnabled(session, id, v);
-        outDesc.set = (v: boolean) => setTankOutputEnabled(session, id, v);
-      }
-      Object.defineProperties(obj, {
-        ports: {
-          enumerable: true,
-          get: () => {
-            requireLiveSlot(meta);
-            return getPortArray(endpointOwnerMeta, 4);
-          },
-        },
-        inputEnabled: inDesc,
-        outputEnabled: outDesc,
-        stackBottom: {
-          enumerable: true,
-          get: () => {
-            const bottom = store.stackBottomSlot[requireLiveSlot(meta)] ?? -1;
-            return bottom >= 0 ? (getReadHandleBySlot(store, bottom) as StorageTank) : undefined;
-          },
-        },
-        stackTop: {
-          enumerable: true,
-          get: () => {
-            const top = store.stackTopSlot[requireLiveSlot(meta)] ?? -1;
-            return top >= 0 ? (getReadHandleBySlot(store, top) as StorageTank) : undefined;
-          },
-        },
-      });
-      break;
-    }
-  }
-
-  Object.freeze(obj);
-  BUILDING_META.set(obj, meta);
-  return obj as unknown as AnyBuilding | AnyBuildingDraft;
+for (const proto of [
+  BaseBuildingHandle.prototype,
+  UprightBuildingHandle.prototype,
+  ProductionReadHandle.prototype,
+  PowerNodeReadHandle.prototype,
+  DepotReadHandle.prototype,
+  ...Object.values(READ_CTORS).map((c) => c.prototype),
+  ...Object.values(DRAFT_CTORS).map((c) => c.prototype),
+]) {
+  Object.freeze(proto);
 }
 
 function getReadHandle(store: FactoryStore, buildingId: number): AnyBuilding {
@@ -1271,7 +1728,8 @@ function getReadHandle(store: FactoryStore, buildingId: number): AnyBuilding {
   }
   const slot = requireSlot(store, buildingId);
   const kind = CODE_TO_KIND[store.kind[slot] ?? 0] ?? BuildingKind.ConveyorBelt;
-  const handle = createBuildingHandle(store, buildingId, kind) as AnyBuilding;
+  const Ctor = READ_CTORS[kind];
+  const handle = new Ctor(store, buildingId, kind, undefined) as unknown as AnyBuilding;
   cache.set(buildingId, handle);
   return handle;
 }
@@ -1285,43 +1743,44 @@ function requireEndpointMeta(
   endpoint: unknown,
   store: FactoryStore,
 ):
-  | { readonly kind: "port"; readonly meta: PortMeta }
-  | { readonly kind: "slot"; readonly meta: SlotMeta }
-  | { readonly kind: "sorter"; readonly meta: SorterEndpointMeta } {
-  if (endpoint !== null && typeof endpoint === "object") {
-    const pMeta = PORT_META.get(endpoint);
-    if (pMeta !== undefined) {
-      if (pMeta.owner.store !== store) {
-        throw new FactoryError(
-          FactoryErrorCode.INVALID_ARGUMENT,
-          "Port handle does not belong to this factory.",
-        );
-      }
-      requireLiveSlot(pMeta.owner);
-      return { kind: "port", meta: pMeta };
+  | { readonly kind: "port"; readonly owner: BaseBuildingHandle; readonly index: number }
+  | { readonly kind: "slot"; readonly owner: BaseBuildingHandle; readonly index: number }
+  | { readonly kind: "sorter"; readonly owner: BaseBuildingHandle; readonly end: "in" | "out" } {
+  const pHandle = PortHandle.from(endpoint);
+  if (pHandle !== undefined) {
+    const owner = PortHandle.ownerOf(pHandle);
+    if (BaseBuildingHandle.storeOf(owner) !== store) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Port handle does not belong to this factory.",
+      );
     }
-    const sMeta = SLOT_META.get(endpoint);
-    if (sMeta !== undefined) {
-      if (sMeta.owner.store !== store) {
-        throw new FactoryError(
-          FactoryErrorCode.INVALID_ARGUMENT,
-          "Slot handle does not belong to this factory.",
-        );
-      }
-      requireLiveSlot(sMeta.owner);
-      return { kind: "slot", meta: sMeta };
+    BaseBuildingHandle.requireLiveSlot(owner);
+    return { kind: "port", owner, index: PortHandle.indexOf(pHandle) };
+  }
+  const sHandle = SlotHandle.from(endpoint);
+  if (sHandle !== undefined) {
+    const owner = SlotHandle.ownerOf(sHandle);
+    if (BaseBuildingHandle.storeOf(owner) !== store) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Slot handle does not belong to this factory.",
+      );
     }
-    const seMeta = SORTER_END_META.get(endpoint);
-    if (seMeta !== undefined) {
-      if (seMeta.owner.store !== store) {
-        throw new FactoryError(
-          FactoryErrorCode.INVALID_ARGUMENT,
-          "Sorter endpoint does not belong to this factory.",
-        );
-      }
-      requireLiveSlot(seMeta.owner);
-      return { kind: "sorter", meta: seMeta };
+    BaseBuildingHandle.requireLiveSlot(owner);
+    return { kind: "slot", owner, index: SlotHandle.indexOf(sHandle) };
+  }
+  const seHandle = SorterEndpointHandle.from(endpoint);
+  if (seHandle !== undefined) {
+    const owner = SorterEndpointHandle.ownerOf(seHandle);
+    if (BaseBuildingHandle.storeOf(owner) !== store) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Sorter endpoint does not belong to this factory.",
+      );
     }
+    BaseBuildingHandle.requireLiveSlot(owner);
+    return { kind: "sorter", owner, end: SorterEndpointHandle.endOf(seHandle) };
   }
   throw new FactoryError(
     FactoryErrorCode.INVALID_ARGUMENT,
@@ -1331,7 +1790,7 @@ function requireEndpointMeta(
 
 function createDraftWrapper(
   session: EditSession,
-  addedIds: Set<number>,
+  addedIds: number[],
   draftHandleCache: Map<number, AnyBuildingDraft>,
 ): FactoryDraft {
   const store = session.store;
@@ -1341,15 +1800,8 @@ function createDraftWrapper(
     if (cached !== undefined) {
       return cached;
     }
-    const readHandle = getReadHandle(store, id);
-    const readMeta = BUILDING_META.get(readHandle);
-    const draftHandle = createBuildingHandle(
-      store,
-      id,
-      kind,
-      session,
-      readMeta,
-    ) as AnyBuildingDraft;
+    const Ctor = DRAFT_CTORS[kind];
+    const draftHandle = new Ctor(store, id, kind, session) as unknown as AnyBuildingDraft;
     draftHandleCache.set(id, draftHandle);
     return draftHandle;
   };
@@ -1369,7 +1821,7 @@ function createDraftWrapper(
     add(options: BuildingInitOptions): AnyBuildingDraft {
       session.assertOpen();
       const result = session.add(options);
-      addedIds.add(result.id);
+      addedIds.push(result.id);
       syncAddonIndexAfterAdd(session, result.slot);
       return getDraftHandleBySlot(result.slot);
     },
@@ -1386,11 +1838,11 @@ function createDraftWrapper(
         }
         id = building;
       } else {
-        const meta = requireSameStoreBuilding(building, store, true);
-        if (meta.rolledBack) {
+        const handle = requireSameStoreBuilding(building, store, true);
+        if (BaseBuildingHandle.isRolledBack(handle)) {
           return false;
         }
-        id = meta.id;
+        id = BaseBuildingHandle.idOf(handle);
       }
       const slot = slotOf(store, id);
       if (slot < 0) {
@@ -1406,66 +1858,80 @@ function createDraftWrapper(
 
     connect(a: unknown, b: unknown, offset = 0): void {
       session.assertOpen();
-      if (a !== null && typeof a === "object" && PORT_META.has(a)) {
+      if (PortHandle.from(a) !== undefined) {
         const ep = requireEndpointMeta(a, store);
         const target = requireSameStoreBuilding(b, store);
-        if (ep.kind !== "port" || target.kind !== BuildingKind.ConveyorBelt) {
+        if (ep.kind !== "port" || BaseBuildingHandle.kindOf(target) !== BuildingKind.ConveyorBelt) {
           throw new FactoryError(
             FactoryErrorCode.INVALID_ARGUMENT,
             "Port output must connect to a conveyor belt.",
           );
         }
-        connectPortToBelt(session, ep.meta.owner.id, ep.meta.portIndex, target.id);
+        connectPortToBelt(
+          session,
+          BaseBuildingHandle.idOf(ep.owner),
+          ep.index,
+          BaseBuildingHandle.idOf(target),
+        );
         return;
       }
-      if (a !== null && typeof a === "object" && SLOT_META.has(a)) {
+      if (SlotHandle.from(a) !== undefined) {
         const ep = requireEndpointMeta(a, store);
         const target = requireSameStoreBuilding(b, store);
-        if (ep.kind !== "slot" || target.kind !== BuildingKind.Sorter) {
+        if (ep.kind !== "slot" || BaseBuildingHandle.kindOf(target) !== BuildingKind.Sorter) {
           throw new FactoryError(
             FactoryErrorCode.INVALID_ARGUMENT,
             "Facility slot must connect to a sorter.",
           );
         }
-        connectSlotToSorter(session, ep.meta.owner.id, ep.meta.slotIndex, target.id);
+        connectSlotToSorter(
+          session,
+          BaseBuildingHandle.idOf(ep.owner),
+          ep.index,
+          BaseBuildingHandle.idOf(target),
+        );
         return;
       }
 
       const source = requireSameStoreBuilding(a, store);
-      if (b !== null && typeof b === "object" && PORT_META.has(b)) {
+      const sourceKind = BaseBuildingHandle.kindOf(source);
+      const sourceId = BaseBuildingHandle.idOf(source);
+      if (PortHandle.from(b) !== undefined) {
         const ep = requireEndpointMeta(b, store);
-        if (ep.kind !== "port" || source.kind !== BuildingKind.ConveyorBelt) {
+        if (ep.kind !== "port" || sourceKind !== BuildingKind.ConveyorBelt) {
           throw new FactoryError(
             FactoryErrorCode.INVALID_ARGUMENT,
             "Only a conveyor belt can connect into a port.",
           );
         }
-        connectBeltToPort(session, source.id, ep.meta.owner.id, ep.meta.portIndex);
+        connectBeltToPort(session, sourceId, BaseBuildingHandle.idOf(ep.owner), ep.index);
         return;
       }
-      if (b !== null && typeof b === "object" && SLOT_META.has(b)) {
+      if (SlotHandle.from(b) !== undefined) {
         const ep = requireEndpointMeta(b, store);
-        if (ep.kind !== "slot" || source.kind !== BuildingKind.Sorter) {
+        if (ep.kind !== "slot" || sourceKind !== BuildingKind.Sorter) {
           throw new FactoryError(
             FactoryErrorCode.INVALID_ARGUMENT,
             "Only a sorter can connect into a facility slot.",
           );
         }
-        connectSorterToSlot(session, source.id, ep.meta.owner.id, ep.meta.slotIndex);
+        connectSorterToSlot(session, sourceId, BaseBuildingHandle.idOf(ep.owner), ep.index);
         return;
       }
 
       const target = requireSameStoreBuilding(b, store);
-      if (source.kind === BuildingKind.ConveyorBelt && target.kind === BuildingKind.ConveyorBelt) {
-        connectBeltToBelt(session, source.id, target.id);
+      const targetKind = BaseBuildingHandle.kindOf(target);
+      const targetId = BaseBuildingHandle.idOf(target);
+      if (sourceKind === BuildingKind.ConveyorBelt && targetKind === BuildingKind.ConveyorBelt) {
+        connectBeltToBelt(session, sourceId, targetId);
         return;
       }
-      if (source.kind === BuildingKind.ConveyorBelt && target.kind === BuildingKind.Sorter) {
-        connectBeltToSorter(session, source.id, target.id, offset);
+      if (sourceKind === BuildingKind.ConveyorBelt && targetKind === BuildingKind.Sorter) {
+        connectBeltToSorter(session, sourceId, targetId, offset);
         return;
       }
-      if (source.kind === BuildingKind.Sorter && target.kind === BuildingKind.ConveyorBelt) {
-        connectSorterToBelt(session, source.id, target.id, offset);
+      if (sourceKind === BuildingKind.Sorter && targetKind === BuildingKind.ConveyorBelt) {
+        connectSorterToBelt(session, sourceId, targetId, offset);
         return;
       }
 
@@ -1480,77 +1946,91 @@ function createDraftWrapper(
       if (b === undefined) {
         const ep = requireEndpointMeta(a, store);
         if (ep.kind === "port") {
-          disconnectPortEndpoint(session, ep.meta.owner.id, ep.meta.portIndex);
+          disconnectPortEndpoint(session, BaseBuildingHandle.idOf(ep.owner), ep.index);
           return;
         }
         if (ep.kind === "slot") {
-          disconnectSlotEndpoint(session, ep.meta.owner.id, ep.meta.slotIndex);
+          disconnectSlotEndpoint(session, BaseBuildingHandle.idOf(ep.owner), ep.index);
           return;
         }
-        disconnectSorterEndpoint(session, ep.meta.owner.id, ep.meta.end);
+        disconnectSorterEndpoint(session, BaseBuildingHandle.idOf(ep.owner), ep.end);
         return;
       }
 
-      if (a !== null && typeof a === "object" && PORT_META.has(a)) {
+      if (PortHandle.from(a) !== undefined) {
         const ep = requireEndpointMeta(a, store);
         const target = requireSameStoreBuilding(b, store);
-        if (ep.kind !== "port" || target.kind !== BuildingKind.ConveyorBelt) {
+        if (ep.kind !== "port" || BaseBuildingHandle.kindOf(target) !== BuildingKind.ConveyorBelt) {
           throw new FactoryError(
             FactoryErrorCode.INVALID_ARGUMENT,
             "Port disconnect pair requires a conveyor belt target.",
           );
         }
-        disconnectPortToBelt(session, ep.meta.owner.id, ep.meta.portIndex, target.id);
+        disconnectPortToBelt(
+          session,
+          BaseBuildingHandle.idOf(ep.owner),
+          ep.index,
+          BaseBuildingHandle.idOf(target),
+        );
         return;
       }
-      if (a !== null && typeof a === "object" && SLOT_META.has(a)) {
+      if (SlotHandle.from(a) !== undefined) {
         const ep = requireEndpointMeta(a, store);
         const target = requireSameStoreBuilding(b, store);
-        if (ep.kind !== "slot" || target.kind !== BuildingKind.Sorter) {
+        if (ep.kind !== "slot" || BaseBuildingHandle.kindOf(target) !== BuildingKind.Sorter) {
           throw new FactoryError(
             FactoryErrorCode.INVALID_ARGUMENT,
             "Slot disconnect pair requires a sorter target.",
           );
         }
-        disconnectSlotToSorter(session, ep.meta.owner.id, ep.meta.slotIndex, target.id);
+        disconnectSlotToSorter(
+          session,
+          BaseBuildingHandle.idOf(ep.owner),
+          ep.index,
+          BaseBuildingHandle.idOf(target),
+        );
         return;
       }
 
       const source = requireSameStoreBuilding(a, store);
-      if (b !== null && typeof b === "object" && PORT_META.has(b)) {
+      const sourceKind = BaseBuildingHandle.kindOf(source);
+      const sourceId = BaseBuildingHandle.idOf(source);
+      if (PortHandle.from(b) !== undefined) {
         const ep = requireEndpointMeta(b, store);
-        if (ep.kind !== "port" || source.kind !== BuildingKind.ConveyorBelt) {
+        if (ep.kind !== "port" || sourceKind !== BuildingKind.ConveyorBelt) {
           throw new FactoryError(
             FactoryErrorCode.INVALID_ARGUMENT,
             "Belt-to-port disconnect pair requires a conveyor belt source.",
           );
         }
-        disconnectBeltToPort(session, source.id, ep.meta.owner.id, ep.meta.portIndex);
+        disconnectBeltToPort(session, sourceId, BaseBuildingHandle.idOf(ep.owner), ep.index);
         return;
       }
-      if (b !== null && typeof b === "object" && SLOT_META.has(b)) {
+      if (SlotHandle.from(b) !== undefined) {
         const ep = requireEndpointMeta(b, store);
-        if (ep.kind !== "slot" || source.kind !== BuildingKind.Sorter) {
+        if (ep.kind !== "slot" || sourceKind !== BuildingKind.Sorter) {
           throw new FactoryError(
             FactoryErrorCode.INVALID_ARGUMENT,
             "Sorter-to-slot disconnect pair requires a sorter source.",
           );
         }
-        disconnectSorterToSlot(session, source.id, ep.meta.owner.id, ep.meta.slotIndex);
+        disconnectSorterToSlot(session, sourceId, BaseBuildingHandle.idOf(ep.owner), ep.index);
         return;
       }
 
       const target = requireSameStoreBuilding(b, store);
-      if (source.kind === BuildingKind.ConveyorBelt && target.kind === BuildingKind.ConveyorBelt) {
-        disconnectBeltToBelt(session, source.id, target.id);
+      const targetKind = BaseBuildingHandle.kindOf(target);
+      const targetId = BaseBuildingHandle.idOf(target);
+      if (sourceKind === BuildingKind.ConveyorBelt && targetKind === BuildingKind.ConveyorBelt) {
+        disconnectBeltToBelt(session, sourceId, targetId);
         return;
       }
-      if (source.kind === BuildingKind.ConveyorBelt && target.kind === BuildingKind.Sorter) {
-        disconnectBeltToSorter(session, source.id, target.id);
+      if (sourceKind === BuildingKind.ConveyorBelt && targetKind === BuildingKind.Sorter) {
+        disconnectBeltToSorter(session, sourceId, targetId);
         return;
       }
-      if (source.kind === BuildingKind.Sorter && target.kind === BuildingKind.ConveyorBelt) {
-        disconnectSorterToBelt(session, source.id, target.id);
+      if (sourceKind === BuildingKind.Sorter && targetKind === BuildingKind.ConveyorBelt) {
+        disconnectSorterToBelt(session, sourceId, targetId);
         return;
       }
 
@@ -1572,38 +2052,43 @@ function createDraftWrapper(
         }
         id = building;
       } else {
-        const meta = requireSameStoreBuilding(building, store, true);
-        if (meta.rolledBack) {
+        const handle = requireSameStoreBuilding(building, store, true);
+        if (BaseBuildingHandle.isRolledBack(handle)) {
           return;
         }
-        id = meta.id;
+        id = BaseBuildingHandle.idOf(handle);
       }
       disconnectAllConnections(session, id);
     },
 
     stack(top: unknown, bottom: unknown): void {
       session.assertOpen();
-      const topMeta = requireSameStoreBuilding(top, store);
-      const bottomMeta = requireSameStoreBuilding(bottom, store);
-      stackBuildings(session, topMeta.id, bottomMeta.id);
+      const topHandle = requireSameStoreBuilding(top, store);
+      const bottomHandle = requireSameStoreBuilding(bottom, store);
+      stackBuildings(
+        session,
+        BaseBuildingHandle.idOf(topHandle),
+        BaseBuildingHandle.idOf(bottomHandle),
+      );
     },
 
     unstack(building: CanStack): void {
       session.assertOpen();
-      const meta = requireSameStoreBuilding(building, store);
+      const handle = requireSameStoreBuilding(building, store);
+      const kind = BaseBuildingHandle.kindOf(handle);
       if (
-        meta.kind !== BuildingKind.Splitter &&
-        meta.kind !== BuildingKind.Lab &&
-        meta.kind !== BuildingKind.DepotMkI &&
-        meta.kind !== BuildingKind.DepotMkII &&
-        meta.kind !== BuildingKind.StorageTank
+        kind !== BuildingKind.Splitter &&
+        kind !== BuildingKind.Lab &&
+        kind !== BuildingKind.DepotMkI &&
+        kind !== BuildingKind.DepotMkII &&
+        kind !== BuildingKind.StorageTank
       ) {
         throw new FactoryError(
           FactoryErrorCode.INVALID_ARGUMENT,
           "Building kind does not support stacking.",
         );
       }
-      unstackBuilding(session, meta.id);
+      unstackBuilding(session, BaseBuildingHandle.idOf(handle));
     },
   };
 
@@ -1619,9 +2104,7 @@ function createDraftWrapper(
   });
 
   Object.freeze(draft);
-  const typedDraft = draft as unknown as FactoryDraft;
-  DRAFT_SESSION.set(typedDraft, session);
-  return typedDraft;
+  return draft as unknown as FactoryDraft;
 }
 
 /** Wraps an internal {@link FactoryStore} inside a strictly read-only {@link Factory} handle. */
@@ -1642,19 +2125,24 @@ export function wrapFactoryStore(store: FactoryStore): Factory {
           "Edit callback must be a function.",
         );
       }
-      const addedIds = new Set<number>();
+      const addedIds: number[] = [];
       const draftHandleCache = new Map<number, AnyBuildingDraft>();
+      let removedIds: readonly number[] = [];
       try {
         const patch = runEdit(store, (session) => {
+          removedIds = session.removedIds;
           const draft = createDraftWrapper(session, addedIds, draftHandleCache);
           fn(draft);
         });
         commitAddonIndex(store);
-        const readCache = READ_HANDLE_CACHE.get(store);
-        if (readCache !== undefined) {
-          for (const cachedId of readCache.keys()) {
-            if (slotOf(store, cachedId) < 0) {
-              readCache.delete(cachedId);
+        if (removedIds.length > 0) {
+          const readCache = READ_HANDLE_CACHE.get(store);
+          if (readCache !== undefined) {
+            for (let i = 0; i < removedIds.length; i += 1) {
+              const id = removedIds[i];
+              if (id !== undefined && slotOf(store, id) < 0) {
+                readCache.delete(id);
+              }
             }
           }
         }
@@ -1662,19 +2150,21 @@ export function wrapFactoryStore(store: FactoryStore): Factory {
       } catch (error) {
         invalidateAddonIndex(store);
         const readCache = READ_HANDLE_CACHE.get(store);
-        for (const addedId of addedIds) {
+        for (let i = 0; i < addedIds.length; i += 1) {
+          const addedId = addedIds[i];
+          if (addedId === undefined) continue;
           const draftHandle = draftHandleCache.get(addedId);
           if (draftHandle !== undefined) {
-            const meta = BUILDING_META.get(draftHandle);
-            if (meta !== undefined) {
-              meta.rolledBack = true;
+            const h = BaseBuildingHandle.from(draftHandle);
+            if (h !== undefined) {
+              BaseBuildingHandle.markRolledBack(h);
             }
           }
           const readHandle = readCache?.get(addedId);
           if (readHandle !== undefined) {
-            const rMeta = BUILDING_META.get(readHandle);
-            if (rMeta !== undefined) {
-              rMeta.rolledBack = true;
+            const rh = BaseBuildingHandle.from(readHandle);
+            if (rh !== undefined) {
+              BaseBuildingHandle.markRolledBack(rh);
             }
             readCache?.delete(addedId);
           }
@@ -1684,13 +2174,17 @@ export function wrapFactoryStore(store: FactoryStore): Factory {
     },
 
     apply(patch: FactoryPatch): FactoryPatch {
-      const inverse = applyPatch(store, patch);
+      const removedIds: number[] = [];
+      const inverse = applyPatch(store, patch, removedIds);
       invalidateAddonIndex(store);
-      const readCache = READ_HANDLE_CACHE.get(store);
-      if (readCache !== undefined) {
-        for (const cachedId of readCache.keys()) {
-          if (slotOf(store, cachedId) < 0) {
-            readCache.delete(cachedId);
+      if (removedIds.length > 0) {
+        const readCache = READ_HANDLE_CACHE.get(store);
+        if (readCache !== undefined) {
+          for (let i = 0; i < removedIds.length; i += 1) {
+            const id = removedIds[i];
+            if (id !== undefined && slotOf(store, id) < 0) {
+              readCache.delete(id);
+            }
           }
         }
       }
@@ -1713,8 +2207,8 @@ export function wrapFactoryStore(store: FactoryStore): Factory {
         if (typeof entry === "number") {
           ids[i] = entry;
         } else {
-          const meta = requireSameStoreBuilding(entry, store);
-          ids[i] = meta.id;
+          const handle = requireSameStoreBuilding(entry, store);
+          ids[i] = BaseBuildingHandle.idOf(handle);
         }
       }
       return wrapFactoryStore(cloneFactoryStoreSelection(store, ids));
