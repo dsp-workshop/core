@@ -272,6 +272,7 @@ export interface FactoryStore {
   count: number;
   capacity: number;
   nextId: number;
+  nextGen: number;
   stateVersion: number;
   revision: number;
   geometryRevision: number;
@@ -282,6 +283,7 @@ export interface FactoryStore {
   overflowIdToSlot: Map<number, number> | null;
 
   buildingId: Int32Array;
+  slotGen: Uint32Array;
   kind: Uint8Array;
   itemId: Uint16Array;
   variant: Uint8Array;
@@ -357,6 +359,7 @@ export interface MonitorSettingsSnapshot {
 
 export interface BuildingSnapshot {
   readonly buildingId: number;
+  readonly gen: number;
   readonly kindCode: KindCode;
   readonly itemId: number;
   readonly variant: number;
@@ -573,6 +576,7 @@ export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryS
     count: 0,
     capacity: cap,
     nextId: 1,
+    nextGen: 1,
     stateVersion: 0,
     revision: 0,
     geometryRevision: 0,
@@ -583,6 +587,7 @@ export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryS
     overflowIdToSlot: null,
 
     buildingId: new Int32Array(cap),
+    slotGen: new Uint32Array(cap),
     kind: new Uint8Array(cap),
     itemId: new Uint16Array(cap),
     variant: new Uint8Array(cap),
@@ -663,6 +668,7 @@ export function createFactoryStoreForClone(
     count,
     capacity: cap,
     nextId: 1,
+    nextGen: 1,
     stateVersion: 0,
     revision: 0,
     geometryRevision: 0,
@@ -673,6 +679,7 @@ export function createFactoryStoreForClone(
     overflowIdToSlot,
 
     buildingId: new Int32Array(cap),
+    slotGen: new Uint32Array(cap),
     kind: new Uint8Array(cap),
     itemId: new Uint16Array(cap),
     variant: new Uint8Array(cap),
@@ -857,6 +864,19 @@ export function indexBuildingId(store: FactoryStore, id: number, slot: number): 
       nextLen *= 2;
     }
     store.idToSlot = growInt32(store.idToSlot, Math.min(nextLen, MAX_DENSE_ID_CAPACITY), -1);
+    const existingOverflow = store.overflowIdToSlot;
+    if (existingOverflow !== null) {
+      const denseLen = store.idToSlot.length;
+      for (const [overflowId, overflowSlot] of existingOverflow) {
+        if (overflowId < denseLen) {
+          store.idToSlot[overflowId] = overflowSlot;
+          existingOverflow.delete(overflowId);
+        }
+      }
+      if (existingOverflow.size === 0) {
+        store.overflowIdToSlot = null;
+      }
+    }
     if (id < store.idToSlot.length) {
       store.idToSlot[id] = slot;
       return;
@@ -891,6 +911,7 @@ export function ensurePrimaryCapacity(store: FactoryStore, needed: number): void
     cap *= 2;
   }
   store.buildingId = growInt32(store.buildingId, cap);
+  store.slotGen = growUint32(store.slotGen, cap);
   store.kind = growUint8(store.kind, cap);
   store.itemId = growUint16(store.itemId, cap);
   store.variant = growUint8(store.variant, cap);
@@ -1921,6 +1942,7 @@ function relocateSlotReferences(store: FactoryStore, oldSlot: number, newSlot: n
 
 function copyPrimarySlot(store: FactoryStore, dstSlot: number, srcSlot: number): void {
   store.buildingId[dstSlot] = store.buildingId[srcSlot] ?? 0;
+  store.slotGen[dstSlot] = store.slotGen[srcSlot] ?? 0;
   store.kind[dstSlot] = store.kind[srcSlot] ?? 0;
   store.itemId[dstSlot] = store.itemId[srcSlot] ?? 0;
   store.variant[dstSlot] = store.variant[srcSlot] ?? 0;
@@ -1945,6 +1967,7 @@ function copyPrimarySlot(store: FactoryStore, dstSlot: number, srcSlot: number):
 
 function clearPrimarySlot(store: FactoryStore, slot: number): void {
   store.buildingId[slot] = 0;
+  store.slotGen[slot] = 0;
   store.kind[slot] = 0;
   store.itemId[slot] = 0;
   store.variant[slot] = 0;
@@ -1998,30 +2021,42 @@ export function addBuildingDirect(
 
   const kindCode = KIND_TO_CODE[spec.kind];
   let id: number;
+  let nextNextId = store.nextId;
   if (explicitId !== undefined) {
-    if (!Number.isInteger(explicitId) || explicitId < 1 || slotOf(store, explicitId) >= 0) {
+    if (
+      !Number.isInteger(explicitId) ||
+      explicitId < 1 ||
+      explicitId >= 0x7fffffff ||
+      slotOf(store, explicitId) >= 0
+    ) {
       throw new FactoryError(
         FactoryErrorCode.INVALID_ARGUMENT,
         `Invalid or duplicate buildingId: ${explicitId}.`,
       );
     }
     id = explicitId;
-    if (store.nextId <= id) {
-      store.nextId = id + 1;
+    if (nextNextId <= id) {
+      nextNextId = id + 1;
     }
   } else {
     id = store.nextId;
-    store.nextId = id + 1;
+    if (!Number.isInteger(id) || id < 1 || id >= 0x7fffffff) {
+      throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Building ID limit exceeded: ${id}.`);
+    }
+    nextNextId = id + 1;
   }
-
-  const slot = store.count;
-  ensurePrimaryCapacity(store, slot + 1);
 
   if (kindCode === KIND_CODE.Sorter) {
     const inputPose = validatePose(options.input as Pose, "input");
     const outputPose = validatePose(options.output as Pose, "output");
+    const slot = store.count;
+    ensurePrimaryCapacity(store, slot + 1);
+    const gen = store.nextGen;
+    store.nextGen = gen + 1;
+    store.nextId = nextNextId;
     store.count = slot + 1;
     store.buildingId[slot] = id;
+    store.slotGen[slot] = gen;
     store.kind[slot] = kindCode;
     store.itemId[slot] = rawItemId;
     store.variant[slot] = 0;
@@ -2069,8 +2104,14 @@ export function addBuildingDirect(
     explicitBeltYaw = hasExplicitYaw ? yawAngle : Number.NaN;
   }
 
+  const slot = store.count;
+  ensurePrimaryCapacity(store, slot + 1);
+  const gen = store.nextGen;
+  store.nextGen = gen + 1;
+  store.nextId = nextNextId;
   store.count = slot + 1;
   store.buildingId[slot] = id;
+  store.slotGen[slot] = gen;
   store.kind[slot] = kindCode;
   store.itemId[slot] = rawItemId;
   store.variant[slot] = variant;
@@ -2383,6 +2424,7 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
 
   const base: BuildingSnapshot = {
     buildingId: store.buildingId[slot] ?? 0,
+    gen: store.slotGen[slot] ?? 0,
     kindCode,
     itemId: store.itemId[slot] ?? 0,
     variant: store.variant[slot] ?? 0,
@@ -2494,6 +2536,7 @@ export function restoreBuildingSnapshotAtSlot(
   }
 
   store.buildingId[destSlot] = snapshot.buildingId;
+  store.slotGen[destSlot] = snapshot.gen;
   store.kind[destSlot] = snapshot.kindCode;
   store.itemId[destSlot] = snapshot.itemId;
   store.variant[destSlot] = snapshot.variant;
@@ -2848,12 +2891,16 @@ function findAvailableBeltEndpoint(
   throw new FactoryError(FactoryErrorCode.INVALID_STATE, "Belt has no available endpoint.");
 }
 
-function updateEdgeSlotOnEndpoints(store: FactoryStore, edgeId: number, newEdgeId: number): void {
-  const kind = store.edgeKind[edgeId] ?? 0;
-  const fromSlot = store.edgeFromSlot[edgeId] ?? -1;
-  const toSlot = store.edgeToSlot[edgeId] ?? -1;
-  const fromIndex = store.edgeFromIndex[edgeId] ?? 0;
-  const toIndex = store.edgeToIndex[edgeId] ?? 0;
+function updateEdgeSlotOnEndpoints(
+  store: FactoryStore,
+  oldEdgeId: number,
+  newEdgeId: number,
+): void {
+  const kind = store.edgeKind[newEdgeId] ?? 0;
+  const fromSlot = store.edgeFromSlot[newEdgeId] ?? -1;
+  const toSlot = store.edgeToSlot[newEdgeId] ?? -1;
+  const fromIndex = store.edgeFromIndex[newEdgeId] ?? 0;
+  const toIndex = store.edgeToIndex[newEdgeId] ?? 0;
 
   switch (kind) {
     case EDGE_KIND.BeltToBelt: {
@@ -2864,7 +2911,7 @@ function updateEdgeSlotOnEndpoints(store: FactoryStore, edgeId: number, newEdgeI
         const b3 = toB * 3;
         const c = store.beltPool.inBeltCount[toB] ?? 0;
         for (let i = 0; i < c; i += 1) {
-          if (store.beltPool.inBeltEdges[b3 + i] === edgeId) {
+          if (store.beltPool.inBeltEdges[b3 + i] === oldEdgeId) {
             store.beltPool.inBeltEdges[b3 + i] = newEdgeId;
             break;
           }
@@ -2874,7 +2921,10 @@ function updateEdgeSlotOnEndpoints(store: FactoryStore, edgeId: number, newEdgeI
     }
     case EDGE_KIND.BeltToPort: {
       const fromB = store.sparseIndex[fromSlot] ?? -1;
-      if (fromB >= 0) store.beltPool.outEdgeId[fromB] = newEdgeId;
+      if (fromB >= 0) {
+        store.beltPool.outEdgeId[fromB] = newEdgeId;
+        store.beltPool.outPortEdgeId[fromB] = newEdgeId;
+      }
       const portPool = getPortPoolForKind(store, store.kind[toSlot] ?? 0);
       const pIdx = store.sparseIndex[toSlot] ?? -1;
       if (portPool && pIdx >= 0) {
@@ -2934,12 +2984,26 @@ function applySplitterPriorityOnPortAttach(
   const sIdx = store.sparseIndex[splitterSlot] ?? -1;
   if (sIdx < 0) return;
   const sp = store.splitterPool;
-  if ((sp.priorityPresets[sIdx] ?? 0) & (1 << portIndex)) {
-    if (isInputToSplitter) {
+  const bit = 1 << portIndex;
+  const presets = sp.priorityPresets[sIdx] ?? 0;
+  if ((presets & bit) === 0) return;
+
+  const remaining = presets & ~bit;
+  sp.priorityPresets[sIdx] = remaining;
+  if (isInputToSplitter) {
+    if ((sp.priorityInputPort[sIdx] ?? -1) < 0) {
       sp.priorityInputPort[sIdx] = portIndex;
-    } else {
+    }
+    if (remaining === 0) {
+      sp.priorityFilterPresetId[sIdx] = 0;
+    }
+  } else {
+    if ((sp.priorityOutputPort[sIdx] ?? -1) < 0) {
       sp.priorityOutputPort[sIdx] = portIndex;
       store.filterId[splitterSlot] = sp.priorityFilterPresetId[sIdx] ?? 0;
+      sp.priorityFilterPresetId[sIdx] = 0;
+    } else if (remaining === 0) {
+      sp.priorityFilterPresetId[sIdx] = 0;
     }
   }
 }
@@ -3067,7 +3131,7 @@ export function connectEdgeDirect(
           "Expected belt and port building.",
         );
       }
-      if (toIndex < 0 || toIndex >= portPool.stride) {
+      if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= portPool.stride) {
         throw new FactoryError(
           FactoryErrorCode.OUT_OF_RANGE,
           `Port index ${toIndex} out of range.`,
@@ -3126,7 +3190,7 @@ export function connectEdgeDirect(
           "Expected port building and belt.",
         );
       }
-      if (fromIndex < 0 || fromIndex >= portPool.stride) {
+      if (!Number.isInteger(fromIndex) || fromIndex < 0 || fromIndex >= portPool.stride) {
         throw new FactoryError(
           FactoryErrorCode.OUT_OF_RANGE,
           `Port index ${fromIndex} out of range.`,
@@ -3303,7 +3367,7 @@ export function connectEdgeDirect(
       }
       const slotCount =
         BUILDING_SPECS[(store.itemId[fromSlot] ?? 0) as BuildingItemId].slotPoses.length;
-      if (fromIndex < 0 || fromIndex >= slotCount) {
+      if (!Number.isInteger(fromIndex) || fromIndex < 0 || fromIndex >= slotCount) {
         throw new FactoryError(
           FactoryErrorCode.OUT_OF_RANGE,
           `Slot index ${fromIndex} out of range.`,
@@ -3379,7 +3443,7 @@ export function connectEdgeDirect(
       }
       const slotCount =
         BUILDING_SPECS[(store.itemId[toSlot] ?? 0) as BuildingItemId].slotPoses.length;
-      if (toIndex < 0 || toIndex >= slotCount) {
+      if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= slotCount) {
         throw new FactoryError(
           FactoryErrorCode.OUT_OF_RANGE,
           `Slot index ${toIndex} out of range.`,
@@ -3629,7 +3693,7 @@ export function disconnectEdgeDirect(store: FactoryStore, edgeId: number): boole
     store.edgeFromIndex[edgeId] = store.edgeFromIndex[lastEdge] ?? 0;
     store.edgeToIndex[edgeId] = store.edgeToIndex[lastEdge] ?? 0;
     store.edgeOffset[edgeId] = store.edgeOffset[lastEdge] ?? 0;
-    updateEdgeSlotOnEndpoints(store, edgeId, edgeId);
+    updateEdgeSlotOnEndpoints(store, lastEdge, edgeId);
   }
   store.edgeFromSlot[lastEdge] = -1;
   store.edgeToSlot[lastEdge] = -1;

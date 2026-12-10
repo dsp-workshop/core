@@ -633,6 +633,24 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     });
     expectFactoryError(() => factoryToBlueprint(highLatSorter), FactoryErrorCode.INVALID_BLUEPRINT);
 
+    // SlotToSorter at huge origin coordinate loses float32 precision when shifted back to origin
+    const farSlotSorter = createFactory();
+    farSlotSorter.edit((d) => {
+      const basePos = { x: 1_000_000, y: 0, z: 0 };
+      const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: basePos, yaw: 0 });
+      const sPos = slotWorldPos(ItemId.AssemblingMachineMkI, basePos, 0, 0);
+      const sorter = d.add({
+        itemId: ItemId.SorterMkI,
+        input: { position: sPos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+        output: {
+          position: { x: Math.fround(sPos.x + 1), y: sPos.y, z: sPos.z },
+          rotation: { x: 0, y: 0, z: 0, w: 1 },
+        },
+      });
+      d.connect(mustAt(asm.slots, 0), sorter);
+    });
+    expectFactoryError(() => factoryToBlueprint(farSlotSorter), FactoryErrorCode.INVALID_BLUEPRINT);
+
     // Span exceeding Int16 max (32767) keeps original coordinates with fallback (size = 1)
     const oversized = createFactory();
     oversized.edit((d) => {
@@ -818,5 +836,354 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     });
     const reexported = factoryToBlueprint(factory);
     expect([...mustAt(reexported.buildings, 0).parameters]).toEqual([4]);
+  });
+
+  it("rejects null areas, fractional/NaN slots, invalid export options, monitor cargo overflow, and content/lab/port quirks", () => {
+    // areas: [null] with both empty and non-empty buildings -> INVALID_BLUEPRINT (never TypeError)
+    const nullAreaEmpty = makeSingleAreaBlueprint([]);
+    (nullAreaEmpty.areas as unknown[])[0] = null;
+    expectFactoryError(() => blueprintToFactory(nullAreaEmpty), FactoryErrorCode.INVALID_BLUEPRINT);
+
+    const nullAreaNonEmpty = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.TeslaTower, BUILDING_SPECS[ItemId.TeslaTower].modelIndex),
+    ]);
+    (nullAreaNonEmpty.areas as unknown[])[0] = null;
+    expectFactoryError(
+      () => blueprintToFactory(nullAreaNonEmpty),
+      FactoryErrorCode.INVALID_BLUEPRINT,
+    );
+
+    // NaN / fractional port & slot indices -> INVALID_BLUEPRINT
+    const fractionalBelt = makeSingleAreaBlueprint([
+      makeBlueprintRecord(
+        0,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { outputObjIndex: 1, outputFromSlot: 0, outputToSlot: 1.5 },
+      ),
+      makeBlueprintRecord(
+        1,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+      ),
+    ]);
+    expectFactoryError(
+      () => blueprintToFactory(fractionalBelt),
+      FactoryErrorCode.INVALID_BLUEPRINT,
+    );
+
+    const nanPort = makeSingleAreaBlueprint([
+      makeBlueprintRecord(
+        0,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { outputObjIndex: 1, outputFromSlot: 0, outputToSlot: Number.NaN },
+      ),
+      makeBlueprintRecord(1, ItemId.Splitter, 38),
+    ]);
+    expectFactoryError(() => blueprintToFactory(nanPort), FactoryErrorCode.INVALID_BLUEPRINT);
+
+    // BeltToPort with outputFromSlot !== 0 and PortToBelt with inputToSlot !== 1
+    const badBeltToPortSlot = makeSingleAreaBlueprint([
+      makeBlueprintRecord(
+        0,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { outputObjIndex: 1, outputFromSlot: 2, outputToSlot: 0 },
+      ),
+      makeBlueprintRecord(1, ItemId.Splitter, 38),
+    ]);
+    expectFactoryError(
+      () => blueprintToFactory(badBeltToPortSlot),
+      FactoryErrorCode.INVALID_BLUEPRINT,
+    );
+
+    const badPortToBeltSlot = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.Splitter, 38),
+      makeBlueprintRecord(
+        1,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { inputObjIndex: 0, inputFromSlot: 0, inputToSlot: 2 },
+      ),
+    ]);
+    expectFactoryError(
+      () => blueprintToFactory(badPortToBeltSlot),
+      FactoryErrorCode.INVALID_BLUEPRINT,
+    );
+
+    // MAX_MONITOR_CARGO_BYTES = 72000 (72000 accepted, 72001 rejected)
+    const makeMonitorParams = (cargoBytes: number): Int32Array => {
+      const p = new Int32Array(128);
+      p[2] = cargoBytes;
+      p[3] = 3600;
+      p[7] = 20;
+      p[9] = 35;
+      p[18] = 240;
+      p[19] = 720;
+      return p;
+    };
+    const okMonitorBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(
+        0,
+        ItemId.TrafficMonitor,
+        BUILDING_SPECS[ItemId.TrafficMonitor].modelIndex,
+        { parameters: makeMonitorParams(72000) },
+      ),
+    ]);
+    expect(blueprintToFactory(okMonitorBp).buildings).toHaveLength(1);
+
+    const overflowMonitorBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(
+        0,
+        ItemId.TrafficMonitor,
+        BUILDING_SPECS[ItemId.TrafficMonitor].modelIndex,
+        { parameters: makeMonitorParams(72001) },
+      ),
+    ]);
+    expectFactoryError(
+      () => blueprintToFactory(overflowMonitorBp),
+      FactoryErrorCode.INVALID_BLUEPRINT,
+    );
+
+    // toMetres float32 overflow -> INVALID_BLUEPRINT
+    const hugeCoordBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.TeslaTower, BUILDING_SPECS[ItemId.TeslaTower].modelIndex, {
+        localOffsetX: 3e38,
+      }),
+    ]);
+    expectFactoryError(() => blueprintToFactory(hugeCoordBp), FactoryErrorCode.INVALID_BLUEPRINT);
+
+    // Non-empty record.content -> INVALID_BLUEPRINT
+    const withContentBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.TeslaTower, BUILDING_SPECS[ItemId.TeslaTower].modelIndex, {
+        content: "memo",
+      }),
+    ]);
+    expectFactoryError(() => blueprintToFactory(withContentBp), FactoryErrorCode.INVALID_BLUEPRINT);
+
+    // Lab research mode (mode = 2) with non-zero recipeId -> INVALID_BLUEPRINT
+    const badResearchLab = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.MatrixLab, BUILDING_SPECS[ItemId.MatrixLab].modelIndex, {
+        recipeId: RecipeId.ElectromagneticMatrix,
+        parameters: Int32Array.of(2, 0),
+      }),
+    ]);
+    expectFactoryError(
+      () => blueprintToFactory(badResearchLab),
+      FactoryErrorCode.INVALID_BLUEPRINT,
+    );
+
+    // BlueprintExportOptions validation -> INVALID_ARGUMENT
+    const empty = createFactory();
+    expectFactoryError(
+      () => factoryToBlueprint(empty, { shortDesc: 123 as unknown as string }),
+      FactoryErrorCode.INVALID_ARGUMENT,
+    );
+    expectFactoryError(
+      () => factoryToBlueprint(empty, { layout: 999 as unknown as BlueprintLayout }),
+      FactoryErrorCode.INVALID_ARGUMENT,
+    );
+    expectFactoryError(
+      () => factoryToBlueprint(empty, { icon0: 99999 as unknown as SignalIconId }),
+      FactoryErrorCode.INVALID_ARGUMENT,
+    );
+    expectFactoryError(
+      () => factoryToBlueprint(empty, { timeTicks: -1n }),
+      FactoryErrorCode.INVALID_ARGUMENT,
+    );
+    expectFactoryError(
+      () => factoryToBlueprint(empty, { timeTicks: 3_155_378_976_000_000_000n }),
+      FactoryErrorCode.INVALID_ARGUMENT,
+    );
+  });
+
+  it("validates Splitter native preset masks, duplicate priorities, and preserves multi-preset filters on import", () => {
+    // Out-of-range params[4] (>= 16) rejected
+    const badMaskBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.Splitter, 38, {
+        parameters: Int32Array.of(0, 0, 0, 0, 16, 0),
+      }),
+    ]);
+    expectFactoryError(() => blueprintToFactory(badMaskBp), FactoryErrorCode.INVALID_BLUEPRINT);
+
+    // params.length === 5 handled cleanly
+    const fiveParamsBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.Splitter, 38, {
+        parameters: Int32Array.of(0, 0, 0, 0, 0b0010),
+      }),
+    ]);
+    expect(blueprintToFactory(fiveParamsBp).buildings).toHaveLength(1);
+
+    // Duplicate same-direction priority outputs on two connected ports rejected
+    const dupOutBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.Splitter, 38, {
+        localOffsetX: 0,
+        parameters: Int32Array.of(1, 1, 0, 0, 0, 0),
+      }),
+      makeBlueprintRecord(
+        1,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { localOffsetX: 1, inputObjIndex: 0, inputFromSlot: 0, inputToSlot: 1 },
+      ),
+      makeBlueprintRecord(
+        2,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { localOffsetX: -1, inputObjIndex: 0, inputFromSlot: 1, inputToSlot: 1 },
+      ),
+    ]);
+    expectFactoryError(() => blueprintToFactory(dupOutBp), FactoryErrorCode.INVALID_BLUEPRINT);
+
+    // Active output priority with own filter + separate unconnected preset port preserves preset filter
+    const multiPresetBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.Splitter, 38, {
+        localOffsetX: 0,
+        filterId: ItemId.CopperIngot,
+        parameters: Int32Array.of(1, 0, 0, 0, 0b0010, ItemId.IronIngot),
+      }),
+      makeBlueprintRecord(
+        1,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { localOffsetX: 1, inputObjIndex: 0, inputFromSlot: 0, inputToSlot: 1 },
+      ),
+    ]);
+    const f = blueprintToFactory(multiPresetBp);
+    const sp = f.buildings[0];
+    if (sp?.kind !== BuildingKind.Splitter) throw new Error("Expected splitter");
+    expect(sp.priorityOutput?.index).toBe(0);
+    expect(sp.priorityFilterId).toBe(ItemId.CopperIngot);
+    // Re-exporting preserves preset bit 1 and IronIngot preset filter
+    const reexp = factoryToBlueprint(f);
+    expect(mustAt(reexp.buildings, 0).parameters[4]).toBe(0b0010);
+    expect(mustAt(reexp.buildings, 0).parameters[5]).toBe(ItemId.IronIngot);
+  });
+
+  it("handles large-coordinate vertical belts, direction-reversing vertical runs, and upstream belt recompute", () => {
+    // 1. Large-coordinate vertical run (x = 250) with upstream horizontal belt feeding run[0]
+    const big = createFactory();
+    big.edit((d) => {
+      const lead = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 249, y: 250, z: 0 },
+      });
+      const v0 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 250, y: 250, z: 0 },
+        yaw: 90,
+      });
+      const v1 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 250, y: 250, z: 1 },
+        yaw: 90,
+      });
+      const v2 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 250, y: 250, z: 2 },
+        yaw: 90,
+      });
+      d.connect(lead, v0);
+      d.connect(v0, v1);
+      d.connect(v1, v2);
+    });
+
+    // Inject unshifted large coords at x=250 by anchoring a second building at x=0
+    big.edit((d) => {
+      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+    });
+    const bigBp = factoryToBlueprint(big);
+    expect(mustAt(bigBp.buildings, 1).localOffsetX).toBeCloseTo(250, 2);
+
+    const bigRestored = blueprintToFactory(decodeBlueprint(encodeBlueprint(bigBp)));
+    const rLead = mustAt(bigRestored.buildings, 0);
+    const rv0 = mustAt(bigRestored.buildings, 1);
+    const rv1 = mustAt(bigRestored.buildings, 2);
+    const rv2 = mustAt(bigRestored.buildings, 3);
+    if (
+      rLead.kind !== BuildingKind.ConveyorBelt ||
+      rv0.kind !== BuildingKind.ConveyorBelt ||
+      rv1.kind !== BuildingKind.ConveyorBelt ||
+      rv2.kind !== BuildingKind.ConveyorBelt
+    ) {
+      throw new Error("Expected belts");
+    }
+    expect(rv0.position.x).toBe(rv2.position.x);
+    expect(rv1.position.x).toBe(rv2.position.x);
+    expect(rv0.position.y).toBe(rv2.position.y);
+    expect(rLead.yaw).toBeCloseTo(90, 2);
+
+    // 2. Direction-reversing vertical belt (z: 0 -> 1 -> 2 -> 1) round-trips cleanly onto crisp (x, y)
+    const rev = createFactory();
+    rev.edit((d) => {
+      const b0 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 5, y: 5, z: 0 },
+        yaw: 0,
+      });
+      const b1 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 5, y: 5, z: 1 },
+        yaw: 0,
+      });
+      const b2 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 5, y: 5, z: 2 },
+        yaw: 0,
+      });
+      const b3 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 5, y: 5, z: 1 },
+        yaw: 0,
+      });
+      d.connect(b0, b1);
+      d.connect(b1, b2);
+      d.connect(b2, b3);
+    });
+    const revBp = factoryToBlueprint(rev);
+    const revRestored = blueprintToFactory(decodeBlueprint(encodeBlueprint(revBp)));
+    const rb = revRestored.buildings;
+    for (let i = 0; i < 4; i += 1) {
+      const seg = mustAt(rb, i);
+      if (seg.kind !== BuildingKind.ConveyorBelt) throw new Error("Expected belt");
+      expect(seg.position.x).toBe(
+        (mustAt(rb, 3) as Extract<typeof seg, { kind: "ConveyorBelt" }>).position.x,
+      );
+      expect(seg.position.y).toBe(
+        (mustAt(rb, 3) as Extract<typeof seg, { kind: "ConveyorBelt" }>).position.y,
+      );
+    }
+  });
+
+  it("keeps addon spatial index synced on the first edit after blueprint import", () => {
+    const bp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(
+        0,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { localOffsetX: 0, localOffsetY: 0, localOffsetZ: 0 },
+      ),
+      makeBlueprintRecord(
+        1,
+        ItemId.TrafficMonitor,
+        BUILDING_SPECS[ItemId.TrafficMonitor].modelIndex,
+        { localOffsetX: 0, localOffsetY: 0, localOffsetZ: 0 },
+      ),
+    ]);
+    const factory = blueprintToFactory(bp);
+    const mon0 = mustAt(factory.buildings, 1);
+    expect(mon0.kind === BuildingKind.TrafficMonitor && mon0.targetBelt?.id).toBe(1);
+
+    // First post-import edit removes belt 1 and adds a new belt at the same position
+    let newBeltId = 0;
+    factory.edit((d) => {
+      expect(d.remove(1)).toBe(true);
+      newBeltId = d.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 0, y: 0, z: 0 } }).id;
+    });
+    const monAfter = factory.getBuilding(2);
+    expect(monAfter?.kind === BuildingKind.TrafficMonitor && monAfter.targetBelt?.id).toBe(
+      newBeltId,
+    );
   });
 });

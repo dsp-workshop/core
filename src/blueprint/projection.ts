@@ -7,7 +7,12 @@ import {
 } from "@dspws/blueprint";
 import { rebuildAddonLinks } from "../buildings/spatial-indexes.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
-import { createFactoryStore, EDGE_KIND, type FactoryStore } from "../engine/factory-store.js";
+import {
+  createFactoryStore,
+  EDGE_KIND,
+  type FactoryStore,
+  isValidSignalIconId,
+} from "../engine/factory-store.js";
 import {
   BUILDING_SPECS,
   type BuildingItemId,
@@ -20,6 +25,7 @@ import {
   toWorld,
   transformVec3ByQuat,
   type Vector3,
+  vec3Add,
   vec3DistanceSq,
   vec3LengthSq,
   vec3Sub,
@@ -39,10 +45,13 @@ import {
 
 const EQUATORIAL_SEGMENTS = 200;
 const INT16_MAX = 32767;
+const MAX_DATETIME_TICKS = 3_155_378_975_999_999_999n;
 const BELT_CONNECTION_MAX_DIST_SQ = Math.fround(5.3);
 const PORT_CONNECTION_MAX_DIST_SQ = Math.fround(16);
 const SORTER_BELT_MAX_DIST_SQ = Math.fround(5);
+const SORTER_SLOT_COINCIDENCE_MAX_DIST_SQ = Math.fround(1e-8);
 const STACK_POS_TOLERANCE_SQ = Math.fround(1e-8);
+const VALID_BLUEPRINT_LAYOUTS: ReadonlySet<number> = new Set(Object.values(BlueprintLayout));
 
 /** Optional metadata overrides when projecting a {@link Factory} via {@link factoryToBlueprint}. */
 export interface BlueprintExportOptions {
@@ -144,6 +153,42 @@ function validateShiftedGeometry(store: FactoryStore, records: readonly Blueprin
         }
         break;
       }
+      case EDGE_KIND.SlotToSorter: {
+        const fromIndex = store.edgeFromIndex[e] ?? 0;
+        const spec = BUILDING_SPECS[fromRec.itemId as BuildingItemId];
+        const slotPose = spec?.slotPoses[fromIndex];
+        if (slotPose !== undefined) {
+          const slotPos = vec3Add(
+            recordPos(fromRec),
+            toGrid(transformVec3ByQuat(slotPose.position, yawQuaternion(fromRec.yaw))),
+          );
+          if (vec3DistanceSq(recordPos(toRec), slotPos) > SORTER_SLOT_COINCIDENCE_MAX_DIST_SQ) {
+            throw invalidBlueprint(
+              `Shifted blueprint slot-to-sorter link (${fromRec.index}:${fromIndex} -> ${toRec.index}) drifted outside slot coincidence tolerance.`,
+            );
+          }
+        }
+        break;
+      }
+      case EDGE_KIND.SorterToSlot: {
+        const toIndex = store.edgeToIndex[e] ?? 0;
+        const spec = BUILDING_SPECS[toRec.itemId as BuildingItemId];
+        const slotPose = spec?.slotPoses[toIndex];
+        if (slotPose !== undefined) {
+          const slotPos = vec3Add(
+            recordPos(toRec),
+            toGrid(transformVec3ByQuat(slotPose.position, yawQuaternion(toRec.yaw))),
+          );
+          if (
+            vec3DistanceSq(recordSecondPos(fromRec), slotPos) > SORTER_SLOT_COINCIDENCE_MAX_DIST_SQ
+          ) {
+            throw invalidBlueprint(
+              `Shifted blueprint sorter-to-slot link (${fromRec.index} -> ${toRec.index}:${toIndex}) drifted outside slot coincidence tolerance.`,
+            );
+          }
+        }
+        break;
+      }
     }
   }
 
@@ -164,6 +209,74 @@ function validateShiftedGeometry(store: FactoryStore, records: readonly Blueprin
   }
 }
 
+function validateExportOptions(options: BlueprintExportOptions | undefined): void {
+  if (options === undefined) {
+    return;
+  }
+  if (options === null || typeof options !== "object") {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "BlueprintExportOptions must be an object when provided.",
+    );
+  }
+  const stringFields = [
+    ["shortDesc", options.shortDesc],
+    ["desc", options.desc],
+    ["author", options.author],
+    ["customVersion", options.customVersion],
+    ["externalFields", options.externalFields],
+  ] as const;
+  for (const [name, value] of stringFields) {
+    if (value !== undefined && typeof value !== "string") {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `BlueprintExportOptions.${name} must be a string.`,
+      );
+    }
+  }
+  if (options.layout !== undefined) {
+    if (
+      typeof options.layout !== "number" ||
+      !Number.isInteger(options.layout) ||
+      !VALID_BLUEPRINT_LAYOUTS.has(options.layout)
+    ) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `Invalid BlueprintExportOptions.layout: ${String(options.layout)}.`,
+      );
+    }
+  }
+  const iconFields = [
+    ["icon0", options.icon0],
+    ["icon1", options.icon1],
+    ["icon2", options.icon2],
+    ["icon3", options.icon3],
+    ["icon4", options.icon4],
+  ] as const;
+  for (const [name, value] of iconFields) {
+    if (value !== undefined) {
+      if (typeof value !== "number" || !Number.isInteger(value) || !isValidSignalIconId(value)) {
+        throw new FactoryError(
+          FactoryErrorCode.INVALID_ARGUMENT,
+          `Invalid BlueprintExportOptions.${name}: ${String(value)}.`,
+        );
+      }
+    }
+  }
+  if (options.timeTicks !== undefined) {
+    if (
+      typeof options.timeTicks !== "bigint" ||
+      options.timeTicks < 0n ||
+      options.timeTicks > MAX_DATETIME_TICKS
+    ) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `BlueprintExportOptions.timeTicks must be a bigint in [0n, ${MAX_DATETIME_TICKS}n].`,
+      );
+    }
+  }
+}
+
 /**
  * Projects a {@link FactoryStore} into a native DSP {@link Blueprint} structure.
  */
@@ -171,12 +284,7 @@ export function factoryStoreToBlueprint(
   store: FactoryStore,
   options?: BlueprintExportOptions,
 ): Blueprint {
-  if (options !== undefined && (options === null || typeof options !== "object")) {
-    throw new FactoryError(
-      FactoryErrorCode.INVALID_ARGUMENT,
-      "BlueprintExportOptions must be an object when provided.",
-    );
-  }
+  validateExportOptions(options);
 
   const count = store.count;
   const records = new Array<BlueprintBuilding>(count);
@@ -294,12 +402,24 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
     );
   }
   if (records.length === 0) {
-    if (areas.length === 1 && areas[0]?.index !== 0) {
-      throw invalidBlueprint(`Blueprint area 0 has invalid index ${String(areas[0]?.index)}.`);
+    if (
+      areas.length === 1 &&
+      (areas[0] === undefined ||
+        areas[0] === null ||
+        typeof areas[0] !== "object" ||
+        areas[0].index !== 0)
+    ) {
+      throw invalidBlueprint("Blueprint area 0 must be an object with index 0.");
     }
     return createFactoryStore();
   }
-  if (areas.length !== 1 || areas[0] === undefined || areas[0].index !== 0) {
+  if (
+    areas.length !== 1 ||
+    areas[0] === undefined ||
+    areas[0] === null ||
+    typeof areas[0] !== "object" ||
+    areas[0].index !== 0
+  ) {
     throw invalidBlueprint("Blueprint projection requires a single area with index 0.");
   }
 
@@ -325,11 +445,11 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
   importConnectionsAndStacks(store, records, slotByIndex);
   normalizeVerticalBeltsOnImport(store);
   restoreSplitterSettingsFromRecords(store, records, slotByIndex);
-  rebuildAddonLinks(store);
 
   store.stateVersion = 1;
   store.revision = 0;
   store.geometryRevision = 0;
   store.topologyRevision = 0;
+  rebuildAddonLinks(store);
   return store;
 }

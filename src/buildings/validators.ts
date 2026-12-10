@@ -265,14 +265,14 @@ export function setFacilityForceAcceleration(
   forceAcceleration: boolean,
 ): void {
   session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
   if (typeof forceAcceleration !== "boolean") {
     throw new FactoryError(
       FactoryErrorCode.INVALID_ARGUMENT,
       "forceAcceleration must be a boolean.",
     );
   }
-  const store = session.store;
-  const slot = requireSlot(store, id);
   const kindCode = store.kind[slot] ?? 0;
   const recipeId = store.recipeId[slot] ?? 0;
   const effective = forceAcceleration && recipeId !== 0 && checkRecipeExtraProducts(recipeId);
@@ -302,11 +302,11 @@ export function setFacilityForceAcceleration(
 /** Sets `researchMode` across an entire `Lab` stack (`true` clears `recipeId` and `forceAcceleration`). */
 export function setLabResearchMode(session: EditSession, id: number, researchMode: boolean): void {
   session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
   if (typeof researchMode !== "boolean") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "researchMode must be a boolean.");
   }
-  const store = session.store;
-  const slot = requireSlot(store, id);
   if ((store.kind[slot] ?? 0) !== KIND_CODE.Lab) {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a lab.");
   }
@@ -331,10 +331,10 @@ export function setLabResearchMode(session: EditSession, id: number, researchMod
 /** Updates `StorageTank` `inputEnabled` flag. */
 export function setTankInputEnabled(session: EditSession, id: number, enabled: boolean): void {
   session.assertOpen();
+  const slot = requireSlot(session.store, id);
   if (typeof enabled !== "boolean") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "inputEnabled must be a boolean.");
   }
-  const slot = requireSlot(session.store, id);
   const cur = session.store.flags[slot] ?? 0;
   const next = enabled
     ? cur | BUILDING_FLAGS.TANK_INPUT_ENABLED
@@ -345,10 +345,10 @@ export function setTankInputEnabled(session: EditSession, id: number, enabled: b
 /** Updates `StorageTank` `outputEnabled` flag. */
 export function setTankOutputEnabled(session: EditSession, id: number, enabled: boolean): void {
   session.assertOpen();
+  const slot = requireSlot(session.store, id);
   if (typeof enabled !== "boolean") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "outputEnabled must be a boolean.");
   }
-  const slot = requireSlot(session.store, id);
   const cur = session.store.flags[slot] ?? 0;
   const next = enabled
     ? cur | BUILDING_FLAGS.TANK_OUTPUT_ENABLED
@@ -359,6 +359,7 @@ export function setTankOutputEnabled(session: EditSession, id: number, enabled: 
 /** Updates `CanStore` `bannedCount` (`0..30` or `0..60`). */
 export function setDepotBannedCount(session: EditSession, id: number, count: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   if (typeof count !== "number") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "bannedCount must be an integer.");
   }
@@ -373,6 +374,7 @@ export function setDepotCellFilter(
   filterId: number | undefined,
 ): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   if (typeof index !== "number") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Cell index must be an integer.");
   }
@@ -435,6 +437,7 @@ function checkIntRange(value: number, min: number, max: number, name: string): n
 
 export function setMonitorOffset(session: EditSession, id: number, offset: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   if (typeof offset !== "number" || !Number.isInteger(offset)) {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "offset must be an integer.");
   }
@@ -448,6 +451,7 @@ export function setMonitorFilterId(
   filterId: number | undefined,
 ): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   if (filterId === undefined) {
     session.setDenseField(id, "filterId", 0, false);
     return;
@@ -482,6 +486,7 @@ export function setMonitorTargetItemsPerMinute(
   value: number,
 ): void {
   session.assertOpen();
+  const slot = requireSlot(session.store, id);
   if (typeof value !== "number") {
     throw new FactoryError(
       FactoryErrorCode.INVALID_ARGUMENT,
@@ -494,7 +499,6 @@ export function setMonitorTargetItemsPerMinute(
       `targetItemsPerMinute (${value}) must be finite and >= 0.`,
     );
   }
-  const slot = requireSlot(session.store, id);
   const mIdx = session.store.sparseIndex[slot] ?? -1;
   const periodTicks = mIdx >= 0 ? (session.store.monitorPool.periodTicks[mIdx] ?? 360) : 360;
   const bytes = encodeMonitorTargetItemsPerMinute(value, periodTicks);
@@ -503,6 +507,7 @@ export function setMonitorTargetItemsPerMinute(
 
 export function setMonitorPeriodSeconds(session: EditSession, id: number, seconds: number): void {
   session.assertOpen();
+  const slot = requireSlot(session.store, id);
   if (typeof seconds !== "number") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "periodSeconds must be a number.");
   }
@@ -512,7 +517,6 @@ export function setMonitorPeriodSeconds(session: EditSession, id: number, second
       `periodSeconds (${seconds}) out of range [1..${MONITOR_MAX_PERIOD_SECONDS}].`,
     );
   }
-  const slot = requireSlot(session.store, id);
   const mIdx = session.store.sparseIndex[slot] ?? -1;
   const currentRate = mIdx >= 0 ? readMonitorTargetItemsPerMinute(session.store, mIdx) : 0;
   const nextTicks = roundToEven(Math.fround(seconds) * MONITOR_TICKS_PER_SECOND);
@@ -523,31 +527,37 @@ export function setMonitorPeriodSeconds(session: EditSession, id: number, second
 
 export function setMonitorComparison(session: EditSession, id: number, comparison: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   session.setMonitorField(id, "comparison", checkIntRange(comparison, 0, 5, "comparison"));
 }
 
 export function setMonitorWarningTrigger(session: EditSession, id: number, trigger: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   session.setMonitorField(id, "warningTrigger", checkIntRange(trigger, 0, 6, "warningTrigger"));
 }
 
 export function setMonitorSpeakerTrigger(session: EditSession, id: number, trigger: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   session.setMonitorField(id, "speakerTrigger", checkIntRange(trigger, 0, 6, "speakerTrigger"));
 }
 
 export function setMonitorPassColor(session: EditSession, id: number, color: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   session.setMonitorField(id, "passColor", checkIntRange(color, 0, 255, "passColor"));
 }
 
 export function setMonitorFailColor(session: EditSession, id: number, color: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   session.setMonitorField(id, "failColor", checkIntRange(color, 0, 255, "failColor"));
 }
 
 export function setMonitorToneId(session: EditSession, id: number, toneId: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   if (typeof toneId !== "number" || !Number.isInteger(toneId) || !isValidToneId(toneId)) {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, `Unknown toneId: ${String(toneId)}.`);
   }
@@ -556,11 +566,13 @@ export function setMonitorToneId(session: EditSession, id: number, toneId: numbe
 
 export function setMonitorVolume(session: EditSession, id: number, volume: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   session.setMonitorField(id, "volume", checkIntRange(volume, 0, 100, "volume"));
 }
 
 export function setMonitorSoundPitch(session: EditSession, id: number, soundPitch: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   session.setMonitorField(id, "soundPitch", checkIntRange(soundPitch, 1, 109, "soundPitch"));
 }
 
@@ -570,6 +582,7 @@ export function setMonitorRepeatSound(
   repeatSound: boolean,
 ): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   if (typeof repeatSound !== "boolean") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "repeatSound must be a boolean.");
   }
@@ -582,6 +595,7 @@ export function setMonitorSoundLengthSeconds(
   seconds: number,
 ): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   if (typeof seconds !== "number") {
     throw new FactoryError(
       FactoryErrorCode.INVALID_ARGUMENT,
@@ -604,6 +618,7 @@ export function setMonitorWarningIconId(
   iconId: number | undefined,
 ): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   if (iconId === undefined) {
     session.setMonitorField(id, "warningIconId", 0);
     return;
@@ -628,6 +643,7 @@ export function setMonitorSoundFalloff(
   falloff: { readonly innerMeters: number; readonly outerMeters: number },
 ): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   if (falloff === null || typeof falloff !== "object") {
     throw new FactoryError(
       FactoryErrorCode.INVALID_ARGUMENT,
@@ -661,6 +677,7 @@ export function setMonitorSoundFalloff(
 
 export function setMonitorSandboxMode(session: EditSession, id: number, mode: number): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   session.setMonitorField(id, "sandboxMode", checkIntRange(mode, 0, 2, "sandboxMode"));
 }
 
@@ -670,6 +687,7 @@ export function setMonitorDigitalSignalChannel(
   channel: number,
 ): void {
   session.assertOpen();
+  requireSlot(session.store, id);
   session.setMonitorField(
     id,
     "digitalSignalChannel",

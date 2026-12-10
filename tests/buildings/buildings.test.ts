@@ -898,4 +898,116 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, AddonSpatialIndex, 
     expect(farTower1.connectedNodes.map((n) => n.id)).toEqual([farTower2Id]);
     expect(farTower1.coveredBuildings.map((b) => b.id)).toEqual([farAsmId]);
   });
+
+  it("prevents zombie handle aliasing after apply(undo) + new edit reusing an ID while preserving redo resurrection", () => {
+    const factory = createFactory();
+    let draftBelt: ReturnType<typeof factory.getBuilding> | undefined;
+
+    const undoAdd = factory.edit((d) => {
+      draftBelt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
+    });
+    expect(undoAdd).toBeDefined();
+    expect(draftBelt?.id).toBe(1);
+    const readBelt = factory.getBuilding(1);
+    expect(readBelt?.kind).toBe(BuildingKind.ConveyorBelt);
+    if (!undoAdd || !draftBelt || !readBelt) throw new Error("Expected handles");
+
+    // Undo removes id 1; redo resurrects id 1 with the SAME generation
+    const redoAdd = factory.apply(undoAdd);
+    expect(draftBelt.isRemoved).toBe(true);
+    expect(readBelt.isRemoved).toBe(true);
+    expectFactoryError(() => readBelt.itemId, FactoryErrorCode.BUILDING_REMOVED);
+
+    const undoAgain = factory.apply(redoAdd);
+    expect(draftBelt.isRemoved).toBe(false);
+    expect(readBelt.isRemoved).toBe(false);
+    expect(readBelt.itemId).toBe(ItemId.ConveyorBeltMkI);
+
+    // Undo again and create a brand-new TeslaTower that reuses id 1 with a new generation
+    factory.apply(undoAgain);
+    let teslaId = 0;
+    factory.edit((d) => {
+      const tesla = d.add({ itemId: ItemId.TeslaTower, position: { x: 5, y: 5, z: 0 } });
+      teslaId = tesla.id;
+      expect(teslaId).toBe(1);
+      // Stale handles from the undone belt must stay permanently removed and must NOT remove/touch tesla
+      expect(draftBelt?.isRemoved).toBe(true);
+      expect(readBelt.isRemoved).toBe(true);
+      expect(d.remove(readBelt)).toBe(false);
+      d.disconnectAll(readBelt);
+    });
+
+    expect(draftBelt.isRemoved).toBe(true);
+    expect(readBelt.isRemoved).toBe(true);
+    expectFactoryError(() => readBelt.itemId, FactoryErrorCode.BUILDING_REMOVED);
+    expectFactoryError(() => draftBelt?.itemId, FactoryErrorCode.BUILDING_REMOVED);
+
+    const live = factory.getBuilding(1);
+    expect(live?.kind).toBe(BuildingKind.TeslaTower);
+    expect(live?.isRemoved).toBe(false);
+  });
+
+  it("throws BUILDING_REMOVED before argument validation on removed draft handles", () => {
+    const factory = createFactory();
+    factory.edit((d) => {
+      const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: { x: 0, y: 0, z: 0 } });
+      const mon = d.add({ itemId: ItemId.TrafficMonitor, position: { x: 2, y: 0, z: 0 } });
+      expect(d.remove(asm)).toBe(true);
+      expect(d.remove(mon)).toBe(true);
+
+      expectFactoryError(() => {
+        asm.forceAcceleration = "bad" as unknown as boolean;
+      }, FactoryErrorCode.BUILDING_REMOVED);
+      expectFactoryError(() => {
+        mon.volume = 999;
+      }, FactoryErrorCode.BUILDING_REMOVED);
+      expectFactoryError(() => {
+        mon.toneId = 9999 as unknown as ToneId;
+      }, FactoryErrorCode.BUILDING_REMOVED);
+    });
+  });
+
+  it("disconnects BeltToPort cleanly via public API after earlier edge swap-remove", () => {
+    const factory = createFactory();
+    let b1Id = 0;
+    let b2Id = 0;
+    let b3Id = 0;
+    let spId = 0;
+
+    factory.edit((d) => {
+      const b1 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
+      const b2 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
+      const b3 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 4, y: 0, z: 0 } });
+      const sp = d.add({
+        itemId: ItemId.Splitter,
+        layout: SplitterLayout.A,
+        position: { x: 5, y: 0, z: 0 },
+      });
+      d.connect(b1, b2);
+      d.connect(b3, mustAt(sp.ports, 0));
+      b1Id = b1.id;
+      b2Id = b2.id;
+      b3Id = b3.id;
+      spId = sp.id;
+    });
+
+    factory.edit((d) => {
+      const b1 = d.getBuilding(b1Id);
+      const b2 = d.getBuilding(b2Id);
+      const b3 = d.getBuilding(b3Id);
+      const sp = d.getBuilding(spId);
+      if (
+        b1?.kind !== BuildingKind.ConveyorBelt ||
+        b2?.kind !== BuildingKind.ConveyorBelt ||
+        b3?.kind !== BuildingKind.ConveyorBelt ||
+        sp?.kind !== BuildingKind.Splitter
+      ) {
+        throw new Error("Expected belts and splitter");
+      }
+      d.disconnect(b1, b2);
+      d.disconnect(b3, mustAt(sp.ports, 0));
+      expect(b3.outputPort).toBeUndefined();
+      expect(sp.ports[0]?.inputBelt).toBeUndefined();
+    });
+  });
 });

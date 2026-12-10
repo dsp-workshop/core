@@ -24,6 +24,7 @@ import {
   eulerYawPitchTiltToQuat,
   GRID_ANGLE,
   quatToEulerYawPitchTilt,
+  toMetres,
   toWorld,
   type Vector3,
   vec3Length,
@@ -37,7 +38,7 @@ const TANK_PARAMETER_COUNT = 2;
 const SPLITTER_PARAMETER_COUNT = 6;
 const INT32_MIN = -2147483648;
 const INT32_MAX = 2147483647;
-const MAX_MONITOR_CARGO_BYTES = 720000;
+const MAX_MONITOR_CARGO_BYTES = 72000;
 const MIN_MONITOR_PERIOD_TICKS = 60;
 const MAX_MONITOR_PERIOD_TICKS = 3600;
 const MAX_MONITOR_FALLOFF_TENTHS = 4000;
@@ -100,20 +101,38 @@ function needsLegacyPose(record: BlueprintBuilding): boolean {
   );
 }
 
+function validateMetreFinite(pos: Vector3, index: number, label: string): Vector3 {
+  const metres = toMetres(pos);
+  if (!Number.isFinite(metres.x) || !Number.isFinite(metres.y) || !Number.isFinite(metres.z)) {
+    throw invalidBlueprint(
+      `Native building ${index}: ${label} overflows finite metre float32 range.`,
+    );
+  }
+  return pos;
+}
+
 function readPosition(record: BlueprintBuilding): Vector3 {
-  return {
-    x: checkFiniteF32(record.localOffsetX, record.index, "X"),
-    y: checkFiniteF32(record.localOffsetY, record.index, "Y"),
-    z: checkFiniteF32(record.localOffsetZ, record.index, "Z"),
-  };
+  return validateMetreFinite(
+    {
+      x: checkFiniteF32(record.localOffsetX, record.index, "X"),
+      y: checkFiniteF32(record.localOffsetY, record.index, "Y"),
+      z: checkFiniteF32(record.localOffsetZ, record.index, "Z"),
+    },
+    record.index,
+    "position",
+  );
 }
 
 function readSecondPosition(record: BlueprintBuilding): Vector3 {
-  return {
-    x: checkFiniteF32(record.localOffsetX2 ?? record.localOffsetX, record.index, "end X"),
-    y: checkFiniteF32(record.localOffsetY2 ?? record.localOffsetY, record.index, "end Y"),
-    z: checkFiniteF32(record.localOffsetZ2 ?? record.localOffsetZ, record.index, "end Z"),
-  };
+  return validateMetreFinite(
+    {
+      x: checkFiniteF32(record.localOffsetX2 ?? record.localOffsetX, record.index, "end X"),
+      y: checkFiniteF32(record.localOffsetY2 ?? record.localOffsetY, record.index, "end Y"),
+      z: checkFiniteF32(record.localOffsetZ2 ?? record.localOffsetZ, record.index, "end Z"),
+    },
+    record.index,
+    "end position",
+  );
 }
 
 function readValidItemFilter(recordIndex: number, id: number): number {
@@ -246,6 +265,11 @@ function importLabRecord(
   const mode = params.length > 0 ? (params[0] ?? 0) : 0;
   const p1 = params.length > 1 ? (params[1] ?? 0) : 0;
   if (mode === 2) {
+    if (record.recipeId !== 0) {
+      throw invalidBlueprint(
+        `Native building ${record.index}: research-mode Lab cannot specify recipeId ${record.recipeId}.`,
+      );
+    }
     store.flags[slot] = (store.flags[slot] ?? 0) | BUILDING_FLAGS.RESEARCH_MODE;
     store.recipeId[slot] = 0;
     return slot;
@@ -473,6 +497,11 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
         `Native building ${record.index}: unsupported splitter model ${rawModelIndex}.`,
       );
     }
+    if (record.content !== undefined && record.content !== "") {
+      throw invalidBlueprint(
+        `Native building ${record.index}: unsupported non-empty content field on splitter.`,
+      );
+    }
     if (needsLegacyPose(record)) {
       throw invalidBlueprint(
         `Native building ${record.index}: item ${rawItemId} has a pose that Factory cannot represent.`,
@@ -496,6 +525,11 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
   if (spec === undefined || rawModelIndex !== spec.modelIndex) {
     throw unsupportedBuilding(
       `Native building ${record.index}: unsupported item ${rawItemId} or model ${rawModelIndex}.`,
+    );
+  }
+  if (record.content !== undefined && record.content !== "") {
+    throw invalidBlueprint(
+      `Native building ${record.index}: unsupported non-empty content field on item ${rawItemId}.`,
     );
   }
   if (needsLegacyPose(record)) {
@@ -587,6 +621,7 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
 
 function applyNativePriorityPort(
   store: FactoryStore,
+  recordIndex: number,
   splitterSlot: number,
   sIdx: number,
   portIndex: number,
@@ -598,22 +633,38 @@ function applyNativePriorityPort(
   const dir = sp.portDirs[sIdx * 4 + portIndex] ?? PORT_DIR.None;
   if (dir === PORT_DIR.None) {
     sp.priorityPresets[sIdx] = (sp.priorityPresets[sIdx] ?? 0) | bit;
-    sp.priorityFilterPresetId[sIdx] = filterId;
+    if ((sp.priorityFilterPresetId[sIdx] ?? 0) === 0 && filterId !== 0) {
+      sp.priorityFilterPresetId[sIdx] = filterId;
+    }
     return;
   }
 
-  if (consumePreset) {
-    sp.priorityPresets[sIdx] = (sp.priorityPresets[sIdx] ?? 0) & ~bit;
-    if ((sp.priorityPresets[sIdx] ?? 0) === 0 || dir === PORT_DIR.Output) {
-      sp.priorityFilterPresetId[sIdx] = 0;
-    }
-  }
-
   if (dir === PORT_DIR.Output) {
+    const existingOut = sp.priorityOutputPort[sIdx] ?? -1;
+    if (existingOut >= 0 && existingOut !== portIndex) {
+      throw invalidBlueprint(
+        `Native splitter ${recordIndex}: multiple connected output ports marked as priority.`,
+      );
+    }
     sp.priorityOutputPort[sIdx] = portIndex;
     store.filterId[splitterSlot] = filterId;
   } else {
+    const existingIn = sp.priorityInputPort[sIdx] ?? -1;
+    if (existingIn >= 0 && existingIn !== portIndex) {
+      throw invalidBlueprint(
+        `Native splitter ${recordIndex}: multiple connected input ports marked as priority.`,
+      );
+    }
     sp.priorityInputPort[sIdx] = portIndex;
+  }
+
+  if (consumePreset) {
+    const wasInPreset = ((sp.priorityPresets[sIdx] ?? 0) & bit) !== 0;
+    const remaining = (sp.priorityPresets[sIdx] ?? 0) & ~bit;
+    sp.priorityPresets[sIdx] = remaining;
+    if (remaining === 0 || (wasInPreset && dir === PORT_DIR.Output)) {
+      sp.priorityFilterPresetId[sIdx] = 0;
+    }
   }
 }
 
@@ -648,10 +699,17 @@ export function restoreSplitterSettingsFromRecords(
       continue;
     }
 
-    if (params.length >= SPLITTER_PARAMETER_COUNT) {
-      const presetFilter = readValidItemFilter(record.index, params[5] ?? 0);
-      sp.priorityPresets[sIdx] = (params[4] ?? 0) & 0b1111;
-      sp.priorityFilterPresetId[sIdx] = presetFilter;
+    if (params.length >= 5) {
+      const rawPresets = params[4] ?? 0;
+      if (!Number.isInteger(rawPresets) || rawPresets < 0 || rawPresets > 0b1111) {
+        throw invalidBlueprint(
+          `Native splitter ${record.index}: invalid priority preset mask ${rawPresets}.`,
+        );
+      }
+      sp.priorityPresets[sIdx] = rawPresets;
+      if (params.length >= SPLITTER_PARAMETER_COUNT) {
+        sp.priorityFilterPresetId[sIdx] = readValidItemFilter(record.index, params[5] ?? 0);
+      }
     }
 
     const recordFilter = readValidItemFilter(record.index, record.filterId);
@@ -665,7 +723,7 @@ export function restoreSplitterSettingsFromRecords(
         );
       }
       if (flag === 1) {
-        applyNativePriorityPort(store, slot, sIdx, p, activeFilter, true);
+        applyNativePriorityPort(store, record.index, slot, sIdx, p, activeFilter, true);
       }
     }
 
@@ -674,7 +732,15 @@ export function restoreSplitterSettingsFromRecords(
     }
     for (let p = 0; p < 4; p += 1) {
       if (((sp.priorityPresets[sIdx] ?? 0) & (1 << p)) !== 0) {
-        applyNativePriorityPort(store, slot, sIdx, p, sp.priorityFilterPresetId[sIdx] ?? 0, true);
+        applyNativePriorityPort(
+          store,
+          record.index,
+          slot,
+          sIdx,
+          p,
+          sp.priorityFilterPresetId[sIdx] ?? 0,
+          true,
+        );
       }
     }
   }

@@ -115,6 +115,13 @@ function clamp(value: number, low: number, high: number): number {
 function toLocal(world: Vector3, referenceLongitude: number): Vector3 {
   const gridWidth = 1000;
   const radius = vec3Length(world);
+  if (radius === 0) {
+    return {
+      x: Math.fround(referenceLongitude),
+      y: 0,
+      z: Math.fround(-SURFACE_RADIUS / LAYER_METRES),
+    };
+  }
   let longitude = Math.fround(Math.fround(Math.atan2(world.x, -world.z)) / GRID_ANGLE);
   longitude = Math.fround(
     longitude +

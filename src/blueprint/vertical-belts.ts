@@ -40,6 +40,7 @@ function isVerticalSegment(
 function collectVerticalRuns(store: FactoryStore, native: boolean): number[][] {
   const next = new Map<number, number>();
   const prevCount = new Map<number, number>();
+  const prevSign = new Map<number, number>();
 
   for (let slot = 0; slot < store.count; slot += 1) {
     if ((store.kind[slot] ?? 0) !== KIND_CODE.ConveyorBelt) continue;
@@ -47,6 +48,7 @@ function collectVerticalRuns(store: FactoryStore, native: boolean): number[][] {
     if (outSlot < 0 || !isVerticalSegment(store, slot, outSlot, native)) continue;
     next.set(slot, outSlot);
     prevCount.set(outSlot, (prevCount.get(outSlot) ?? 0) + 1);
+    prevSign.set(outSlot, Math.sign((store.posZ[outSlot] ?? 0) - (store.posZ[slot] ?? 0)));
   }
 
   if (next.size === 0) {
@@ -54,13 +56,17 @@ function collectVerticalRuns(store: FactoryStore, native: boolean): number[][] {
   }
 
   const runs: number[][] = [];
+  const runBySource = new Map<number, number[]>();
   for (const source of next.keys()) {
-    if (prevCount.has(source)) continue;
-    const run = [source];
-    let current = source;
+    const incoming = prevCount.get(source) ?? 0;
     const firstNext = next.get(source) ?? -1;
     const sign = Math.sign((store.posZ[firstNext] ?? 0) - (store.posZ[source] ?? 0));
-    while (true) {
+    const isStart = incoming === 0 || incoming > 1 || prevSign.get(source) !== sign;
+    if (!isStart) continue;
+
+    const run = [source];
+    let current = source;
+    while (run.length <= next.size) {
       const target = next.get(current);
       if (target === undefined) break;
       if (Math.sign((store.posZ[target] ?? 0) - (store.posZ[current] ?? 0)) !== sign) {
@@ -70,11 +76,30 @@ function collectVerticalRuns(store: FactoryStore, native: boolean): number[][] {
       current = target;
       if ((prevCount.get(target) ?? 0) !== 1) break;
     }
-    if (run.length > 1 && !next.has(current)) {
+    if (run.length > 1) {
       runs.push(run);
+      runBySource.set(source, run);
     }
   }
-  return runs;
+
+  // Order downstream runs before upstream runs so connected direction-reversing runs
+  // anchor on already-normalized sink positions during import.
+  const ordered: number[][] = [];
+  const visited = new Set<number[]>();
+  const visit = (run: number[]): void => {
+    if (visited.has(run)) return;
+    visited.add(run);
+    const sink = run[run.length - 1] ?? -1;
+    const downstream = runBySource.get(sink);
+    if (downstream !== undefined) {
+      visit(downstream);
+    }
+    ordered.push(run);
+  };
+  for (const run of runs) {
+    visit(run);
+  }
+  return ordered;
 }
 
 /**
@@ -101,7 +126,9 @@ export function normalizeVerticalBeltsOnImport(store: FactoryStore): void {
     const offLen = Math.fround(
       Math.sqrt(Math.fround(Math.fround(offset.x * offset.x) + Math.fround(offset.y * offset.y))),
     );
-    const tolerance = Math.min(POSITION_TOLERANCE, Math.fround(offLen * Math.fround(0.02)));
+    const maxAbsCoord = Math.max(Math.abs(anchorX), Math.abs(anchorY));
+    const baseTolerance = Math.min(POSITION_TOLERANCE, Math.fround(offLen * Math.fround(0.02)));
+    const tolerance = Math.max(baseTolerance, Math.fround(maxAbsCoord * 1e-6));
 
     let matches = true;
     for (let i = 0; i < run.length; i += 1) {
@@ -132,6 +159,17 @@ export function normalizeVerticalBeltsOnImport(store: FactoryStore): void {
       const belt = run[i] ?? -1;
       recomputeBeltDerivedState(store, belt);
     }
+    const srcB = store.sparseIndex[source] ?? -1;
+    if (srcB >= 0) {
+      const b3 = srcB * 3;
+      const inCount = store.beltPool.inBeltCount[srcB] ?? 0;
+      for (let i = 0; i < inCount; i += 1) {
+        const inBelt = store.beltPool.inBeltSlots[b3 + i] ?? -1;
+        if (inBelt >= 0) {
+          recomputeBeltDerivedState(store, inBelt);
+        }
+      }
+    }
     const afterSink = store.beltOutSlot[sink] ?? -1;
     if (afterSink >= 0) {
       recomputeBeltDerivedState(store, afterSink);
@@ -161,7 +199,7 @@ export function applyVerticalBeltOffsetsOnExport(
     if (dzTotal === 0) continue;
 
     const offset = computeVerticalOffset(sourceRec.yaw, dzTotal);
-    for (let i = 0; i < run.length; i += 1) {
+    for (let i = 0; i < run.length - 1; i += 1) {
       const belt = run[i] ?? -1;
       const rec = records[belt];
       if (rec === undefined) continue;

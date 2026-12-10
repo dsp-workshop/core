@@ -374,4 +374,212 @@ describe("Direct Memory Cloning and Selection Subsetting", () => {
     expect(nonAdj.stackTopSlot[slotOf(nonAdj, lab1)]).toBe(-1);
     expect(nonAdj.stackBottomSlot[slotOf(nonAdj, lab3)]).toBe(-1);
   });
+
+  it("keeps endpoint edge IDs valid across edge swap-remove for BeltToBelt and BeltToPort", () => {
+    const store = createFactoryStore();
+    let b1 = 0;
+    let b2 = 0;
+    let b3 = 0;
+    let b4 = 0;
+    let b5 = 0;
+    let sp = 0;
+
+    runEdit(store, (d) => {
+      b1 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } }).id;
+      b2 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } }).id;
+      b3 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 2, y: 0, z: 0 } }).id;
+      b4 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 3, y: 0, z: 0 } }).id;
+      b5 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 4, y: 0, z: 0 } }).id;
+      sp = d.add({ itemId: ItemId.Splitter, layout: 0, position: { x: 5, y: 0, z: 0 } }).id;
+
+      // edge 0: b1 -> b2, edge 1: b3 -> b4, edge 2: b5 -> sp:0
+      d.connect(EDGE_KIND.BeltToBelt, b1, 0, b2, 1);
+      d.connect(EDGE_KIND.BeltToBelt, b3, 0, b4, 1);
+      d.connect(EDGE_KIND.BeltToPort, b5, 0, sp, 0);
+    });
+
+    // Disconnect edge 0 -> swap-moves BeltToPort edge 2 into index 0
+    const undo1 = runEdit(store, (d) => {
+      expect(d.disconnect(EDGE_KIND.BeltToBelt, b1, 0, b2, 1)).toBe(true);
+    });
+    expect(undo1).toBeDefined();
+
+    // BeltToPort outPortEdgeId must now be 0 (not stale 2!), so disconnecting b5 -> sp:0 succeeds cleanly
+    const b5Idx = store.sparseIndex[slotOf(store, b5)] ?? -1;
+    expect(store.beltPool.outPortEdgeId[b5Idx]).toBe(0);
+    expect(store.beltPool.outEdgeId[b5Idx]).toBe(0);
+
+    // Disconnect edge 0 (b5 -> sp:0) -> swap-moves BeltToBelt edge 1 (b3 -> b4) into index 0
+    runEdit(store, (d) => {
+      expect(d.disconnect(EDGE_KIND.BeltToPort, b5, 0, sp, 0)).toBe(true);
+    });
+
+    // Target belt b4's inBeltEdges must now point to 0 (not stale 1!)
+    const b4Idx = store.sparseIndex[slotOf(store, b4)] ?? -1;
+    expect(store.beltPool.inBeltEdges[b4Idx * 3]).toBe(0);
+    expect(store.edgeCount).toBe(1);
+
+    // disconnectAll(b4) must cleanly remove the remaining b3 -> b4 edge
+    runEdit(store, (d) => {
+      d.disconnectAll(b4);
+    });
+    expect(store.edgeCount).toBe(0);
+    expect(store.beltOutSlot[slotOf(store, b3)]).toBe(-1);
+  });
+
+  it("migrates overflowIdToSlot entries into idToSlot when dense ID table grows", () => {
+    const source = createFactoryStore();
+    let highId = 0;
+    runEdit(source, (d) => {
+      for (let i = 0; i < 600; i += 1) {
+        highId = d.add({ itemId: ItemId.TeslaTower, position: { x: i, y: 0, z: 0 } }).id;
+      }
+    });
+    expect(highId).toBe(600);
+
+    // Selection clone starts with small idToSlot (length 128), putting id 600 in overflowIdToSlot
+    const sub = cloneFactoryStoreSelection(source, [highId]);
+    expect(sub.overflowIdToSlot?.has(highId)).toBe(true);
+    expect(slotOf(sub, highId)).toBe(0);
+
+    // Add 200 buildings so idToSlot grows past 600; id 600 must remain live and accessible
+    runEdit(sub, (d) => {
+      for (let i = 0; i < 200; i += 1) {
+        d.add({ itemId: ItemId.TeslaTower, position: { x: i, y: 5, z: 0 } });
+      }
+    });
+    expect(sub.idToSlot.length).toBeGreaterThan(highId);
+    expect(sub.overflowIdToSlot).toBeNull();
+    expect(slotOf(sub, highId)).toBe(0);
+    expect(requireSlot(sub, highId)).toBe(0);
+  });
+
+  it("does not bump nextId when add() fails validation", () => {
+    const store = createFactoryStore();
+    runEdit(store, (d) => {
+      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+    });
+    expect(store.nextId).toBe(2);
+
+    expect(() =>
+      runEdit(store, (d) => {
+        d.add({
+          itemId: ItemId.Splitter,
+          layout: 99,
+          position: { x: 1, y: 0, z: 0 },
+        });
+      }),
+    ).toThrowError(FactoryError);
+    expect(store.nextId).toBe(2);
+    expect(store.count).toBe(1);
+
+    // Inside a single edit where an invalid add is caught, nextId must remain unbumped
+    runEdit(store, (d) => {
+      expect(() =>
+        d.add({
+          itemId: ItemId.TeslaTower,
+          position: { x: Number.NaN, y: 0, z: 0 },
+        }),
+      ).toThrowError(FactoryError);
+      const next = d.add({ itemId: ItemId.TeslaTower, position: { x: 2, y: 0, z: 0 } });
+      expect(next.id).toBe(2);
+    });
+    expect(store.nextId).toBe(3);
+  });
+
+  it("consumes Splitter priority presets once without resurrection and preserves preset filter alongside existing presets", () => {
+    const source = createFactoryStore();
+    let splitter = 0;
+    let outBelt = 0;
+    let extraOutBelt = 0;
+    runEdit(source, (d) => {
+      splitter = d.add({ itemId: ItemId.Splitter, layout: 0, position: { x: 0, y: 0, z: 0 } }).id;
+      outBelt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } }).id;
+      extraOutBelt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: -1, y: 0, z: 0 } }).id;
+      d.connect(EDGE_KIND.PortToBelt, splitter, 1, outBelt, 1);
+      // Pre-existing unconnected input preset on port 0 plus active filtered priority output on port 1
+      d.setSplitterPriority(splitter, {
+        priorityInputPort: -1,
+        priorityOutputPort: 1,
+        priorityFilterId: ItemId.CopperIngot,
+        priorityPresets: 1 << 0,
+        priorityFilterPresetId: 0,
+      });
+    });
+
+    // Clone only the splitter + extraOutBelt (port 1 becomes preset while port 0 preset already exists)
+    const sub = cloneFactoryStoreSelection(source, [splitter, extraOutBelt]);
+    const sSlot = slotOf(sub, splitter);
+    const spIdx = sub.sparseIndex[sSlot] ?? -1;
+    expect(sub.splitterPool.priorityPresets[spIdx]).toBe((1 << 0) | (1 << 1));
+    expect(sub.splitterPool.priorityFilterPresetId[spIdx]).toBe(ItemId.CopperIngot);
+
+    // Connect port 1 -> consumes preset bit 1 and applies filter
+    let reconnectedBelt = 0;
+    runEdit(sub, (d) => {
+      reconnectedBelt = d.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 1, y: 0, z: 0 },
+      }).id;
+      d.connect(EDGE_KIND.PortToBelt, splitter, 1, reconnectedBelt, 1);
+    });
+    expect(sub.splitterPool.priorityOutputPort[spIdx]).toBe(1);
+    expect(sub.filterId[sSlot]).toBe(ItemId.CopperIngot);
+    expect(sub.splitterPool.priorityPresets[spIdx]).toBe(1 << 0);
+    expect(sub.splitterPool.priorityFilterPresetId[spIdx]).toBe(0);
+
+    // Detach port 1 and reconnect -> preset was consumed, so priority does NOT resurrect
+    runEdit(sub, (d) => {
+      d.disconnect(EDGE_KIND.PortToBelt, splitter, 1, reconnectedBelt, 1);
+      d.connect(EDGE_KIND.PortToBelt, splitter, 1, reconnectedBelt, 1);
+    });
+    expect(sub.splitterPool.priorityOutputPort[spIdx]).toBe(-1);
+    expect(sub.filterId[sSlot]).toBe(0);
+
+    // Active priority output on port 3 is NOT overwritten when a preset output port attaches
+    runEdit(sub, (d) => {
+      d.connect(EDGE_KIND.PortToBelt, splitter, 3, extraOutBelt, 1);
+      d.setSplitterPriority(splitter, {
+        priorityInputPort: -1,
+        priorityOutputPort: 3,
+        priorityFilterId: ItemId.IronIngot,
+        priorityPresets: 1 << 2,
+        priorityFilterPresetId: ItemId.Coal,
+      });
+      const b2 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 1, z: 0 } }).id;
+      d.connect(EDGE_KIND.PortToBelt, splitter, 2, b2, 1);
+    });
+    expect(sub.splitterPool.priorityOutputPort[spIdx]).toBe(3);
+    expect(sub.filterId[sSlot]).toBe(ItemId.IronIngot);
+    expect(sub.splitterPool.priorityPresets[spIdx]).toBe(0);
+    expect(sub.splitterPool.priorityFilterPresetId[spIdx]).toBe(0);
+  });
+
+  it("reattaches TrafficMonitor and SprayCoater to surviving fallback belts in subset clone", () => {
+    const source = createFactoryStore();
+    let nearBelt = 0;
+    let fallbackBelt = 0;
+    let mon = 0;
+    let coater = 0;
+
+    runEdit(source, (d) => {
+      nearBelt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } }).id;
+      fallbackBelt = d.add({
+        itemId: ItemId.ConveyorBeltMkII,
+        position: { x: 0, y: 0.1, z: 0 },
+      }).id;
+      mon = d.add({ itemId: ItemId.TrafficMonitor, position: { x: 0, y: 0, z: 0 } }).id;
+      coater = d.add({ itemId: ItemId.SprayCoater, position: { x: 0, y: 0, z: 0 } }).id;
+      d.setAddonBeltLink(mon, "monitor", nearBelt);
+      d.setAddonBeltLink(coater, "cargo", nearBelt);
+    });
+
+    // Drop nearBelt, keep fallbackBelt + mon + coater -> both must reattach to fallbackBelt
+    const sub = cloneFactoryStoreSelection(source, [fallbackBelt, mon, coater]);
+    const fbSlot = slotOf(sub, fallbackBelt);
+    const monIdx = sub.sparseIndex[slotOf(sub, mon)] ?? -1;
+    const scIdx = sub.sparseIndex[slotOf(sub, coater)] ?? -1;
+    expect(sub.monitorPool.targetBeltSlot[monIdx]).toBe(fbSlot);
+    expect(sub.sprayCoaterPool.cargoBeltSlot[scIdx]).toBe(fbSlot);
+  });
 });

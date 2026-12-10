@@ -32,31 +32,17 @@ interface BenchmarkRow {
   readonly bpImportMs?: number;
 }
 
-function createMulberry32(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /**
  * Deterministically synthesizes a valid factory across all 18 supported building kinds:
  * 56% belts (chained in local segments), 24% sorters, 10% assemblers, 6% smelters, 2% splitters,
  * 1% power nodes (Tesla, Wireless, Substation), and 1% specialty logistics/chemical/oil/collider/lab/storage.
  */
-function synthesizeFactory(
-  targetBuildings: number,
-  seed: number,
-): {
+function synthesizeFactory(targetBuildings: number): {
   readonly factory: Factory;
   readonly beltIds: readonly number[];
   readonly asmIds: readonly number[];
   readonly expectedChecksum: number;
 } {
-  const rng = createMulberry32(seed);
   const beltCount = Math.round(targetBuildings * 0.56);
   const sorterCount = Math.round(targetBuildings * 0.24);
   const asmCount = Math.round(targetBuildings * 0.1);
@@ -145,8 +131,6 @@ function synthesizeFactory(
     for (let i = 0; i < sorterCount; i += 1) {
       const pos = placeCoord(placed, 0);
       const outPos = { x: Math.fround(pos.x + 1), y: pos.y, z: pos.z };
-      const jitterOffset = rng() > 0.5 ? 0 : 0;
-      void jitterOffset;
       const s = d.add({
         itemId: sorterItems[i % 4] ?? ItemId.SorterMkIII,
         input: { position: pos, rotation: identity },
@@ -284,8 +268,7 @@ function measureSoaFootprintBytes(factory: Factory): number {
 }
 
 function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): BenchmarkRow {
-  const seed = scale + 1;
-  const { factory, beltIds, asmIds, expectedChecksum } = synthesizeFactory(scale, seed);
+  const { factory, beltIds, asmIds, expectedChecksum } = synthesizeFactory(scale);
   expect(factory.columns.count).toBe(scale);
   if (scale >= 10_000) {
     const kindsSeen = new Set<BuildingKind>();

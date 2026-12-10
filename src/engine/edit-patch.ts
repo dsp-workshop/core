@@ -1,5 +1,4 @@
-import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
-import { type Pose, type Vector3, validateFiniteAngle, validateFiniteVec3 } from "../math/vec3.js";
+import { validateFiniteAngle } from "../math/vec3.js";
 import { FactoryError, FactoryErrorCode } from "./error.js";
 import {
   addBuildingDirect,
@@ -13,6 +12,7 @@ import {
   type EdgeKind,
   ensureBeltPoolEntry,
   type FactoryStore,
+  hasExplicitConnections,
   KIND_CODE,
   recomputeBeltDerivedState,
   removeBuildingSlotDirect,
@@ -89,23 +89,6 @@ type PatchOp =
       readonly buildingId: number;
       readonly iconId: number;
       readonly number: number;
-    }
-  | {
-      readonly op: "setSorterPose";
-      readonly buildingId: number;
-      readonly end: "in" | "out";
-      readonly posX: number;
-      readonly posY: number;
-      readonly posZ: number;
-      readonly rotX: number;
-      readonly rotY: number;
-      readonly rotZ: number;
-      readonly rotW: number;
-    }
-  | {
-      readonly op: "setSorterSpan";
-      readonly buildingId: number;
-      readonly nativeSpan: number;
     }
   | {
       readonly op: "setSplitterPriority";
@@ -190,7 +173,6 @@ function estimateOpBytes(op: PatchOp): number {
     case "setMonitorField":
     case "setDepotBannedCount":
     case "setDepotCellFilter":
-    case "setSorterSpan":
     case "setAddonBeltLink":
     case "stackLink":
     case "unstackLink":
@@ -198,7 +180,6 @@ function estimateOpBytes(op: PatchOp): number {
     case "setBeltSignal":
     case "setSplitterPriority":
       return 48;
-    case "setSorterPose":
     case "connectEdge":
     case "disconnectEdge":
       return 64;
@@ -416,16 +397,56 @@ function findEdgeId(
   toSlot: number,
   toIndex: number,
 ): number {
-  for (let i = 0; i < store.edgeCount; i += 1) {
-    if (
-      store.edgeKind[i] === edgeKind &&
-      store.edgeFromSlot[i] === fromSlot &&
-      store.edgeToSlot[i] === toSlot &&
-      store.edgeFromIndex[i] === fromIndex &&
-      store.edgeToIndex[i] === toIndex
-    ) {
-      return i;
+  let candidate = -1;
+  switch (edgeKind) {
+    case EDGE_KIND.BeltToBelt: {
+      const fromB = store.sparseIndex[fromSlot] ?? -1;
+      if (fromB >= 0) {
+        candidate = store.beltPool.outEdgeId[fromB] ?? -1;
+      }
+      break;
     }
+    case EDGE_KIND.BeltToPort: {
+      const fromB = store.sparseIndex[fromSlot] ?? -1;
+      if (fromB >= 0) {
+        candidate = store.beltPool.outPortEdgeId[fromB] ?? -1;
+      }
+      break;
+    }
+    case EDGE_KIND.PortToBelt: {
+      const toB = store.sparseIndex[toSlot] ?? -1;
+      if (toB >= 0) {
+        candidate = store.beltPool.inPortEdgeId[toB] ?? -1;
+      }
+      break;
+    }
+    case EDGE_KIND.BeltToSorter:
+    case EDGE_KIND.SlotToSorter: {
+      const sIdx = store.sparseIndex[toSlot] ?? -1;
+      if (sIdx >= 0) {
+        candidate = store.sorterPool.inEdgeId[sIdx] ?? -1;
+      }
+      break;
+    }
+    case EDGE_KIND.SorterToBelt:
+    case EDGE_KIND.SorterToSlot: {
+      const sIdx = store.sparseIndex[fromSlot] ?? -1;
+      if (sIdx >= 0) {
+        candidate = store.sorterPool.outEdgeId[sIdx] ?? -1;
+      }
+      break;
+    }
+  }
+  if (
+    candidate >= 0 &&
+    candidate < store.edgeCount &&
+    store.edgeKind[candidate] === edgeKind &&
+    store.edgeFromSlot[candidate] === fromSlot &&
+    store.edgeToSlot[candidate] === toSlot &&
+    store.edgeFromIndex[candidate] === fromIndex &&
+    store.edgeToIndex[candidate] === toIndex
+  ) {
+    return candidate;
   }
   return -1;
 }
@@ -530,62 +551,6 @@ function applyOp(
         store.beltPool.signalIconId[bIdx] = op.iconId;
         store.beltPool.signalNumber[bIdx] = op.number;
       }
-      return;
-    }
-
-    case "setSorterPose": {
-      const slot = requireSlot(store, op.buildingId);
-      const sIdx = store.sparseIndex[slot] ?? -1;
-      if (sIdx < 0) {
-        throw new FactoryError(FactoryErrorCode.INVALID_STATE, "Sorter state missing.");
-      }
-      const sp = store.sorterPool;
-      if (inverseOut !== null) {
-        inverseOut.push({
-          op: "setSorterPose",
-          buildingId: op.buildingId,
-          end: op.end,
-          posX: op.end === "in" ? (store.posX[slot] ?? 0) : (store.endPosX[slot] ?? 0),
-          posY: op.end === "in" ? (store.posY[slot] ?? 0) : (store.endPosY[slot] ?? 0),
-          posZ: op.end === "in" ? (store.posZ[slot] ?? 0) : (store.endPosZ[slot] ?? 0),
-          rotX: op.end === "in" ? (sp.inRotX[sIdx] ?? 0) : (sp.outRotX[sIdx] ?? 0),
-          rotY: op.end === "in" ? (sp.inRotY[sIdx] ?? 0) : (sp.outRotY[sIdx] ?? 0),
-          rotZ: op.end === "in" ? (sp.inRotZ[sIdx] ?? 0) : (sp.outRotZ[sIdx] ?? 0),
-          rotW: op.end === "in" ? (sp.inRotW[sIdx] ?? 1) : (sp.outRotW[sIdx] ?? 1),
-        });
-      }
-      if (op.end === "in") {
-        store.posX[slot] = op.posX;
-        store.posY[slot] = op.posY;
-        store.posZ[slot] = op.posZ;
-        sp.inRotX[sIdx] = op.rotX;
-        sp.inRotY[sIdx] = op.rotY;
-        sp.inRotZ[sIdx] = op.rotZ;
-        sp.inRotW[sIdx] = op.rotW;
-      } else {
-        store.endPosX[slot] = op.posX;
-        store.endPosY[slot] = op.posY;
-        store.endPosZ[slot] = op.posZ;
-        sp.outRotX[sIdx] = op.rotX;
-        sp.outRotY[sIdx] = op.rotY;
-        sp.outRotZ[sIdx] = op.rotZ;
-        sp.outRotW[sIdx] = op.rotW;
-      }
-      return;
-    }
-
-    case "setSorterSpan": {
-      const slot = requireSlot(store, op.buildingId);
-      const sIdx = store.sparseIndex[slot] ?? -1;
-      if (sIdx < 0) return;
-      if (inverseOut !== null) {
-        inverseOut.push({
-          op: "setSorterSpan",
-          buildingId: op.buildingId,
-          nativeSpan: store.sorterPool.nativeSpan[sIdx] ?? 0,
-        });
-      }
-      store.sorterPool.nativeSpan[sIdx] = op.nativeSpan;
       return;
     }
 
@@ -840,18 +805,7 @@ export class EditSession {
         "Unstack the building before removing it.",
       );
     }
-    if (
-      (this.store.kind[slot] ?? 0) === KIND_CODE.ConveyorBelt &&
-      ((this.store.beltOutSlot[slot] ?? -1) >= 0 ||
-        ((this.store.sparseIndex[slot] ?? -1) >= 0 &&
-          this.store.beltPool.occupiedEndpoints[this.store.sparseIndex[slot] ?? 0] !== 0))
-    ) {
-      throw new FactoryError(
-        FactoryErrorCode.INVALID_STATE,
-        "Disconnect all explicit connections before removing the building.",
-      );
-    }
-    if (collectEdgeIdsForSlot(this.store, slot).length > 0) {
+    if (hasExplicitConnections(this.store, slot)) {
       throw new FactoryError(
         FactoryErrorCode.INVALID_STATE,
         "Disconnect all explicit connections before removing the building.",
@@ -1000,88 +954,6 @@ export class EditSession {
       this.store.beltPool.signalIconId[bIdx] = iconId;
       this.store.beltPool.signalNumber[bIdx] = normNum;
     }
-  }
-
-  setBeltPosition(buildingId: number, position: Vector3): void {
-    this.assertOpen();
-    const slot = requireSlot(this.store, buildingId);
-    const pos = validateFiniteVec3(position, "position");
-    this.setDenseField(buildingId, "posX", pos.x, true);
-    this.setDenseField(buildingId, "posY", pos.y, true);
-    this.setDenseField(buildingId, "posZ", pos.z, true);
-    this.setDenseField(buildingId, "endPosX", pos.x, true);
-    this.setDenseField(buildingId, "endPosY", pos.y, true);
-    this.setDenseField(buildingId, "endPosZ", pos.z, true);
-    if ((this.store.kind[slot] ?? 0) === KIND_CODE.ConveyorBelt) {
-      const prevYaw = this.store.yaw[slot] ?? 0;
-      if (recomputeBeltDerivedState(this.store, slot)) {
-        this.undoOps.push({
-          op: "setDenseField",
-          buildingId,
-          field: "yaw",
-          value: prevYaw,
-        });
-        this.dirtyGeometry = true;
-      }
-    }
-  }
-
-  setSorterPose(buildingId: number, end: "in" | "out", pose: Pose): void {
-    this.assertOpen();
-    const slot = requireSlot(this.store, buildingId);
-    if ((this.store.kind[slot] ?? 0) !== KIND_CODE.Sorter) {
-      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a sorter.");
-    }
-    const sIdx = this.store.sparseIndex[slot] ?? -1;
-    const sp = this.store.sorterPool;
-    const curPx = end === "in" ? (this.store.posX[slot] ?? 0) : (this.store.endPosX[slot] ?? 0);
-    const curPy = end === "in" ? (this.store.posY[slot] ?? 0) : (this.store.endPosY[slot] ?? 0);
-    const curPz = end === "in" ? (this.store.posZ[slot] ?? 0) : (this.store.endPosZ[slot] ?? 0);
-    const curRx = end === "in" ? (sp.inRotX[sIdx] ?? 0) : (sp.outRotX[sIdx] ?? 0);
-    const curRy = end === "in" ? (sp.inRotY[sIdx] ?? 0) : (sp.outRotY[sIdx] ?? 0);
-    const curRz = end === "in" ? (sp.inRotZ[sIdx] ?? 0) : (sp.outRotZ[sIdx] ?? 0);
-    const curRw = end === "in" ? (sp.inRotW[sIdx] ?? 1) : (sp.outRotW[sIdx] ?? 1);
-    if (
-      Object.is(curPx, pose.position.x) &&
-      Object.is(curPy, pose.position.y) &&
-      Object.is(curPz, pose.position.z) &&
-      Object.is(curRx, pose.rotation.x) &&
-      Object.is(curRy, pose.rotation.y) &&
-      Object.is(curRz, pose.rotation.z) &&
-      Object.is(curRw, pose.rotation.w)
-    ) {
-      return;
-    }
-    this.undoOps.push({
-      op: "setSorterPose",
-      buildingId,
-      end,
-      posX: curPx,
-      posY: curPy,
-      posZ: curPz,
-      rotX: curRx,
-      rotY: curRy,
-      rotZ: curRz,
-      rotW: curRw,
-    });
-    if (end === "in") {
-      this.store.posX[slot] = pose.position.x;
-      this.store.posY[slot] = pose.position.y;
-      this.store.posZ[slot] = pose.position.z;
-      sp.inRotX[sIdx] = pose.rotation.x;
-      sp.inRotY[sIdx] = pose.rotation.y;
-      sp.inRotZ[sIdx] = pose.rotation.z;
-      sp.inRotW[sIdx] = pose.rotation.w;
-    } else {
-      this.store.endPosX[slot] = pose.position.x;
-      this.store.endPosY[slot] = pose.position.y;
-      this.store.endPosZ[slot] = pose.position.z;
-      sp.outRotX[sIdx] = pose.rotation.x;
-      sp.outRotY[sIdx] = pose.rotation.y;
-      sp.outRotZ[sIdx] = pose.rotation.z;
-      sp.outRotW[sIdx] = pose.rotation.w;
-    }
-    this.dirtyGeometry = true;
   }
 
   setSplitterPriority(
@@ -1449,11 +1321,6 @@ export class EditSession {
       bottomId,
     });
     this.dirtyGeometry = true;
-  }
-
-  /** Helper returning slot count for a building item ID. */
-  slotCountForItemId(itemId: number): number {
-    return BUILDING_SPECS[itemId as BuildingItemId].slotPoses.length;
   }
 
   private captureSplitterPrioritySnapshotIfPort(

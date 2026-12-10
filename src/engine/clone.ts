@@ -1,3 +1,4 @@
+import { rebuildAddonLinks } from "../buildings/spatial-indexes.js";
 import { FactoryError, FactoryErrorCode } from "./error.js";
 import {
   type BeltAux,
@@ -8,11 +9,9 @@ import {
   EDGE_KIND,
   type EdgeKind,
   type FactoryStore,
-  indexBuildingId,
   KIND_CODE,
   recomputeBeltDerivedState,
   restoreBuildingSnapshotAtSlot,
-  setDerivedAddonBeltLink,
   slotOf,
 } from "./factory-store.js";
 
@@ -44,9 +43,11 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
     source.overflowIdToSlot !== null ? new Map(source.overflowIdToSlot) : null,
   );
   dst.nextId = source.nextId;
+  dst.nextGen = source.nextGen;
 
   if (count > 0) {
     dst.buildingId.set(source.buildingId.subarray(0, count));
+    dst.slotGen.set(source.slotGen.subarray(0, count));
     dst.kind.set(source.kind.subarray(0, count));
     dst.itemId.set(source.itemId.subarray(0, count));
     dst.variant.set(source.variant.subarray(0, count));
@@ -404,6 +405,7 @@ export function cloneFactoryStoreSelection(
 
   const dst = createFactoryStore(Math.max(64, selectedSrcSlots.length));
   dst.nextId = source.nextId;
+  dst.nextGen = source.nextGen;
 
   const srcToDst = new Int32Array(source.count).fill(-1);
   for (let dstSlot = 0; dstSlot < selectedSrcSlots.length; dstSlot += 1) {
@@ -412,7 +414,6 @@ export function cloneFactoryStoreSelection(
     srcToDst[srcSlot] = dstSlot;
     const snap = captureBuildingSnapshot(source, srcSlot);
     restoreBuildingSnapshotAtSlot(dst, snap, dstSlot);
-    indexBuildingId(dst, snap.buildingId, dstSlot);
   }
 
   for (let dstSlot = 0; dstSlot < selectedSrcSlots.length; dstSlot += 1) {
@@ -424,39 +425,6 @@ export function cloneFactoryStoreSelection(
       if (dstBottom >= 0) {
         dst.stackBottomSlot[dstSlot] = dstBottom;
         dst.stackTopSlot[dstBottom] = dstSlot;
-      }
-    }
-  }
-
-  for (let dstSlot = 0; dstSlot < selectedSrcSlots.length; dstSlot += 1) {
-    const srcSlot = selectedSrcSlots[dstSlot];
-    if (srcSlot === undefined) continue;
-    const kindCode = source.kind[srcSlot] ?? 0;
-    const srcSIdx = source.sparseIndex[srcSlot] ?? -1;
-    if (srcSIdx < 0) continue;
-
-    if (kindCode === KIND_CODE.TrafficMonitor) {
-      const targetBelt = source.monitorPool.targetBeltSlot[srcSIdx] ?? -1;
-      if (targetBelt >= 0) {
-        const dstBelt = srcToDst[targetBelt] ?? -1;
-        if (dstBelt >= 0) {
-          setDerivedAddonBeltLink(dst, dstSlot, "monitor", dstBelt);
-        }
-      }
-    } else if (kindCode === KIND_CODE.SprayCoater) {
-      const cargoBelt = source.sprayCoaterPool.cargoBeltSlot[srcSIdx] ?? -1;
-      if (cargoBelt >= 0) {
-        const dstCargo = srcToDst[cargoBelt] ?? -1;
-        if (dstCargo >= 0) {
-          setDerivedAddonBeltLink(dst, dstSlot, "cargo", dstCargo);
-        }
-      }
-      const prolifBelt = source.sprayCoaterPool.proliferatorBeltSlot[srcSIdx] ?? -1;
-      if (prolifBelt >= 0) {
-        const dstProlif = srcToDst[prolifBelt] ?? -1;
-        if (dstProlif >= 0) {
-          setDerivedAddonBeltLink(dst, dstSlot, "proliferator", dstProlif);
-        }
       }
     }
   }
@@ -494,9 +462,8 @@ export function cloneFactoryStoreSelection(
     if (priorityOut >= 0) {
       const beltSlot = ssp.portBeltSlots[srcSIdx * 4 + priorityOut] ?? -1;
       if (beltSlot < 0 || (srcToDst[beltSlot] ?? -1) < 0) {
-        const hadExistingPresets = ssp.priorityPresets[srcSIdx] !== 0;
         presets |= 1 << priorityOut;
-        if (!hadExistingPresets && presetFilter === 0) {
+        if (presetFilter === 0 && priorityFilter !== 0) {
           presetFilter = priorityFilter;
         }
         priorityOut = -1;
@@ -531,7 +498,7 @@ export function cloneFactoryStoreSelection(
     } else if (kind === EDGE_KIND.BeltToSorter) {
       preferred = fromIndex;
     }
-    connectEdgeDirect(dst, kind, dstFrom, fromIndex, dstTo, toIndex, offset, preferred);
+    connectEdgeDirect(dst, kind, dstFrom, fromIndex, dstTo, toIndex, offset, preferred, true);
   }
 
   for (const s of savedSplitterStates) {
@@ -548,6 +515,10 @@ export function cloneFactoryStoreSelection(
     if ((dst.kind[dstSlot] ?? 0) === KIND_CODE.ConveyorBelt) {
       recomputeBeltDerivedState(dst, dstSlot);
     }
+  }
+
+  if (dst.monitorPool.count > 0 || dst.sprayCoaterPool.count > 0) {
+    rebuildAddonLinks(dst);
   }
 
   return dst;

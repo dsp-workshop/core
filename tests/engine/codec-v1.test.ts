@@ -246,5 +246,99 @@ describe("DSPW v1 binary codec", () => {
     const badItem = valid.slice();
     new DataView(badItem.buffer).setUint16(56 + 2 * 4, ItemId.PlanetaryLogisticsStation, true);
     expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badItem)));
+
+    // 12. nextId = 0x80000000 (exceeds INT32_MAX)
+    const badNextId = valid.slice();
+    new DataView(badNextId.buffer).setUint32(16, 0x80000000, true);
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badNextId)));
+
+    // 13. Corrupt edge offset on BeltToBelt (must be 0)
+    const edgeStart = 56 + 2 * 59;
+    const badEdgeOffset = valid.slice();
+    new DataView(badEdgeOffset.buffer).setInt8(edgeStart + 3, 5);
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badEdgeOffset)));
+
+    // 14. Corrupt edge fromIndex on BeltToBelt (must be 0)
+    const badEdgeFromIndex = valid.slice();
+    badEdgeFromIndex[edgeStart + 1] = 2;
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badEdgeFromIndex)));
+  });
+
+  it("rejects corrupted sparse-pool records (monitor, splitter, sorter, depot) with INVALID_BYTES", () => {
+    const expectInvalidBytes = (fn: () => void) => {
+      try {
+        fn();
+        expect.unreachable("Expected FactoryError(INVALID_BYTES)");
+      } catch (err) {
+        expect(err).toBeInstanceOf(FactoryError);
+        expect((err as FactoryError).code).toBe(FactoryErrorCode.INVALID_BYTES);
+      }
+    };
+
+    // TrafficMonitor sparse corruption (targetCargoBytes > 72000, volume > 100)
+    const monStore = createFactoryStore();
+    runEdit(monStore, (d) => {
+      d.add({ itemId: ItemId.TrafficMonitor, position: { x: 0, y: 0, z: 0 } });
+    });
+    const monBytes = encodeFactoryStoreV1(monStore);
+    const monStart = 56 + 59;
+
+    const badCargo = monBytes.slice();
+    new DataView(badCargo.buffer).setInt32(monStart + 30, 72001, true);
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badCargo)));
+
+    const badVol = monBytes.slice();
+    badVol[monStart + 15] = 101;
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badVol)));
+
+    // Splitter sparse corruption (presets = 16, invalid presetFilter = 9999)
+    const spStore = createFactoryStore();
+    runEdit(spStore, (d) => {
+      d.add({ itemId: ItemId.Splitter, layout: 0, position: { x: 0, y: 0, z: 0 } });
+    });
+    const spBytes = encodeFactoryStoreV1(spStore);
+    const spStart = 56 + 59;
+
+    const badPresets = spBytes.slice();
+    badPresets[spStart + 6] = 16;
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badPresets)));
+
+    const badPresetFilter = spBytes.slice();
+    new DataView(badPresetFilter.buffer).setUint16(spStart + 8, 9999, true);
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badPresetFilter)));
+
+    // Sorter sparse corruption (zero-norm quaternion and non-zero yaw)
+    const sStore = createFactoryStore();
+    runEdit(sStore, (d) => {
+      d.add({
+        itemId: ItemId.SorterMkI,
+        input: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+        output: { position: { x: 1, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      });
+    });
+    const sBytes = encodeFactoryStoreV1(sStore);
+    const sStart = 56 + 59;
+
+    const badQuat = sBytes.slice();
+    new DataView(badQuat.buffer).setFloat32(sStart + 16, 0, true); // inRotW = 0 -> zero norm
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badQuat)));
+
+    const badSorterYaw = sBytes.slice();
+    // dense yaw offset for count=1: 56 + buildingId(4)+itemId(2)+variant(1)+pos(12)+endPos(12) = 87
+    new DataView(badSorterYaw.buffer).setFloat32(56 + 31, 90, true);
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badSorterYaw)));
+
+    // Depot sparse corruption (invalid cell filter itemId = 9999)
+    const depStore = createFactoryStore();
+    runEdit(depStore, (d) => {
+      const dep = d.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 0, z: 0 } }).id;
+      d.setDepotCellFilter(dep, 0, ItemId.IronIngot);
+    });
+    const depBytes = encodeFactoryStoreV1(depStore);
+    const depStart = 56 + 59;
+
+    const badCellFilter = depBytes.slice();
+    new DataView(badCellFilter.buffer).setUint16(depStart + 6, 9999, true);
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badCellFilter)));
   });
 });

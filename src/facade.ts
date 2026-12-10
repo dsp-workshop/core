@@ -149,6 +149,7 @@ class BaseBuildingHandle {
   #store: FactoryStore;
   #id: number;
   #kind: BuildingKind;
+  #gen: number;
   #rolledBack: boolean;
   #session: EditSession | undefined;
 
@@ -156,11 +157,13 @@ class BaseBuildingHandle {
     store: FactoryStore,
     id: number,
     kind: BuildingKind,
+    gen: number,
     session: EditSession | undefined,
   ) {
     this.#store = store;
     this.#id = id;
     this.#kind = kind;
+    this.#gen = gen;
     this.#rolledBack = false;
     this.#session = session;
     Object.freeze(this);
@@ -193,6 +196,10 @@ class BaseBuildingHandle {
     return h.#kind;
   }
 
+  static genOf(h: BaseBuildingHandle): number {
+    return h.#gen;
+  }
+
   static isRolledBack(h: BaseBuildingHandle): boolean {
     return h.#rolledBack;
   }
@@ -214,7 +221,11 @@ class BaseBuildingHandle {
   }
 
   static isRemoved(h: BaseBuildingHandle): boolean {
-    return h.#rolledBack || slotOf(h.#store, h.#id) < 0;
+    if (h.#rolledBack) {
+      return true;
+    }
+    const slot = slotOf(h.#store, h.#id);
+    return slot < 0 || (h.#store.slotGen[slot] ?? 0) !== h.#gen;
   }
 
   static requireLiveSlot(h: BaseBuildingHandle): number {
@@ -224,7 +235,14 @@ class BaseBuildingHandle {
         `Building ${h.#id} has been removed or rolled back.`,
       );
     }
-    return requireSlot(h.#store, h.#id);
+    const slot = requireSlot(h.#store, h.#id);
+    if ((h.#store.slotGen[slot] ?? 0) !== h.#gen) {
+      throw new FactoryError(
+        FactoryErrorCode.BUILDING_REMOVED,
+        `Building ${h.#id} has been removed or rolled back.`,
+      );
+    }
+    return slot;
   }
 }
 
@@ -1659,6 +1677,7 @@ type BuildingHandleCtor = new (
   store: FactoryStore,
   id: number,
   kind: BuildingKind,
+  gen: number,
   session: EditSession | undefined,
 ) => BaseBuildingHandle;
 
@@ -1717,6 +1736,8 @@ for (const proto of [
 }
 
 function getReadHandle(store: FactoryStore, buildingId: number): AnyBuilding {
+  const slot = requireSlot(store, buildingId);
+  const gen = store.slotGen[slot] ?? 0;
   let cache = READ_HANDLE_CACHE.get(store);
   if (cache === undefined) {
     cache = new Map();
@@ -1724,12 +1745,18 @@ function getReadHandle(store: FactoryStore, buildingId: number): AnyBuilding {
   }
   const existing = cache.get(buildingId);
   if (existing !== undefined) {
-    return existing;
+    const existingBase = BaseBuildingHandle.from(existing);
+    if (
+      existingBase !== undefined &&
+      BaseBuildingHandle.genOf(existingBase) === gen &&
+      !BaseBuildingHandle.isRolledBack(existingBase)
+    ) {
+      return existing;
+    }
   }
-  const slot = requireSlot(store, buildingId);
   const kind = CODE_TO_KIND[store.kind[slot] ?? 0] ?? BuildingKind.ConveyorBelt;
   const Ctor = READ_CTORS[kind];
-  const handle = new Ctor(store, buildingId, kind, undefined) as unknown as AnyBuilding;
+  const handle = new Ctor(store, buildingId, kind, gen, undefined) as unknown as AnyBuilding;
   cache.set(buildingId, handle);
   return handle;
 }
@@ -1795,13 +1822,20 @@ function createDraftWrapper(
 ): FactoryDraft {
   const store = session.store;
 
-  const getDraftHandle = (id: number, kind: BuildingKind): AnyBuildingDraft => {
+  const getDraftHandle = (id: number, kind: BuildingKind, gen: number): AnyBuildingDraft => {
     const cached = draftHandleCache.get(id);
     if (cached !== undefined) {
-      return cached;
+      const cachedBase = BaseBuildingHandle.from(cached);
+      if (
+        cachedBase !== undefined &&
+        BaseBuildingHandle.genOf(cachedBase) === gen &&
+        !BaseBuildingHandle.isRolledBack(cachedBase)
+      ) {
+        return cached;
+      }
     }
     const Ctor = DRAFT_CTORS[kind];
-    const draftHandle = new Ctor(store, id, kind, session) as unknown as AnyBuildingDraft;
+    const draftHandle = new Ctor(store, id, kind, gen, session) as unknown as AnyBuildingDraft;
     draftHandleCache.set(id, draftHandle);
     return draftHandle;
   };
@@ -1809,7 +1843,8 @@ function createDraftWrapper(
   const getDraftHandleBySlot = (slot: number): AnyBuildingDraft => {
     const id = store.buildingId[slot] ?? 0;
     const kind = CODE_TO_KIND[store.kind[slot] ?? 0] ?? BuildingKind.ConveyorBelt;
-    return getDraftHandle(id, kind);
+    const gen = store.slotGen[slot] ?? 0;
+    return getDraftHandle(id, kind, gen);
   };
 
   const draft: Record<string, unknown> = {
@@ -1839,7 +1874,7 @@ function createDraftWrapper(
         id = building;
       } else {
         const handle = requireSameStoreBuilding(building, store, true);
-        if (BaseBuildingHandle.isRolledBack(handle)) {
+        if (BaseBuildingHandle.isRemoved(handle)) {
           return false;
         }
         id = BaseBuildingHandle.idOf(handle);
@@ -2053,7 +2088,7 @@ function createDraftWrapper(
         id = building;
       } else {
         const handle = requireSameStoreBuilding(building, store, true);
-        if (BaseBuildingHandle.isRolledBack(handle)) {
+        if (BaseBuildingHandle.isRemoved(handle)) {
           return;
         }
         id = BaseBuildingHandle.idOf(handle);

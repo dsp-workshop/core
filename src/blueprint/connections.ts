@@ -169,7 +169,12 @@ function applyNonStackEdge(
   const toKind = store.kind[toSlot] ?? 0;
 
   if (fromKind === KIND_CODE.ConveyorBelt && toKind === KIND_CODE.ConveyorBelt) {
-    if (edge.fromSlot !== 0 || edge.toSlot < 1 || edge.toSlot > 3) {
+    if (
+      edge.fromSlot !== 0 ||
+      !Number.isInteger(edge.toSlot) ||
+      edge.toSlot < 1 ||
+      edge.toSlot > 3
+    ) {
       throw invalidBlueprint(
         `Invalid belt-to-belt edge slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
       );
@@ -201,7 +206,7 @@ function applyNonStackEdge(
   }
 
   if (fromKind === KIND_CODE.ConveyorBelt && toKind === KIND_CODE.Sorter) {
-    if (edge.toSlot !== 1 || edge.fromSlot < -1) {
+    if (edge.toSlot !== 1 || !Number.isInteger(edge.fromSlot) || edge.fromSlot < -1) {
       throw invalidBlueprint(
         `Invalid belt-to-sorter edge slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
       );
@@ -228,7 +233,7 @@ function applyNonStackEdge(
   }
 
   if (fromKind === KIND_CODE.Sorter && toKind === KIND_CODE.ConveyorBelt) {
-    if (edge.fromSlot !== 0 || edge.toSlot < -1) {
+    if (edge.fromSlot !== 0 || !Number.isInteger(edge.toSlot) || edge.toSlot < -1) {
       throw invalidBlueprint(
         `Invalid sorter-to-belt edge slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
       );
@@ -254,7 +259,12 @@ function applyNonStackEdge(
     return;
   }
 
-  if (hasSlots(fromKind) && toKind === KIND_CODE.Sorter && edge.toSlot === 1) {
+  if (
+    hasSlots(fromKind) &&
+    toKind === KIND_CODE.Sorter &&
+    edge.toSlot === 1 &&
+    Number.isInteger(edge.fromSlot)
+  ) {
     wrapDirectOp(() => {
       const worldSlot = computeSlotWorldGridPosition(store, fromSlot, edge.fromSlot);
       store.posX[toSlot] = worldSlot.x;
@@ -265,7 +275,12 @@ function applyNonStackEdge(
     return;
   }
 
-  if (fromKind === KIND_CODE.Sorter && hasSlots(toKind) && edge.fromSlot === 0) {
+  if (
+    fromKind === KIND_CODE.Sorter &&
+    hasSlots(toKind) &&
+    edge.fromSlot === 0 &&
+    Number.isInteger(edge.toSlot)
+  ) {
     wrapDirectOp(() => {
       const worldSlot = computeSlotWorldGridPosition(store, toSlot, edge.toSlot);
       store.endPosX[fromSlot] = worldSlot.x;
@@ -278,8 +293,15 @@ function applyNonStackEdge(
 
   const fromStride = getPortStride(fromKind);
   if (fromStride > 0 && toKind === KIND_CODE.ConveyorBelt) {
-    if (edge.fromSlot < 0 || edge.fromSlot >= fromStride) {
-      throw invalidBlueprint(`Invalid port index ${edge.fromSlot} on building ${edge.fromIdx}.`);
+    if (
+      !Number.isInteger(edge.fromSlot) ||
+      edge.fromSlot < 0 ||
+      edge.fromSlot >= fromStride ||
+      edge.toSlot !== 1
+    ) {
+      throw invalidBlueprint(
+        `Invalid port-to-belt edge slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
+      );
     }
     const distSq = vec3DistanceSq(
       toWorld(readSlotPos(store, fromSlot)),
@@ -299,8 +321,15 @@ function applyNonStackEdge(
 
   const toStride = getPortStride(toKind);
   if (fromKind === KIND_CODE.ConveyorBelt && toStride > 0) {
-    if (edge.toSlot < 0 || edge.toSlot >= toStride) {
-      throw invalidBlueprint(`Invalid port index ${edge.toSlot} on building ${edge.toIdx}.`);
+    if (
+      edge.fromSlot !== 0 ||
+      !Number.isInteger(edge.toSlot) ||
+      edge.toSlot < 0 ||
+      edge.toSlot >= toStride
+    ) {
+      throw invalidBlueprint(
+        `Invalid belt-to-port edge slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
+      );
     }
     const distSq = vec3DistanceSq(
       toWorld(readSlotPos(store, fromSlot)),
@@ -339,6 +368,8 @@ export function importConnectionsAndStacks(
     if (
       !Number.isInteger(fromIdx) ||
       !Number.isInteger(toIdx) ||
+      !Number.isInteger(fromSlot) ||
+      !Number.isInteger(toSlot) ||
       fromIdx < 0 ||
       fromIdx >= records.length ||
       toIdx < 0 ||

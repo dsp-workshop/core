@@ -116,9 +116,37 @@ function assertBlueprintRecordsMatch(
   }
 }
 
-function assertFactorySemanticsMatch(f1: Factory, f2: Factory, fixtureId: string): void {
+function assertFactorySemanticsMatch(
+  f1: Factory,
+  f2: Factory,
+  fixtureId: string,
+  requireExactPosition = false,
+): void {
   expect(f2.buildings, fixtureId).toHaveLength(f1.buildings.length);
   expect(kindHistogram(f2.buildings), fixtureId).toEqual(kindHistogram(f1.buildings));
+
+  let originShiftX: number | undefined;
+  let originShiftY: number | undefined;
+
+  const assertPosMatch = (
+    p1: { readonly x: number; readonly y: number; readonly z: number },
+    p2: { readonly x: number; readonly y: number; readonly z: number },
+    label: string,
+  ): void => {
+    if (requireExactPosition) {
+      expect(p2.x, `${label}.x`).toBe(p1.x);
+      expect(p2.y, `${label}.y`).toBe(p1.y);
+      expect(p2.z, `${label}.z`).toBe(p1.z);
+      return;
+    }
+    if (originShiftX === undefined || originShiftY === undefined) {
+      originShiftX = p1.x - p2.x;
+      originShiftY = p1.y - p2.y;
+    }
+    expect(Math.abs(p1.x - p2.x - originShiftX), `${label}.x`).toBeLessThan(2e-4);
+    expect(Math.abs(p1.y - p2.y - originShiftY), `${label}.y`).toBeLessThan(2e-4);
+    expect(Math.abs(p1.z - p2.z), `${label}.z`).toBeLessThan(1e-5);
+  };
 
   for (let i = 0; i < f1.buildings.length; i += 1) {
     const b1 = f1.buildings[i];
@@ -130,8 +158,17 @@ function assertFactorySemanticsMatch(f1: Factory, f2: Factory, fixtureId: string
     expect(b2.kind, `${fixtureId}[${i}].kind`).toBe(b1.kind);
     expect(b2.itemId, `${fixtureId}[${i}].itemId`).toBe(b1.itemId);
 
+    if (b1.kind !== BuildingKind.Sorter && b2.kind !== BuildingKind.Sorter) {
+      assertPosMatch(b1.position, b2.position, `${fixtureId}[${i}].pos`);
+      expect(wrappedAngleDelta(b2.yaw, b1.yaw), `${fixtureId}[${i}].yaw`).toBeLessThan(2e-3);
+    }
+
     if (b1.kind === BuildingKind.ConveyorBelt && b2.kind === BuildingKind.ConveyorBelt) {
+      expect(wrappedAngleDelta(b2.tilt, b1.tilt), `${fixtureId}[${i}].tilt`).toBeLessThan(2e-3);
       expect(b2.signal, `${fixtureId}[${i}].signal`).toEqual(b1.signal);
+      expect(b2.mainInputBelt?.id ?? null, `${fixtureId}[${i}].mainInputBelt`).toBe(
+        b1.mainInputBelt?.id ?? null,
+      );
       expect(b2.outputBelt?.id ?? null).toBe(b1.outputBelt?.id ?? null);
       expect(b2.inputBelts.map((x) => x.id)).toEqual(b1.inputBelts.map((x) => x.id));
       expect(b2.inputPort?.building.id ?? null).toBe(b1.inputPort?.building.id ?? null);
@@ -142,8 +179,38 @@ function assertFactorySemanticsMatch(f1: Factory, f2: Factory, fixtureId: string
       expect(b2.outputSorters.map((s) => s.id)).toEqual(b1.outputSorters.map((s) => s.id));
     } else if (b1.kind === BuildingKind.Sorter && b2.kind === BuildingKind.Sorter) {
       expect(b2.filterId).toBe(b1.filterId);
+      assertPosMatch(b1.input.position, b2.input.position, `${fixtureId}[${i}].inPos`);
+      assertPosMatch(b1.output.position, b2.output.position, `${fixtureId}[${i}].outPos`);
+      const inDot = Math.abs(
+        b1.input.rotation.x * b2.input.rotation.x +
+          b1.input.rotation.y * b2.input.rotation.y +
+          b1.input.rotation.z * b2.input.rotation.z +
+          b1.input.rotation.w * b2.input.rotation.w,
+      );
+      const outDot = Math.abs(
+        b1.output.rotation.x * b2.output.rotation.x +
+          b1.output.rotation.y * b2.output.rotation.y +
+          b1.output.rotation.z * b2.output.rotation.z +
+          b1.output.rotation.w * b2.output.rotation.w,
+      );
+      expect(inDot, `${fixtureId}[${i}].inRot`).toBeGreaterThan(1 - 1e-4);
+      expect(outDot, `${fixtureId}[${i}].outRot`).toBeGreaterThan(1 - 1e-4);
       expect(sorterEndpointIdentity(b2.input)).toBe(sorterEndpointIdentity(b1.input));
       expect(sorterEndpointIdentity(b2.output)).toBe(sorterEndpointIdentity(b1.output));
+    } else if (
+      (b1.kind === BuildingKind.TeslaTower ||
+        b1.kind === BuildingKind.WirelessPowerTower ||
+        b1.kind === BuildingKind.SatelliteSubstation) &&
+      b2.kind === b1.kind
+    ) {
+      expect(
+        b2.connectedNodes.map((n) => n.id).sort((a, b) => a - b),
+        `${fixtureId}[${i}].connectedNodes`,
+      ).toEqual(b1.connectedNodes.map((n) => n.id).sort((a, b) => a - b));
+      expect(
+        b2.coveredBuildings.map((b) => b.id).sort((a, b) => a - b),
+        `${fixtureId}[${i}].coveredBuildings`,
+      ).toEqual(b1.coveredBuildings.map((b) => b.id).sort((a, b) => a - b));
     } else if (b1.kind === BuildingKind.Splitter && b2.kind === BuildingKind.Splitter) {
       expect(b2.layout).toBe(b1.layout);
       expect(b2.priorityInput?.index ?? -1).toBe(b1.priorityInput?.index ?? -1);
@@ -263,7 +330,7 @@ describe.skipIf(!hasFixtures)("Real-game 101 blueprint fixtures regression suite
       expect(f1.buildings, sample.id).toHaveLength(bp0.buildings.length);
 
       const snapshotCopy = decodeFactory(encodeFactory(f1));
-      assertFactorySemanticsMatch(f1, snapshotCopy, `${sample.id} (snapshot)`);
+      assertFactorySemanticsMatch(f1, snapshotCopy, `${sample.id} (snapshot)`, true);
 
       const bp1 = factoryToBlueprint(f1);
       const encodedText = encodeBlueprint(bp1);

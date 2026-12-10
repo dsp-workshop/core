@@ -111,7 +111,7 @@ function readPortState(
         : kindCode === KIND_CODE.Fractionator
           ? store.fractionatorPool
           : null;
-  if (pool === null || portIndex < 0 || portIndex >= pool.stride) {
+  if (pool === null || !Number.isInteger(portIndex) || portIndex < 0 || portIndex >= pool.stride) {
     throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Port index ${portIndex} out of range.`);
   }
   const off = sIdx * pool.stride + portIndex;
@@ -146,7 +146,7 @@ function readSlotState(
           : null;
   const maxSlots =
     BUILDING_SPECS[(store.itemId[buildingSlot] ?? 0) as BuildingItemId].slotPoses.length;
-  if (pool === null || slotIndex < 0 || slotIndex >= maxSlots) {
+  if (pool === null || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= maxSlots) {
     throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Slot index ${slotIndex} out of range.`);
   }
   const off = sIdx * 12 + slotIndex;

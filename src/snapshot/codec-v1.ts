@@ -480,7 +480,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   const depotCount = view.getUint32(48, true);
   const tankCount = view.getUint32(52, true);
 
-  if (nextId < 1 || nextId > 0x80000000) {
+  if (nextId < 1 || nextId > 0x7fffffff) {
     throw invalidBytes(`Invalid nextId in snapshot header: ${nextId}.`);
   }
 
@@ -641,6 +641,9 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       if (tilt !== 0 || !Number.isNaN(beltExplicitYaw)) {
         throw invalidBytes(`Non-belt has belt-only orientation fields at slot ${slot}.`);
       }
+      if (kindCode === KIND_CODE.Sorter && yaw !== 0) {
+        throw invalidBytes(`Sorter must have yaw 0 at slot ${slot}.`);
+      }
     }
 
     const bFlags = store.flags[slot] ?? 0;
@@ -752,9 +755,11 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     }
 
     store.kind[slot] = kindCode;
+    store.slotGen[slot] = slot + 1;
     indexBuildingId(store, id, slot);
     allocDecodedSparseEntry(store, slot, kindCode);
   }
+  store.nextGen = count + 1;
 
   if (
     actualSorters !== sorterCount ||
@@ -848,6 +853,17 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
 
     if (edgeKind > 6 || fromSlot >= count || toSlot >= count) {
       throw invalidBytes("Invalid connection edge record.");
+    }
+    if (
+      (edgeKind === 0 && (fromIndex !== 0 || toIndex < 1 || toIndex > 3 || offset !== 0)) ||
+      (edgeKind === 1 && (fromIndex < 4 || fromIndex > 11 || toIndex !== 1)) ||
+      (edgeKind === 2 && (fromIndex !== 0 || toIndex < 4 || toIndex > 11)) ||
+      (edgeKind === 3 && (toIndex !== 1 || offset !== 0)) ||
+      (edgeKind === 4 && (fromIndex !== 0 || offset !== 0)) ||
+      (edgeKind === 5 && (fromIndex !== 0 || offset !== 0)) ||
+      (edgeKind === 6 && (toIndex !== 1 || offset !== 0))
+    ) {
+      throw invalidBytes("Invalid connection edge endpoint index or offset.");
     }
     try {
       const preferred =

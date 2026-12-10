@@ -61,7 +61,6 @@ interface AddonProbe {
 export interface RemovedAddonTrackInfo {
   readonly buildingId: number;
   readonly kindCode: number;
-  readonly cells: AddonCellSpan | null;
 }
 
 interface AddonSpatialState {
@@ -581,7 +580,6 @@ export function captureAddonRemovalInfo(
   return {
     buildingId: store.buildingId[slot] ?? 0,
     kindCode,
-    cells: computeCellSpanForSlot(store, slot),
   };
 }
 
