@@ -409,15 +409,21 @@ function parseNamedSpecifiers(listBody) {
  * Extracts explicit exports from a `.d.ts` file, recursively resolving relative re-exports.
  * @param {string} filePath
  * @param {Set<string>} [visited]
+ * @param {Map<string, Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>>} [memo]
  * @returns {Map<string, { isValue: boolean, isType: boolean, typeParams: ReturnType<typeof parseTypeParam>[] }>}
  */
-export function parseDtsExports(filePath, visited = new Set()) {
+export function parseDtsExports(filePath, visited = new Set(), memo = new Map()) {
   const absPath = path.resolve(filePath);
+  const memoized = memo.get(absPath);
+  if (memoized) {
+    return memoized;
+  }
   if (visited.has(absPath)) {
     return new Map();
   }
 
   visited.add(absPath);
+  let encounteredCycle = false;
   try {
     const dtsSource = fs.readFileSync(absPath, "utf8");
     const clean = stripComments(dtsSource);
@@ -439,10 +445,18 @@ export function parseDtsExports(filePath, visited = new Set()) {
     const resolvedTargetCache = new Map();
 
     const getTargetExports = (targetPath) => {
-      const cached = resolvedTargetCache.get(targetPath);
+      const resolvedTarget = path.resolve(targetPath);
+      if (visited.has(resolvedTarget)) {
+        encounteredCycle = true;
+        return new Map();
+      }
+      const cached = memo.get(resolvedTarget) ?? resolvedTargetCache.get(resolvedTarget);
       if (cached) return cached;
-      const parsed = parseDtsExports(targetPath, visited);
-      resolvedTargetCache.set(targetPath, parsed);
+      const parsed = parseDtsExports(resolvedTarget, visited, memo);
+      if (!memo.has(resolvedTarget)) {
+        encounteredCycle = true;
+      }
+      resolvedTargetCache.set(resolvedTarget, parsed);
       return parsed;
     };
 
@@ -590,6 +604,9 @@ export function parseDtsExports(filePath, visited = new Set()) {
       }
     }
 
+    if (!encounteredCycle) {
+      memo.set(absPath, exportsMap);
+    }
     return exportsMap;
   } finally {
     visited.delete(absPath);
@@ -991,6 +1008,7 @@ function main() {
         "--moduleResolution",
         "NodeNext",
         "--strict",
+        "--noUncheckedIndexedAccess",
         "--verbatimModuleSyntax",
         "--skipLibCheck",
         verifyFile,
