@@ -141,7 +141,11 @@ export interface SplitterModelSpec {
   readonly modelIndex: SplitterModelIndex;
   readonly layout: 0 | 1 | 2;
   readonly lapJoint: Vec3;
+  readonly cullingHeight: number;
   readonly portPoses: readonly PortPoseSpec[];
+  readonly colliders: readonly ColliderSpec[];
+  readonly buildColliders: readonly ColliderSpec[];
+  readonly landPoints: readonly Vec3[];
 }
 
 export const GAME_VERSION = "0.10.35.29659" as const;
@@ -450,36 +454,56 @@ export const RecipeId = freezeDeep({
   StoneBrick: 4,
   Gear: 5,
   MagneticCoil: 6,
+  WindTurbine: 7,
   TeslaTower: 8,
   ElectromagneticMatrix: 9,
+  MatrixLab: 10,
   Prism: 11,
   PlasmaExciter: 12,
   WirelessPowerTower: 13,
+  OilExtractor: 14,
+  OilRefinery: 15,
   PlasmaRefining: 16,
   EnergeticGraphite: 17,
   EnergyMatrix: 18,
   HydrogenFuelRod: 19,
   Thruster: 20,
   ReinforcedThruster: 21,
+  ChemicalPlant: 22,
   Plastic: 23,
   SulfuricAcid: 24,
   OrganicCrystal: 25,
   TitaniumCrystal: 26,
   StructureMatrix: 27,
+  CasimirCrystal: 28,
+  CasimirCrystalAdvanced: 29,
+  TitaniumGlass: 30,
   Graphene: 31,
   GrapheneAdvanced: 32,
   CarbonNanotube: 33,
   SiliconOre: 34,
   CarbonNanotubeAdvanced: 35,
+  ParticleBroadband: 36,
   CrystalSilicon: 37,
   PlaneFilter: 38,
+  MiniatureParticleCollider: 39,
   Deuterium: 40,
+  DeuteronFuelRod: 41,
   AnnihilationConstraintSphere: 42,
+  ArtificialStar: 43,
+  AntimatterFuelRod: 44,
+  AssemblingMachineMkI: 45,
+  AssemblingMachineMkII: 46,
+  AssemblingMachineMkIII: 47,
+  MiningMachine: 48,
+  WaterPump: 49,
   CircuitBoard: 50,
   Processor: 51,
   QuantumChip: 52,
   MicrocrystallineComponent: 53,
+  OrganicCrystalOriginal: 54,
   InformationMatrix: 55,
+  ArcSmelter: 56,
   Glass: 57,
   XRayCracking: 58,
   HighPuritySilicon: 59,
@@ -487,34 +511,75 @@ export const RecipeId = freezeDeep({
   DiamondAdvanced: 61,
   CrystalSiliconAdvanced: 62,
   Steel: 63,
+  ThermalPowerPlant: 64,
   TitaniumIngot: 65,
   TitaniumAlloy: 66,
+  SolarPanel: 67,
   PhotonCombiner: 68,
   PhotonCombinerAdvanced: 69,
   SolarSail: 70,
+  EMRailEjector: 71,
+  RayReceiver: 72,
+  SatelliteSubstation: 73,
   MassEnergyStorage: 74,
   UniverseMatrix: 75,
+  Accumulator: 76,
+  EnergyExchanger: 77,
   SpaceWarper: 78,
   SpaceWarperAdvanced: 79,
+  FrameMaterial: 80,
+  DysonSphereComponent: 81,
+  VerticalLaunchingSilo: 82,
+  SmallCarrierRocket: 83,
   ConveyorBeltMkI: 84,
   SorterMkI: 85,
   DepotMkI: 86,
+  Splitter: 87,
   SorterMkII: 88,
   ConveyorBeltMkII: 89,
   SorterMkIII: 90,
   DepotMkII: 91,
+  ConveyorBeltMkIII: 92,
+  PlanetaryLogisticsStation: 93,
+  LogisticsDrone: 94,
+  InterstellarLogisticsStation: 95,
+  InterstellarLogisticsVessel: 96,
+  ElectricMotor: 97,
   ElectromagneticTurbine: 98,
+  ParticleContainer: 99,
   ParticleContainerAdvanced: 100,
   GravitonLens: 101,
   GravityMatrix: 102,
+  SuperMagneticRing: 103,
   StrangeMatter: 104,
   Engine: 105,
   ProliferatorMkI: 106,
   ProliferatorMkII: 107,
   ProliferatorMkIII: 108,
+  SprayCoater: 109,
+  Fractionator: 110,
+  OrbitalCollector: 111,
   Foundation: 112,
+  MiniFusionPowerPlant: 113,
+  StorageTank: 114,
   DeuteriumFractionation: 115,
+  PlaneSmelter: 116,
+  TrafficMonitor: 117,
+  GeothermalPowerStation: 118,
+  AdvancedMiningMachine: 119,
+  AutomaticPiler: 120,
   ReformedRefinement: 121,
+  LogisticsDistributor: 122,
+  LogisticsBot: 123,
+  QuantumChemicalPlant: 124,
+  GaussTurret: 125,
+  LaserTurret: 126,
+  ImplosionCannon: 127,
+  PlasmaTurret: 128,
+  MissileTurret: 129,
+  JammerTower: 130,
+  SignalTower: 131,
+  PlanetaryShieldGenerator: 132,
   CombustibleUnit: 133,
   ExplosiveUnit: 134,
   CrystalExplosiveUnit: 135,
@@ -522,6 +587,28 @@ export const RecipeId = freezeDeep({
   TitaniumAmmoBox: 137,
   SuperalloyAmmoBox: 138,
   ShellSet: 139,
+  HighExplosiveShellSet: 140,
+  CrystalShellSet: 141,
+  PlasmaCapsule: 142,
+  AntimatterCapsule: 143,
+  MissileSet: 144,
+  SupersonicMissileSet: 145,
+  GravityMissileSet: 146,
+  Prototype: 147,
+  PrecisionDrone: 148,
+  AttackDrone: 149,
+  Corvette: 150,
+  Destroyer: 151,
+  BattlefieldAnalysisBase: 152,
+  SelfEvolutionLab: 153,
+  ReComposingAssembler: 154,
+  NegentropySmelter: 155,
+  StrangeAnnihilationFuelRod: 156,
+  SRPlasmaTurret: 157,
+  JammingCapsule: 158,
+  SuppressingCapsule: 159,
+  PileSorter: 160,
+  HoloBeacon: 161,
   DarkFogLens: 162,
 } as const);
 export type RecipeId = (typeof RecipeId)[keyof typeof RecipeId];
@@ -529,46 +616,129 @@ export type RecipeId = (typeof RecipeId)[keyof typeof RecipeId];
 export type AssemblingMachineRecipeId =
   | typeof RecipeId.Gear
   | typeof RecipeId.MagneticCoil
+  | typeof RecipeId.WindTurbine
   | typeof RecipeId.TeslaTower
+  | typeof RecipeId.MatrixLab
   | typeof RecipeId.Prism
   | typeof RecipeId.PlasmaExciter
   | typeof RecipeId.WirelessPowerTower
+  | typeof RecipeId.OilExtractor
+  | typeof RecipeId.OilRefinery
   | typeof RecipeId.HydrogenFuelRod
   | typeof RecipeId.Thruster
   | typeof RecipeId.ReinforcedThruster
+  | typeof RecipeId.ChemicalPlant
   | typeof RecipeId.TitaniumCrystal
+  | typeof RecipeId.CasimirCrystal
+  | typeof RecipeId.CasimirCrystalAdvanced
+  | typeof RecipeId.TitaniumGlass
+  | typeof RecipeId.ParticleBroadband
   | typeof RecipeId.PlaneFilter
+  | typeof RecipeId.MiniatureParticleCollider
+  | typeof RecipeId.DeuteronFuelRod
   | typeof RecipeId.AnnihilationConstraintSphere
+  | typeof RecipeId.ArtificialStar
+  | typeof RecipeId.AntimatterFuelRod
+  | typeof RecipeId.AssemblingMachineMkI
+  | typeof RecipeId.AssemblingMachineMkII
+  | typeof RecipeId.AssemblingMachineMkIII
+  | typeof RecipeId.MiningMachine
+  | typeof RecipeId.WaterPump
   | typeof RecipeId.CircuitBoard
   | typeof RecipeId.Processor
   | typeof RecipeId.QuantumChip
   | typeof RecipeId.MicrocrystallineComponent
+  | typeof RecipeId.OrganicCrystalOriginal
+  | typeof RecipeId.ArcSmelter
   | typeof RecipeId.CrystalSiliconAdvanced
+  | typeof RecipeId.ThermalPowerPlant
+  | typeof RecipeId.SolarPanel
   | typeof RecipeId.PhotonCombiner
   | typeof RecipeId.PhotonCombinerAdvanced
   | typeof RecipeId.SolarSail
+  | typeof RecipeId.EMRailEjector
+  | typeof RecipeId.RayReceiver
+  | typeof RecipeId.SatelliteSubstation
+  | typeof RecipeId.Accumulator
+  | typeof RecipeId.EnergyExchanger
   | typeof RecipeId.SpaceWarper
   | typeof RecipeId.SpaceWarperAdvanced
+  | typeof RecipeId.FrameMaterial
+  | typeof RecipeId.DysonSphereComponent
+  | typeof RecipeId.VerticalLaunchingSilo
+  | typeof RecipeId.SmallCarrierRocket
   | typeof RecipeId.ConveyorBeltMkI
   | typeof RecipeId.SorterMkI
   | typeof RecipeId.DepotMkI
+  | typeof RecipeId.Splitter
   | typeof RecipeId.SorterMkII
   | typeof RecipeId.ConveyorBeltMkII
   | typeof RecipeId.SorterMkIII
   | typeof RecipeId.DepotMkII
+  | typeof RecipeId.ConveyorBeltMkIII
+  | typeof RecipeId.PlanetaryLogisticsStation
+  | typeof RecipeId.LogisticsDrone
+  | typeof RecipeId.InterstellarLogisticsStation
+  | typeof RecipeId.InterstellarLogisticsVessel
+  | typeof RecipeId.ElectricMotor
   | typeof RecipeId.ElectromagneticTurbine
+  | typeof RecipeId.ParticleContainer
   | typeof RecipeId.ParticleContainerAdvanced
   | typeof RecipeId.GravitonLens
+  | typeof RecipeId.SuperMagneticRing
   | typeof RecipeId.Engine
   | typeof RecipeId.ProliferatorMkI
   | typeof RecipeId.ProliferatorMkII
   | typeof RecipeId.ProliferatorMkIII
+  | typeof RecipeId.SprayCoater
+  | typeof RecipeId.Fractionator
+  | typeof RecipeId.OrbitalCollector
   | typeof RecipeId.Foundation
+  | typeof RecipeId.MiniFusionPowerPlant
+  | typeof RecipeId.StorageTank
+  | typeof RecipeId.PlaneSmelter
+  | typeof RecipeId.TrafficMonitor
+  | typeof RecipeId.GeothermalPowerStation
+  | typeof RecipeId.AdvancedMiningMachine
+  | typeof RecipeId.AutomaticPiler
+  | typeof RecipeId.LogisticsDistributor
+  | typeof RecipeId.LogisticsBot
+  | typeof RecipeId.QuantumChemicalPlant
+  | typeof RecipeId.GaussTurret
+  | typeof RecipeId.LaserTurret
+  | typeof RecipeId.ImplosionCannon
+  | typeof RecipeId.PlasmaTurret
+  | typeof RecipeId.MissileTurret
+  | typeof RecipeId.JammerTower
+  | typeof RecipeId.SignalTower
+  | typeof RecipeId.PlanetaryShieldGenerator
   | typeof RecipeId.CombustibleUnit
   | typeof RecipeId.MagnumAmmoBox
   | typeof RecipeId.TitaniumAmmoBox
   | typeof RecipeId.SuperalloyAmmoBox
   | typeof RecipeId.ShellSet
+  | typeof RecipeId.HighExplosiveShellSet
+  | typeof RecipeId.CrystalShellSet
+  | typeof RecipeId.PlasmaCapsule
+  | typeof RecipeId.AntimatterCapsule
+  | typeof RecipeId.MissileSet
+  | typeof RecipeId.SupersonicMissileSet
+  | typeof RecipeId.GravityMissileSet
+  | typeof RecipeId.Prototype
+  | typeof RecipeId.PrecisionDrone
+  | typeof RecipeId.AttackDrone
+  | typeof RecipeId.Corvette
+  | typeof RecipeId.Destroyer
+  | typeof RecipeId.BattlefieldAnalysisBase
+  | typeof RecipeId.SelfEvolutionLab
+  | typeof RecipeId.ReComposingAssembler
+  | typeof RecipeId.NegentropySmelter
+  | typeof RecipeId.StrangeAnnihilationFuelRod
+  | typeof RecipeId.SRPlasmaTurret
+  | typeof RecipeId.JammingCapsule
+  | typeof RecipeId.SuppressingCapsule
+  | typeof RecipeId.PileSorter
+  | typeof RecipeId.HoloBeacon
   | typeof RecipeId.DarkFogLens;
 
 export type SmelterRecipeId =
@@ -617,10 +787,13 @@ export type LabRecipeId =
   | typeof RecipeId.GravityMatrix;
 
 export const EXTRA_PRODUCT_RECIPE_IDS: readonly RecipeId[] = freezeDeep([
-  1, 2, 3, 4, 5, 6, 8, 9, 11, 12, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 31, 32, 33, 34, 35,
-  37, 38, 42, 50, 51, 52, 53, 55, 57, 59, 60, 61, 62, 63, 65, 66, 68, 69, 70, 75, 78, 79, 84, 85,
-  86, 91, 98, 100, 101, 102, 104, 105, 106, 107, 108, 112, 115, 133, 134, 135, 136, 137, 138, 139,
-  162,
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+  29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41, 42, 43, 45, 48, 49, 50, 51, 52, 53, 54, 55, 56,
+  57, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 75, 76, 77, 78, 79, 80, 81, 82, 83,
+  84, 85, 86, 87, 91, 93, 94, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
+  112, 113, 114, 115, 117, 118, 119, 120, 122, 123, 125, 126, 127, 128, 129, 130, 132, 133, 134,
+  135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 157,
+  158, 159, 161, 162,
 ]);
 
 export const SignalIconId = freezeDeep({
@@ -1663,6 +1836,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 60,
     productive: true,
   },
+  7: {
+    id: 7,
+    symbol: "WindTurbine",
+    type: 4,
+    items: [1101, 1201, 1202],
+    itemCounts: [6, 1, 3],
+    results: [2203],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: true,
+  },
   8: {
     id: 8,
     symbol: "TeslaTower",
@@ -1681,6 +1865,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     items: [1202, 1301],
     itemCounts: [1, 1],
     results: [6001],
+    resultCounts: [1],
+    timeSpend: 180,
+    productive: true,
+  },
+  10: {
+    id: 10,
+    symbol: "MatrixLab",
+    type: 4,
+    items: [1101, 1110, 1301, 1202],
+    itemCounts: [8, 4, 4, 4],
+    results: [2901],
     resultCounts: [1],
     timeSpend: 180,
     productive: true,
@@ -1717,6 +1912,28 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     resultCounts: [1],
     timeSpend: 180,
     productive: false,
+  },
+  14: {
+    id: 14,
+    symbol: "OilExtractor",
+    type: 4,
+    items: [1103, 1108, 1301, 1401],
+    itemCounts: [12, 12, 6, 4],
+    results: [2307],
+    resultCounts: [1],
+    timeSpend: 480,
+    productive: true,
+  },
+  15: {
+    id: 15,
+    symbol: "OilRefinery",
+    type: 4,
+    items: [1103, 1108, 1301, 1401],
+    itemCounts: [10, 10, 6, 6],
+    results: [2308],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
   },
   16: {
     id: 16,
@@ -1784,6 +2001,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 360,
     productive: true,
   },
+  22: {
+    id: 22,
+    symbol: "ChemicalPlant",
+    type: 4,
+    items: [1103, 1108, 1110, 1301],
+    itemCounts: [8, 8, 8, 2],
+    results: [2309],
+    resultCounts: [1],
+    timeSpend: 300,
+    productive: true,
+  },
   23: {
     id: 23,
     symbol: "Plastic",
@@ -1837,6 +2065,39 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     results: [6003],
     resultCounts: [1],
     timeSpend: 480,
+    productive: true,
+  },
+  28: {
+    id: 28,
+    symbol: "CasimirCrystal",
+    type: 4,
+    items: [1118, 1123, 1120],
+    itemCounts: [1, 2, 12],
+    results: [1126],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: true,
+  },
+  29: {
+    id: 29,
+    symbol: "CasimirCrystalAdvanced",
+    type: 4,
+    items: [1014, 1123, 1120],
+    itemCounts: [8, 2, 12],
+    results: [1126],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: true,
+  },
+  30: {
+    id: 30,
+    symbol: "TitaniumGlass",
+    type: 4,
+    items: [1110, 1106, 1000],
+    itemCounts: [2, 2, 2],
+    results: [1119],
+    resultCounts: [2],
+    timeSpend: 300,
     productive: true,
   },
   31: {
@@ -1894,6 +2155,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 240,
     productive: true,
   },
+  36: {
+    id: 36,
+    symbol: "ParticleBroadband",
+    type: 4,
+    items: [1124, 1113, 1115],
+    itemCounts: [2, 2, 1],
+    results: [1402],
+    resultCounts: [1],
+    timeSpend: 480,
+    productive: true,
+  },
   37: {
     id: 37,
     symbol: "CrystalSilicon",
@@ -1916,6 +2188,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 720,
     productive: true,
   },
+  39: {
+    id: 39,
+    symbol: "MiniatureParticleCollider",
+    type: 4,
+    items: [1107, 1125, 1205, 1123, 1303],
+    itemCounts: [20, 20, 25, 10, 8],
+    results: [2310],
+    resultCounts: [1],
+    timeSpend: 900,
+    productive: true,
+  },
   40: {
     id: 40,
     symbol: "Deuterium",
@@ -1927,6 +2210,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 150,
     productive: false,
   },
+  41: {
+    id: 41,
+    symbol: "DeuteronFuelRod",
+    type: 4,
+    items: [1107, 1121, 1205],
+    itemCounts: [1, 20, 1],
+    results: [1802],
+    resultCounts: [2],
+    timeSpend: 720,
+    productive: true,
+  },
   42: {
     id: 42,
     symbol: "AnnihilationConstraintSphere",
@@ -1936,6 +2230,83 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     results: [1403],
     resultCounts: [1],
     timeSpend: 1200,
+    productive: true,
+  },
+  43: {
+    id: 43,
+    symbol: "ArtificialStar",
+    type: 4,
+    items: [1107, 1125, 1403, 1305],
+    itemCounts: [20, 20, 10, 10],
+    results: [2210],
+    resultCounts: [1],
+    timeSpend: 1800,
+    productive: true,
+  },
+  44: {
+    id: 44,
+    symbol: "AntimatterFuelRod",
+    type: 4,
+    items: [1122, 1120, 1403, 1107],
+    itemCounts: [12, 12, 1, 1],
+    results: [1803],
+    resultCounts: [2],
+    timeSpend: 1440,
+    productive: false,
+  },
+  45: {
+    id: 45,
+    symbol: "AssemblingMachineMkI",
+    type: 4,
+    items: [1101, 1201, 1301],
+    itemCounts: [4, 8, 4],
+    results: [2303],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
+  46: {
+    id: 46,
+    symbol: "AssemblingMachineMkII",
+    type: 4,
+    items: [2303, 1123, 1303],
+    itemCounts: [1, 8, 4],
+    results: [2304],
+    resultCounts: [1],
+    timeSpend: 180,
+    productive: false,
+  },
+  47: {
+    id: 47,
+    symbol: "AssemblingMachineMkIII",
+    type: 4,
+    items: [2304, 1402, 1305],
+    itemCounts: [1, 8, 2],
+    results: [2305],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: false,
+  },
+  48: {
+    id: 48,
+    symbol: "MiningMachine",
+    type: 4,
+    items: [1101, 1301, 1202, 1201],
+    itemCounts: [4, 2, 2, 2],
+    results: [2301],
+    resultCounts: [1],
+    timeSpend: 180,
+    productive: true,
+  },
+  49: {
+    id: 49,
+    symbol: "WaterPump",
+    type: 4,
+    items: [1101, 1108, 1203, 1301],
+    itemCounts: [8, 4, 4, 2],
+    results: [2306],
+    resultCounts: [1],
+    timeSpend: 240,
     productive: true,
   },
   50: {
@@ -1982,6 +2353,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 120,
     productive: true,
   },
+  54: {
+    id: 54,
+    symbol: "OrganicCrystalOriginal",
+    type: 4,
+    items: [1030, 1031, 1000],
+    itemCounts: [20, 30, 10],
+    results: [1117],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
+  },
   55: {
     id: 55,
     symbol: "InformationMatrix",
@@ -1991,6 +2373,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     results: [6004],
     resultCounts: [1],
     timeSpend: 600,
+    productive: true,
+  },
+  56: {
+    id: 56,
+    symbol: "ArcSmelter",
+    type: 4,
+    items: [1101, 1108, 1301, 1202],
+    itemCounts: [4, 2, 4, 2],
+    results: [2302],
+    resultCounts: [1],
+    timeSpend: 180,
     productive: true,
   },
   57: {
@@ -2070,6 +2463,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 180,
     productive: true,
   },
+  64: {
+    id: 64,
+    symbol: "ThermalPowerPlant",
+    type: 4,
+    items: [1101, 1108, 1201, 1202],
+    itemCounts: [10, 4, 4, 4],
+    results: [2204],
+    resultCounts: [1],
+    timeSpend: 300,
+    productive: true,
+  },
   65: {
     id: 65,
     symbol: "TitaniumIngot",
@@ -2090,6 +2494,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     results: [1107],
     resultCounts: [4],
     timeSpend: 720,
+    productive: true,
+  },
+  67: {
+    id: 67,
+    symbol: "SolarPanel",
+    type: 4,
+    items: [1104, 1105, 1301],
+    itemCounts: [10, 10, 5],
+    results: [2205],
+    resultCounts: [1],
+    timeSpend: 360,
     productive: true,
   },
   68: {
@@ -2125,6 +2540,39 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 240,
     productive: true,
   },
+  71: {
+    id: 71,
+    symbol: "EMRailEjector",
+    type: 4,
+    items: [1103, 1201, 1303, 1205],
+    itemCounts: [20, 20, 5, 10],
+    results: [2311],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
+  },
+  72: {
+    id: 72,
+    symbol: "RayReceiver",
+    type: 4,
+    items: [1103, 1105, 1404, 1303, 1205],
+    itemCounts: [20, 20, 10, 5, 20],
+    results: [2208],
+    resultCounts: [1],
+    timeSpend: 480,
+    productive: true,
+  },
+  73: {
+    id: 73,
+    symbol: "SatelliteSubstation",
+    type: 4,
+    items: [2202, 1205, 1125],
+    itemCounts: [1, 10, 2],
+    results: [2212],
+    resultCounts: [1],
+    timeSpend: 300,
+    productive: false,
+  },
   74: {
     id: 74,
     symbol: "MassEnergyStorage",
@@ -2143,6 +2591,28 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     items: [6001, 6002, 6003, 6004, 6005, 1122],
     itemCounts: [1, 1, 1, 1, 1, 1],
     results: [6006],
+    resultCounts: [1],
+    timeSpend: 900,
+    productive: true,
+  },
+  76: {
+    id: 76,
+    symbol: "Accumulator",
+    type: 4,
+    items: [1101, 1205, 1113],
+    itemCounts: [6, 1, 3],
+    results: [2206],
+    resultCounts: [1],
+    timeSpend: 180,
+    productive: true,
+  },
+  77: {
+    id: 77,
+    symbol: "EnergyExchanger",
+    type: 4,
+    items: [1107, 1103, 1303, 1206],
+    itemCounts: [40, 40, 40, 8],
+    results: [2209],
     resultCounts: [1],
     timeSpend: 900,
     productive: true,
@@ -2167,6 +2637,50 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     results: [1210],
     resultCounts: [8],
     timeSpend: 600,
+    productive: true,
+  },
+  80: {
+    id: 80,
+    symbol: "FrameMaterial",
+    type: 4,
+    items: [1124, 1107, 1105],
+    itemCounts: [4, 1, 1],
+    results: [1125],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
+  },
+  81: {
+    id: 81,
+    symbol: "DysonSphereComponent",
+    type: 4,
+    items: [1125, 1501, 1303],
+    itemCounts: [3, 3, 3],
+    results: [1502],
+    resultCounts: [1],
+    timeSpend: 480,
+    productive: true,
+  },
+  82: {
+    id: 82,
+    symbol: "VerticalLaunchingSilo",
+    type: 4,
+    items: [1107, 1125, 1209, 1305],
+    itemCounts: [80, 30, 20, 10],
+    results: [2312],
+    resultCounts: [1],
+    timeSpend: 1800,
+    productive: true,
+  },
+  83: {
+    id: 83,
+    symbol: "SmallCarrierRocket",
+    type: 4,
+    items: [1502, 1802, 1305],
+    itemCounts: [2, 4, 2],
+    results: [1503],
+    resultCounts: [1],
+    timeSpend: 360,
     productive: true,
   },
   84: {
@@ -2198,6 +2712,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     items: [1101, 1108],
     itemCounts: [4, 4],
     results: [2101],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
+  87: {
+    id: 87,
+    symbol: "Splitter",
+    type: 4,
+    items: [1101, 1201, 1301],
+    itemCounts: [3, 2, 1],
+    results: [2020],
     resultCounts: [1],
     timeSpend: 120,
     productive: true,
@@ -2246,6 +2771,72 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 240,
     productive: true,
   },
+  92: {
+    id: 92,
+    symbol: "ConveyorBeltMkIII",
+    type: 4,
+    items: [2002, 1205, 1123],
+    itemCounts: [3, 1, 1],
+    results: [2003],
+    resultCounts: [3],
+    timeSpend: 60,
+    productive: false,
+  },
+  93: {
+    id: 93,
+    symbol: "PlanetaryLogisticsStation",
+    type: 4,
+    items: [1103, 1106, 1303, 1206],
+    itemCounts: [40, 40, 40, 20],
+    results: [2103],
+    resultCounts: [1],
+    timeSpend: 1200,
+    productive: true,
+  },
+  94: {
+    id: 94,
+    symbol: "LogisticsDrone",
+    type: 4,
+    items: [1101, 1303, 1405],
+    itemCounts: [5, 2, 2],
+    results: [5001],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: true,
+  },
+  95: {
+    id: 95,
+    symbol: "InterstellarLogisticsStation",
+    type: 4,
+    items: [2103, 1107, 1206],
+    itemCounts: [1, 40, 20],
+    results: [2104],
+    resultCounts: [1],
+    timeSpend: 1800,
+    productive: false,
+  },
+  96: {
+    id: 96,
+    symbol: "InterstellarLogisticsVessel",
+    type: 4,
+    items: [1107, 1303, 1406],
+    itemCounts: [10, 10, 2],
+    results: [5002],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
+  },
+  97: {
+    id: 97,
+    symbol: "ElectricMotor",
+    type: 4,
+    items: [1101, 1201, 1202],
+    itemCounts: [2, 1, 1],
+    results: [1203],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
   98: {
     id: 98,
     symbol: "ElectromagneticTurbine",
@@ -2255,6 +2846,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     results: [1204],
     resultCounts: [1],
     timeSpend: 120,
+    productive: true,
+  },
+  99: {
+    id: 99,
+    symbol: "ParticleContainer",
+    type: 4,
+    items: [1204, 1104, 1123],
+    itemCounts: [2, 2, 2],
+    results: [1206],
+    resultCounts: [1],
+    timeSpend: 240,
     productive: true,
   },
   100: {
@@ -2288,6 +2890,17 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     results: [6005],
     resultCounts: [2],
     timeSpend: 1440,
+    productive: true,
+  },
+  103: {
+    id: 103,
+    symbol: "SuperMagneticRing",
+    type: 4,
+    items: [1204, 1102, 1109],
+    itemCounts: [2, 3, 1],
+    results: [1205],
+    resultCounts: [1],
+    timeSpend: 180,
     productive: true,
   },
   104: {
@@ -2345,6 +2958,39 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 120,
     productive: true,
   },
+  109: {
+    id: 109,
+    symbol: "SprayCoater",
+    type: 4,
+    items: [1103, 1401, 1301, 1302],
+    itemCounts: [4, 2, 2, 2],
+    results: [2313],
+    resultCounts: [1],
+    timeSpend: 180,
+    productive: true,
+  },
+  110: {
+    id: 110,
+    symbol: "Fractionator",
+    type: 4,
+    items: [1103, 1108, 1110, 1303],
+    itemCounts: [8, 4, 4, 1],
+    results: [2314],
+    resultCounts: [1],
+    timeSpend: 180,
+    productive: true,
+  },
+  111: {
+    id: 111,
+    symbol: "OrbitalCollector",
+    type: 4,
+    items: [2104, 1205, 1406, 2207],
+    itemCounts: [1, 50, 20, 20],
+    results: [2105],
+    resultCounts: [1],
+    timeSpend: 1800,
+    productive: false,
+  },
   112: {
     id: 112,
     symbol: "Foundation",
@@ -2354,6 +3000,28 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     results: [1131],
     resultCounts: [1],
     timeSpend: 60,
+    productive: true,
+  },
+  113: {
+    id: 113,
+    symbol: "MiniFusionPowerPlant",
+    type: 4,
+    items: [1107, 1205, 1124, 1303],
+    itemCounts: [12, 10, 8, 4],
+    results: [2211],
+    resultCounts: [1],
+    timeSpend: 600,
+    productive: true,
+  },
+  114: {
+    id: 114,
+    symbol: "StorageTank",
+    type: 4,
+    items: [1101, 1108, 1110],
+    itemCounts: [8, 4, 4],
+    results: [2106],
+    resultCounts: [1],
+    timeSpend: 120,
     productive: true,
   },
   115: {
@@ -2367,6 +3035,61 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     timeSpend: 1,
     productive: true,
   },
+  116: {
+    id: 116,
+    symbol: "PlaneSmelter",
+    type: 4,
+    items: [2302, 1125, 1304, 1016],
+    itemCounts: [1, 5, 4, 15],
+    results: [2315],
+    resultCounts: [1],
+    timeSpend: 300,
+    productive: false,
+  },
+  117: {
+    id: 117,
+    symbol: "TrafficMonitor",
+    type: 4,
+    items: [1101, 1201, 1110, 1301],
+    itemCounts: [3, 2, 1, 2],
+    results: [2030],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
+  118: {
+    id: 118,
+    symbol: "GeothermalPowerStation",
+    type: 4,
+    items: [1103, 1104, 1404, 1205],
+    itemCounts: [15, 20, 4, 1],
+    results: [2213],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
+  },
+  119: {
+    id: 119,
+    symbol: "AdvancedMiningMachine",
+    type: 4,
+    items: [1107, 1125, 1205, 1305, 1014],
+    itemCounts: [20, 10, 10, 4, 40],
+    results: [2316],
+    resultCounts: [1],
+    timeSpend: 1200,
+    productive: true,
+  },
+  120: {
+    id: 120,
+    symbol: "AutomaticPiler",
+    type: 4,
+    items: [1103, 1201, 1205, 1303],
+    itemCounts: [3, 4, 1, 2],
+    results: [2040],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: true,
+  },
   121: {
     id: 121,
     symbol: "ReformedRefinement",
@@ -2377,6 +3100,127 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     resultCounts: [3],
     timeSpend: 240,
     productive: false,
+  },
+  122: {
+    id: 122,
+    symbol: "LogisticsDistributor",
+    type: 4,
+    items: [1101, 1401, 1303],
+    itemCounts: [8, 4, 4],
+    results: [2107],
+    resultCounts: [1],
+    timeSpend: 480,
+    productive: true,
+  },
+  123: {
+    id: 123,
+    symbol: "LogisticsBot",
+    type: 4,
+    items: [1101, 1407, 1303],
+    itemCounts: [2, 1, 1],
+    results: [5003],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
+  124: {
+    id: 124,
+    symbol: "QuantumChemicalPlant",
+    type: 4,
+    items: [2309, 1119, 1127, 1305],
+    itemCounts: [1, 10, 3, 3],
+    results: [2317],
+    resultCounts: [1],
+    timeSpend: 600,
+    productive: false,
+  },
+  125: {
+    id: 125,
+    symbol: "GaussTurret",
+    type: 4,
+    items: [1101, 1201, 1301, 1202],
+    itemCounts: [8, 8, 2, 4],
+    results: [3001],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: true,
+  },
+  126: {
+    id: 126,
+    symbol: "LaserTurret",
+    type: 4,
+    items: [1103, 1401, 1301, 1404],
+    itemCounts: [9, 6, 6, 9],
+    results: [3002],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
+  },
+  127: {
+    id: 127,
+    symbol: "ImplosionCannon",
+    type: 4,
+    items: [1103, 1203, 1301, 1205],
+    itemCounts: [10, 8, 10, 2],
+    results: [3003],
+    resultCounts: [1],
+    timeSpend: 300,
+    productive: true,
+  },
+  128: {
+    id: 128,
+    symbol: "PlasmaTurret",
+    type: 4,
+    items: [1107, 1119, 1205, 1401, 1303],
+    itemCounts: [20, 10, 10, 5, 5],
+    results: [3004],
+    resultCounts: [1],
+    timeSpend: 600,
+    productive: true,
+  },
+  129: {
+    id: 129,
+    symbol: "MissileTurret",
+    type: 4,
+    items: [1103, 1203, 1301, 1407],
+    itemCounts: [8, 6, 12, 6],
+    results: [3005],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
+  },
+  130: {
+    id: 130,
+    symbol: "JammerTower",
+    type: 4,
+    items: [1104, 1401, 1112, 1303],
+    itemCounts: [12, 9, 6, 3],
+    results: [3006],
+    resultCounts: [1],
+    timeSpend: 300,
+    productive: true,
+  },
+  131: {
+    id: 131,
+    symbol: "SignalTower",
+    type: 4,
+    items: [2202, 1103, 1113],
+    itemCounts: [2, 12, 6],
+    results: [3007],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: false,
+  },
+  132: {
+    id: 132,
+    symbol: "PlanetaryShieldGenerator",
+    type: 4,
+    items: [1103, 1204, 1205, 1206],
+    itemCounts: [20, 20, 5, 5],
+    results: [3008],
+    resultCounts: [1],
+    timeSpend: 600,
+    productive: true,
   },
   133: {
     id: 133,
@@ -2453,6 +3297,248 @@ export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = freezeDeep({
     results: [1604],
     resultCounts: [1],
     timeSpend: 90,
+    productive: true,
+  },
+  140: {
+    id: 140,
+    symbol: "HighExplosiveShellSet",
+    type: 4,
+    items: [1604, 1106, 1129],
+    itemCounts: [1, 6, 2],
+    results: [1605],
+    resultCounts: [1],
+    timeSpend: 180,
+    productive: true,
+  },
+  141: {
+    id: 141,
+    symbol: "CrystalShellSet",
+    type: 4,
+    items: [1605, 1107, 1130],
+    itemCounts: [1, 3, 2],
+    results: [1606],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
+  },
+  142: {
+    id: 142,
+    symbol: "PlasmaCapsule",
+    type: 4,
+    items: [1123, 1102, 1121],
+    itemCounts: [1, 2, 10],
+    results: [1607],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
+  143: {
+    id: 143,
+    symbol: "AntimatterCapsule",
+    type: 4,
+    items: [1607, 1206, 1120, 1122],
+    itemCounts: [1, 1, 10, 10],
+    results: [1608],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
+  144: {
+    id: 144,
+    symbol: "MissileSet",
+    type: 4,
+    items: [1104, 1301, 1128, 1407],
+    itemCounts: [6, 3, 2, 1],
+    results: [1609],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
+  145: {
+    id: 145,
+    symbol: "SupersonicMissileSet",
+    type: 4,
+    items: [1609, 1303, 1129, 1405],
+    itemCounts: [2, 4, 4, 2],
+    results: [1610],
+    resultCounts: [2],
+    timeSpend: 240,
+    productive: true,
+  },
+  146: {
+    id: 146,
+    symbol: "GravityMissileSet",
+    type: 4,
+    items: [1610, 1130, 1127],
+    itemCounts: [3, 6, 3],
+    results: [1611],
+    resultCounts: [3],
+    timeSpend: 360,
+    productive: true,
+  },
+  147: {
+    id: 147,
+    symbol: "Prototype",
+    type: 4,
+    items: [1101, 1407, 1301, 1401],
+    itemCounts: [3, 1, 2, 1],
+    results: [5101],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
+  148: {
+    id: 148,
+    symbol: "PrecisionDrone",
+    type: 4,
+    items: [5101, 1204, 1301, 1404],
+    itemCounts: [1, 1, 2, 2],
+    results: [5102],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: true,
+  },
+  149: {
+    id: 149,
+    symbol: "AttackDrone",
+    type: 4,
+    items: [5101, 1204, 1303, 1206],
+    itemCounts: [1, 1, 1, 1],
+    results: [5103],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: true,
+  },
+  150: {
+    id: 150,
+    symbol: "Corvette",
+    type: 4,
+    items: [1107, 1406, 1303, 1206],
+    itemCounts: [5, 1, 2, 3],
+    results: [5111],
+    resultCounts: [1],
+    timeSpend: 300,
+    productive: true,
+  },
+  151: {
+    id: 151,
+    symbol: "Destroyer",
+    type: 4,
+    items: [1125, 1406, 1303, 1127],
+    itemCounts: [20, 4, 4, 1],
+    results: [5112],
+    resultCounts: [1],
+    timeSpend: 480,
+    productive: true,
+  },
+  152: {
+    id: 152,
+    symbol: "BattlefieldAnalysisBase",
+    type: 4,
+    items: [1103, 1301, 1302, 1407],
+    itemCounts: [12, 18, 6, 12],
+    results: [3009],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: true,
+  },
+  153: {
+    id: 153,
+    symbol: "SelfEvolutionLab",
+    type: 4,
+    items: [2901, 5202, 5201, 1305],
+    itemCounts: [1, 10, 20, 4],
+    results: [2902],
+    resultCounts: [1],
+    timeSpend: 240,
+    productive: false,
+  },
+  154: {
+    id: 154,
+    symbol: "ReComposingAssembler",
+    type: 4,
+    items: [2305, 5203, 5206, 1305],
+    itemCounts: [1, 10, 30, 4],
+    results: [2318],
+    resultCounts: [1],
+    timeSpend: 300,
+    productive: false,
+  },
+  155: {
+    id: 155,
+    symbol: "NegentropySmelter",
+    type: 4,
+    items: [2315, 5204, 5206, 1305],
+    itemCounts: [1, 10, 30, 4],
+    results: [2319],
+    resultCounts: [1],
+    timeSpend: 360,
+    productive: false,
+  },
+  156: {
+    id: 156,
+    symbol: "StrangeAnnihilationFuelRod",
+    type: 4,
+    items: [1803, 5205, 1127, 1125],
+    itemCounts: [8, 1, 2, 1],
+    results: [1804],
+    resultCounts: [1],
+    timeSpend: 1920,
+    productive: false,
+  },
+  157: {
+    id: 157,
+    symbol: "SRPlasmaTurret",
+    type: 4,
+    items: [1103, 1205, 1401, 1303],
+    itemCounts: [15, 5, 5, 5],
+    results: [3010],
+    resultCounts: [1],
+    timeSpend: 480,
+    productive: true,
+  },
+  158: {
+    id: 158,
+    symbol: "JammingCapsule",
+    type: 4,
+    items: [1204, 1401, 1120],
+    itemCounts: [1, 1, 3],
+    results: [1612],
+    resultCounts: [1],
+    timeSpend: 120,
+    productive: true,
+  },
+  159: {
+    id: 159,
+    symbol: "SuppressingCapsule",
+    type: 4,
+    items: [1612, 1205, 1119],
+    itemCounts: [2, 1, 2],
+    results: [1613],
+    resultCounts: [2],
+    timeSpend: 480,
+    productive: true,
+  },
+  160: {
+    id: 160,
+    symbol: "PileSorter",
+    type: 4,
+    items: [2013, 1205, 1303],
+    itemCounts: [2, 1, 1],
+    results: [2014],
+    resultCounts: [1],
+    timeSpend: 60,
+    productive: false,
+  },
+  161: {
+    id: 161,
+    symbol: "HoloBeacon",
+    type: 4,
+    items: [1101, 1111, 1401, 1301],
+    itemCounts: [3, 4, 2, 2],
+    results: [2401],
+    resultCounts: [1],
+    timeSpend: 240,
     productive: true,
   },
   162: {
@@ -3440,6 +4526,7 @@ export const SPLITTER_MODEL_PORTS: Readonly<Record<SplitterModelIndex, SplitterM
       modelIndex: 38,
       layout: 0,
       lapJoint: { x: 0, y: 2.6666669845581055, z: 0 },
+      cullingHeight: 2.799999952316284,
       portPoses: [
         {
           position: { x: 0, y: 0, z: 0.25 },
@@ -3461,12 +4548,71 @@ export const SPLITTER_MODEL_PORTS: Readonly<Record<SplitterModelIndex, SplitterM
           rotation: { x: 0, y: -0.7071068286895752, z: 0, w: 0.7071068286895752 },
           forward: { x: -1.0000001192092896, y: 0, z: -1.3435885648505064e-7 },
         },
+      ],
+      colliders: [
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.149999976158142, z: 0 },
+          ext: { x: 0.625, y: 1.149999976158142, z: 1.190000057220459 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.149999976158142, z: 0 },
+          ext: { x: 1.190000057220459, y: 1.149999976158142, z: 0.625 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.149999976158142, z: 0 },
+          ext: { x: 0.10000000149011612, y: 0.10000000149011612, z: 0.10000000149011612 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+        {
+          idType: 50331648,
+          pos: { x: 0, y: 1.149999976158142, z: 0 },
+          ext: { x: 1.0499999523162842, y: 1.149999976158142, z: 1.0499999523162842 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+      ],
+      buildColliders: [
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.149999976158142, z: 0 },
+          ext: { x: 0.625, y: 1.149999976158142, z: 1.190000057220459 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.149999976158142, z: 0 },
+          ext: { x: 1.190000057220459, y: 1.149999976158142, z: 0.625 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+      ],
+      landPoints: [
+        { x: 0, y: 0.09000000357627869, z: 1.2799999713897705 },
+        { x: 1.2799999713897705, y: 0.09000000357627869, z: 0 },
+        { x: 0, y: 0.09000000357627869, z: -1.2799999713897705 },
+        { x: -1.2799999713897705, y: 0.09000000357627869, z: 0 },
       ],
     },
     39: {
       modelIndex: 39,
       layout: 1,
       lapJoint: { x: 0, y: 2.6666669845581055, z: 0 },
+      cullingHeight: 3.4000000953674316,
       portPoses: [
         {
           position: { x: 0, y: 0, z: 0.25 },
@@ -3489,11 +4635,48 @@ export const SPLITTER_MODEL_PORTS: Readonly<Record<SplitterModelIndex, SplitterM
           forward: { x: 0, y: 0, z: -1 },
         },
       ],
+      colliders: [
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.2999999523162842, z: 0 },
+          ext: { x: 0.824999988079071, y: 1.2000000476837158, z: 1.190000057220459 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+        {
+          idType: 50331648,
+          pos: { x: 0, y: 1.2999999523162842, z: 0 },
+          ext: { x: 0.699999988079071, y: 1.2999999523162842, z: 1.0499999523162842 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+      ],
+      buildColliders: [
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.2999999523162842, z: 0 },
+          ext: { x: 0.824999988079071, y: 1.2000000476837158, z: 1.190000057220459 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+      ],
+      landPoints: [
+        { x: 0, y: 0.09000000357627869, z: 1.2999999523162842 },
+        { x: 0.949999988079071, y: 0.09000000357627869, z: 0.6000000238418579 },
+        { x: 0.949999988079071, y: 0.09000000357627869, z: -0.6000000238418579 },
+        { x: 0, y: 0.09000000357627869, z: -1.2999999523162842 },
+        { x: -0.949999988079071, y: 0.09000000357627869, z: -0.6000000238418579 },
+        { x: -0.949999988079071, y: 0.09000000357627869, z: 0.6000000238418579 },
+      ],
     },
     40: {
       modelIndex: 40,
       layout: 2,
       lapJoint: { x: 0, y: 2.6666669845581055, z: 0 },
+      cullingHeight: 3.4000000953674316,
       portPoses: [
         {
           position: { x: 0, y: 1.3333333730697632, z: 0.25 },
@@ -3515,6 +4698,64 @@ export const SPLITTER_MODEL_PORTS: Readonly<Record<SplitterModelIndex, SplitterM
           rotation: { x: 0, y: -0.7071068286895752, z: 0, w: 0.7071068286895752 },
           forward: { x: -1.0000001192092896, y: 0, z: -1.3435885648505064e-7 },
         },
+      ],
+      colliders: [
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.2999999523162842, z: 0 },
+          ext: { x: 0.625, y: 1.2000000476837158, z: 1.190000057220459 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.2999999523162842, z: 0 },
+          ext: { x: 1.190000057220459, y: 1.2000000476837158, z: 0.625 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.2999999523162842, z: 0 },
+          ext: { x: 0.10000000149011612, y: 0.10000000149011612, z: 0.10000000149011612 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+        {
+          idType: 50331648,
+          pos: { x: 0, y: 1.2999999523162842, z: 0 },
+          ext: { x: 1.0499999523162842, y: 1.2000000476837158, z: 1.0499999523162842 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+      ],
+      buildColliders: [
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.2999999523162842, z: 0 },
+          ext: { x: 0.625, y: 1.2000000476837158, z: 1.190000057220459 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+        {
+          idType: 587202560,
+          pos: { x: 0, y: 1.2999999523162842, z: 0 },
+          ext: { x: 1.190000057220459, y: 1.2000000476837158, z: 0.625 },
+          radius: 0,
+          q: { x: 0, y: 0, z: 0, w: 1 },
+          link: 0,
+        },
+      ],
+      landPoints: [
+        { x: 0, y: 0.09000000357627869, z: 1.2999999523162842 },
+        { x: 1.2999999523162842, y: 0.09000000357627869, z: 0 },
+        { x: 0, y: 0.09000000357627869, z: -1.2999999523162842 },
+        { x: -1.2999999523162842, y: 0.09000000357627869, z: 0 },
       ],
     },
   });

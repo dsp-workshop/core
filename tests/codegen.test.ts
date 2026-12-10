@@ -62,7 +62,7 @@ describe("generated catalog", () => {
     });
   });
 
-  it("includes all 175 items, 79 recipes with DarkFogLens, and 706 signal icons", () => {
+  it("includes all 175 items, 162 recipes with DarkFogLens and multi-ingredient recipes, and 706 signal icons", () => {
     expect(Object.keys(ItemId)).toHaveLength(175);
     expect(Object.keys(ITEMS)).toHaveLength(175);
     for (const item of Object.values(ITEMS)) {
@@ -71,10 +71,18 @@ describe("generated catalog", () => {
       expect("nameKey" in item).toBe(false);
     }
 
-    expect(Object.keys(RecipeId)).toHaveLength(79);
-    expect(Object.keys(RECIPES)).toHaveLength(79);
+    expect(Object.keys(RecipeId)).toHaveLength(162);
+    expect(Object.keys(RECIPES)).toHaveLength(162);
     expect(RecipeId.DarkFogLens).toBe(162);
+    expect(RecipeId.CasimirCrystal).toBe(28);
+    expect(RecipeId.SmallCarrierRocket).toBe(83);
+    expect(RecipeId.SuperMagneticRing).toBe(103);
+    expect(RecipeId.AssemblingMachineMkIII).toBe(47);
     const darkFogAssemblerRecipe: AssemblingMachineRecipeId = RecipeId.DarkFogLens;
+    const casimirRecipe: AssemblingMachineRecipeId = RecipeId.CasimirCrystal;
+    const rocketRecipe: AssemblingMachineRecipeId = RecipeId.SmallCarrierRocket;
+    const superMagneticRecipe: AssemblingMachineRecipeId = RecipeId.SuperMagneticRing;
+    const mk3AssemblerRecipe: AssemblingMachineRecipeId = RecipeId.AssemblingMachineMkIII;
     const smelterRecipe: SmelterRecipeId = RecipeId.IronIngot;
     const chemRecipe: ChemicalPlantRecipeId = RecipeId.Plastic;
     const refineryRecipe: OilRefineryRecipeId = RecipeId.PlasmaRefining;
@@ -82,22 +90,32 @@ describe("generated catalog", () => {
     const labRecipe: LabRecipeId = RecipeId.ElectromagneticMatrix;
     expect([
       darkFogAssemblerRecipe,
+      casimirRecipe,
+      rocketRecipe,
+      superMagneticRecipe,
+      mk3AssemblerRecipe,
       smelterRecipe,
       chemRecipe,
       refineryRecipe,
       colliderRecipe,
       labRecipe,
-    ]).toEqual([162, 1, 23, 16, 40, 9]);
+    ]).toEqual([162, 28, 83, 103, 47, 1, 23, 16, 40, 9]);
     expect(RECIPES[RecipeId.DarkFogLens].productive).toBe(true);
+    expect(RECIPES[RecipeId.CasimirCrystal].items.length).toBeGreaterThanOrEqual(3);
+    expect(RECIPES[RecipeId.SmallCarrierRocket].items.length).toBeGreaterThanOrEqual(3);
     const allRecipes = Object.values(RECIPES);
-    expect(allRecipes.filter((recipe) => recipe.type === RecipeType.Assemble)).toHaveLength(43);
+    expect(allRecipes.filter((recipe) => recipe.type === RecipeType.Assemble)).toHaveLength(126);
     expect(allRecipes.filter((recipe) => recipe.type === RecipeType.Smelt)).toHaveLength(14);
     expect(allRecipes.filter((recipe) => recipe.type === RecipeType.Chemical)).toHaveLength(9);
     expect(allRecipes.filter((recipe) => recipe.type === RecipeType.Refine)).toHaveLength(3);
     expect(allRecipes.filter((recipe) => recipe.type === RecipeType.Particle)).toHaveLength(3);
+    expect(allRecipes.filter((recipe) => recipe.type === RecipeType.Fractionate)).toHaveLength(1);
     expect(allRecipes.filter((recipe) => recipe.type === RecipeType.Research)).toHaveLength(6);
-    expect(EXTRA_PRODUCT_RECIPE_IDS).toHaveLength(71);
+    expect(EXTRA_PRODUCT_RECIPE_IDS).toHaveLength(139);
     expect(EXTRA_PRODUCT_RECIPE_IDS).toContain(RecipeId.DarkFogLens);
+    expect(EXTRA_PRODUCT_RECIPE_IDS).toContain(RecipeId.CasimirCrystal);
+    expect(EXTRA_PRODUCT_RECIPE_IDS).toContain(RecipeId.SmallCarrierRocket);
+    expect(EXTRA_PRODUCT_RECIPE_IDS).toContain(RecipeId.SuperMagneticRing);
     for (const recipe of Object.values(RECIPES)) {
       expect("gridIndex" in recipe).toBe(false);
     }
@@ -170,29 +188,43 @@ describe("generated catalog", () => {
     expect(BUILDING_SPECS[ItemId.StorageTank].portPoses).toHaveLength(4);
   });
 
-  it("defines splitter model port variants for models 38, 39, and 40", () => {
+  it("defines splitter model port variants from real alternateModels for models 38, 39, and 40", () => {
     expect(Object.keys(SPLITTER_MODEL_PORTS)).toEqual(["38", "39", "40"]);
 
-    const elevatedY = Math.fround(1.3333334);
+    const elevatedY = Math.fround(1.33333337);
     expect(SPLITTER_MODEL_PORTS[38].layout).toBe(0);
     expect(SPLITTER_MODEL_PORTS[38].lapJoint.y).toBe(Math.fround(2.666667));
+    expect(SPLITTER_MODEL_PORTS[38].cullingHeight).toBe(Math.fround(2.8));
     expect(SPLITTER_MODEL_PORTS[38].portPoses.map((p) => p.position.y)).toEqual([0, 0, 0, 0]);
+    expect(SPLITTER_MODEL_PORTS[38].colliders).toHaveLength(4);
+    expect(SPLITTER_MODEL_PORTS[38].buildColliders).toHaveLength(2);
+    expect(SPLITTER_MODEL_PORTS[38].landPoints).toHaveLength(4);
 
     expect(SPLITTER_MODEL_PORTS[39].layout).toBe(1);
+    expect(SPLITTER_MODEL_PORTS[39].lapJoint.y).toBe(Math.fround(2.666667));
+    expect(SPLITTER_MODEL_PORTS[39].cullingHeight).toBe(Math.fround(3.4));
     expect(SPLITTER_MODEL_PORTS[39].portPoses.map((p) => p.position.y)).toEqual([
       0,
       elevatedY,
       0,
       elevatedY,
     ]);
+    expect(SPLITTER_MODEL_PORTS[39].colliders).toHaveLength(2);
+    expect(SPLITTER_MODEL_PORTS[39].buildColliders).toHaveLength(1);
+    expect(SPLITTER_MODEL_PORTS[39].landPoints).toHaveLength(6);
 
     expect(SPLITTER_MODEL_PORTS[40].layout).toBe(2);
+    expect(SPLITTER_MODEL_PORTS[40].lapJoint.y).toBe(Math.fround(2.666667));
+    expect(SPLITTER_MODEL_PORTS[40].cullingHeight).toBe(Math.fround(3.4));
     expect(SPLITTER_MODEL_PORTS[40].portPoses.map((p) => p.position.y)).toEqual([
       elevatedY,
       0,
       elevatedY,
       0,
     ]);
+    expect(SPLITTER_MODEL_PORTS[40].colliders).toHaveLength(4);
+    expect(SPLITTER_MODEL_PORTS[40].buildColliders).toHaveLength(2);
+    expect(SPLITTER_MODEL_PORTS[40].landPoints).toHaveLength(4);
   });
 
   it("freezes exported catalog objects against mutation", () => {

@@ -20,46 +20,129 @@ export type AssemblingMachineItemId =
 export type AssemblingMachineRecipeId =
   | typeof RecipeId.Gear
   | typeof RecipeId.MagneticCoil
+  | typeof RecipeId.WindTurbine
   | typeof RecipeId.TeslaTower
+  | typeof RecipeId.MatrixLab
   | typeof RecipeId.Prism
   | typeof RecipeId.PlasmaExciter
   | typeof RecipeId.WirelessPowerTower
+  | typeof RecipeId.OilExtractor
+  | typeof RecipeId.OilRefinery
   | typeof RecipeId.HydrogenFuelRod
   | typeof RecipeId.Thruster
   | typeof RecipeId.ReinforcedThruster
+  | typeof RecipeId.ChemicalPlant
   | typeof RecipeId.TitaniumCrystal
+  | typeof RecipeId.CasimirCrystal
+  | typeof RecipeId.CasimirCrystalAdvanced
+  | typeof RecipeId.TitaniumGlass
+  | typeof RecipeId.ParticleBroadband
   | typeof RecipeId.PlaneFilter
+  | typeof RecipeId.MiniatureParticleCollider
+  | typeof RecipeId.DeuteronFuelRod
   | typeof RecipeId.AnnihilationConstraintSphere
+  | typeof RecipeId.ArtificialStar
+  | typeof RecipeId.AntimatterFuelRod
+  | typeof RecipeId.AssemblingMachineMkI
+  | typeof RecipeId.AssemblingMachineMkII
+  | typeof RecipeId.AssemblingMachineMkIII
+  | typeof RecipeId.MiningMachine
+  | typeof RecipeId.WaterPump
   | typeof RecipeId.CircuitBoard
   | typeof RecipeId.Processor
   | typeof RecipeId.QuantumChip
   | typeof RecipeId.MicrocrystallineComponent
+  | typeof RecipeId.OrganicCrystalOriginal
+  | typeof RecipeId.ArcSmelter
   | typeof RecipeId.CrystalSiliconAdvanced
+  | typeof RecipeId.ThermalPowerPlant
+  | typeof RecipeId.SolarPanel
   | typeof RecipeId.PhotonCombiner
   | typeof RecipeId.PhotonCombinerAdvanced
   | typeof RecipeId.SolarSail
+  | typeof RecipeId.EMRailEjector
+  | typeof RecipeId.RayReceiver
+  | typeof RecipeId.SatelliteSubstation
+  | typeof RecipeId.Accumulator
+  | typeof RecipeId.EnergyExchanger
   | typeof RecipeId.SpaceWarper
   | typeof RecipeId.SpaceWarperAdvanced
+  | typeof RecipeId.FrameMaterial
+  | typeof RecipeId.DysonSphereComponent
+  | typeof RecipeId.VerticalLaunchingSilo
+  | typeof RecipeId.SmallCarrierRocket
   | typeof RecipeId.ConveyorBeltMkI
   | typeof RecipeId.SorterMkI
   | typeof RecipeId.DepotMkI
+  | typeof RecipeId.Splitter
   | typeof RecipeId.SorterMkII
   | typeof RecipeId.ConveyorBeltMkII
   | typeof RecipeId.SorterMkIII
   | typeof RecipeId.DepotMkII
+  | typeof RecipeId.ConveyorBeltMkIII
+  | typeof RecipeId.PlanetaryLogisticsStation
+  | typeof RecipeId.LogisticsDrone
+  | typeof RecipeId.InterstellarLogisticsStation
+  | typeof RecipeId.InterstellarLogisticsVessel
+  | typeof RecipeId.ElectricMotor
   | typeof RecipeId.ElectromagneticTurbine
+  | typeof RecipeId.ParticleContainer
   | typeof RecipeId.ParticleContainerAdvanced
   | typeof RecipeId.GravitonLens
+  | typeof RecipeId.SuperMagneticRing
   | typeof RecipeId.Engine
   | typeof RecipeId.ProliferatorMkI
   | typeof RecipeId.ProliferatorMkII
   | typeof RecipeId.ProliferatorMkIII
+  | typeof RecipeId.SprayCoater
+  | typeof RecipeId.Fractionator
+  | typeof RecipeId.OrbitalCollector
   | typeof RecipeId.Foundation
+  | typeof RecipeId.MiniFusionPowerPlant
+  | typeof RecipeId.StorageTank
+  | typeof RecipeId.PlaneSmelter
+  | typeof RecipeId.TrafficMonitor
+  | typeof RecipeId.GeothermalPowerStation
+  | typeof RecipeId.AdvancedMiningMachine
+  | typeof RecipeId.AutomaticPiler
+  | typeof RecipeId.LogisticsDistributor
+  | typeof RecipeId.LogisticsBot
+  | typeof RecipeId.QuantumChemicalPlant
+  | typeof RecipeId.GaussTurret
+  | typeof RecipeId.LaserTurret
+  | typeof RecipeId.ImplosionCannon
+  | typeof RecipeId.PlasmaTurret
+  | typeof RecipeId.MissileTurret
+  | typeof RecipeId.JammerTower
+  | typeof RecipeId.SignalTower
+  | typeof RecipeId.PlanetaryShieldGenerator
   | typeof RecipeId.CombustibleUnit
   | typeof RecipeId.MagnumAmmoBox
   | typeof RecipeId.TitaniumAmmoBox
   | typeof RecipeId.SuperalloyAmmoBox
   | typeof RecipeId.ShellSet
+  | typeof RecipeId.HighExplosiveShellSet
+  | typeof RecipeId.CrystalShellSet
+  | typeof RecipeId.PlasmaCapsule
+  | typeof RecipeId.AntimatterCapsule
+  | typeof RecipeId.MissileSet
+  | typeof RecipeId.SupersonicMissileSet
+  | typeof RecipeId.GravityMissileSet
+  | typeof RecipeId.Prototype
+  | typeof RecipeId.PrecisionDrone
+  | typeof RecipeId.AttackDrone
+  | typeof RecipeId.Corvette
+  | typeof RecipeId.Destroyer
+  | typeof RecipeId.BattlefieldAnalysisBase
+  | typeof RecipeId.SelfEvolutionLab
+  | typeof RecipeId.ReComposingAssembler
+  | typeof RecipeId.NegentropySmelter
+  | typeof RecipeId.StrangeAnnihilationFuelRod
+  | typeof RecipeId.SRPlasmaTurret
+  | typeof RecipeId.JammingCapsule
+  | typeof RecipeId.SuppressingCapsule
+  | typeof RecipeId.PileSorter
+  | typeof RecipeId.HoloBeacon
   | typeof RecipeId.DarkFogLens;
 
 /** Creation options for adding an {@link AssemblingMachine} via {@link FactoryDraft.add}. */

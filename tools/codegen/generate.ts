@@ -28,6 +28,16 @@ interface RawCollider {
   link: number;
 }
 
+interface RawAlternateModel {
+  modelIndex: number;
+  portPoses: RawPose[];
+  lapJoint: RawVec3;
+  cullingHeight: number;
+  colliders: RawCollider[];
+  buildColliders: RawCollider[];
+  landPoints: RawVec3[];
+}
+
 interface RawPrefab {
   modelIndex: number;
   beltSpeed: number;
@@ -73,6 +83,7 @@ interface RawPrefab {
   colliders: RawCollider[];
   buildColliders: RawCollider[];
   landPoints: RawVec3[];
+  alternateModels?: RawAlternateModel[];
 }
 
 interface RawItem {
@@ -724,7 +735,11 @@ function generateCatalogSource(catalog: RawCatalog): string {
     "  readonly modelIndex: SplitterModelIndex;",
     "  readonly layout: 0 | 1 | 2;",
     "  readonly lapJoint: Vec3;",
+    "  readonly cullingHeight: number;",
     "  readonly portPoses: readonly PortPoseSpec[];",
+    "  readonly colliders: readonly ColliderSpec[];",
+    "  readonly buildColliders: readonly ColliderSpec[];",
+    "  readonly landPoints: readonly Vec3[];",
     "}",
     "",
     `export const GAME_VERSION = ${JSON.stringify(catalog.meta.gameVersion)} as const;`,
@@ -934,52 +949,39 @@ function generateCatalogSource(catalog: RawCatalog): string {
       splitterItem.prefab.portPoses.length === 4,
     "Splitter (2020) must have modelIndex=38, modelCount=3, and 4 portPoses.",
   );
-  const splitterBasePorts = splitterItem.prefab.portPoses;
-  const [port0, port1, port2, port3] = splitterBasePorts;
-  assert(port0 && port1 && port2 && port3, "Splitter (2020) must define 4 base portPoses.");
-  const elevatedY = 1.3333334;
-  const splitterModels: readonly {
-    modelIndex: 38 | 39 | 40;
-    layout: 0 | 1 | 2;
-    portPoses: readonly RawPose[];
-  }[] = [
-    {
-      modelIndex: 38,
-      layout: 0,
-      portPoses: splitterBasePorts,
-    },
-    {
-      modelIndex: 39,
-      layout: 1,
-      portPoses: [
-        port0,
-        { position: { x: 0, y: elevatedY, z: 0.25 }, rotation: port0.rotation },
-        port2,
-        { position: { x: 0, y: elevatedY, z: -0.25 }, rotation: port2.rotation },
-      ],
-    },
-    {
-      modelIndex: 40,
-      layout: 2,
-      portPoses: [
-        { position: { x: 0, y: elevatedY, z: 0.25 }, rotation: port0.rotation },
-        port1,
-        { position: { x: 0, y: elevatedY, z: -0.25 }, rotation: port2.rotation },
-        port3,
-      ],
-    },
+  const splitterAlternates = splitterItem.prefab.alternateModels ?? [];
+  const splitterByModelIndex = new Map<number, RawAlternateModel>();
+  for (const alt of splitterAlternates) {
+    splitterByModelIndex.set(alt.modelIndex, alt);
+  }
+  const splitterSpecs: readonly (readonly [38 | 39 | 40, 0 | 1 | 2])[] = [
+    [38, 0],
+    [39, 1],
+    [40, 2],
   ];
+  const splitterModels = splitterSpecs.map(([modelIndex, layout]) => {
+    const model = splitterByModelIndex.get(modelIndex);
+    assert(
+      model && model.portPoses.length === 4,
+      `Splitter (2020) alternateModels must include modelIndex=${modelIndex} with 4 portPoses.`,
+    );
+    return { modelIndex, layout, model };
+  });
 
   out.push(
     "export const SPLITTER_MODEL_PORTS: Readonly<Record<SplitterModelIndex, SplitterModelSpec>> =",
   );
   out.push("  freezeDeep({");
-  for (const model of splitterModels) {
-    out.push(`    ${model.modelIndex}: {`);
-    out.push(`      modelIndex: ${model.modelIndex},`);
-    out.push(`      layout: ${model.layout},`);
-    out.push(`      lapJoint: ${fmtVec3(splitterItem.prefab.lapJoint)},`);
+  for (const { modelIndex, layout, model } of splitterModels) {
+    out.push(`    ${modelIndex}: {`);
+    out.push(`      modelIndex: ${modelIndex},`);
+    out.push(`      layout: ${layout},`);
+    out.push(`      lapJoint: ${fmtVec3(model.lapJoint)},`);
+    out.push(`      cullingHeight: ${fmtNum(f32(model.cullingHeight))},`);
     out.push(...fmtPoseArray("portPoses", model.portPoses, true, "      "));
+    out.push(...fmtColliderArray("colliders", model.colliders, "      "));
+    out.push(...fmtColliderArray("buildColliders", model.buildColliders, "      "));
+    out.push(...fmtVec3Array("landPoints", model.landPoints, "      "));
     out.push("    },");
   }
   out.push("  });");
