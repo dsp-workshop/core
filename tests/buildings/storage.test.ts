@@ -2,6 +2,7 @@ import {
   BuildingKind,
   createFactory,
   decodeFactory,
+  editFactory,
   encodeFactory,
   FactoryError,
   FactoryErrorCode,
@@ -45,7 +46,7 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
     const stackIds: number[] = [];
     let upperDepotSlotPos = { x: 0, y: 0, z: 0 };
 
-    factory.edit((d) => {
+    editFactory(factory, (d) => {
       const splitter = d.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
@@ -148,7 +149,7 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
     const factory = createFactory();
     const ids: number[] = [];
 
-    factory.edit((d) => {
+    editFactory(factory, (d) => {
       for (let i = 0; i < 8; i += 1) {
         const depot = d.add({
           itemId: ItemId.DepotMkII,
@@ -186,7 +187,7 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
     let upperBeltInId = 0;
     let upperBeltOutId = 0;
 
-    factory.edit((d) => {
+    editFactory(factory, (d) => {
       for (let i = 0; i < 8; i += 1) {
         const tank = d.add({
           itemId: ItemId.StorageTank,

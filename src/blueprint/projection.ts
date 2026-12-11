@@ -5,7 +5,7 @@ import {
   BlueprintLayout,
   dateToTicks,
 } from "@dspws/blueprint";
-import { rebuildAddonLinks } from "../buildings/spatial-indexes.js";
+import { cloneFactoryStoreView } from "../engine/clone.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
   createFactoryStore,
@@ -13,6 +13,7 @@ import {
   type FactoryStore,
   isValidSignalIconId,
 } from "../engine/factory-store.js";
+import type { FactoryViewBinding } from "../engine/view.js";
 import {
   BUILDING_SPECS,
   type BuildingItemId,
@@ -281,10 +282,16 @@ function validateExportOptions(options: BlueprintExportOptions | undefined): voi
  * Projects a {@link FactoryStore} into a native DSP {@link Blueprint} structure.
  */
 export function factoryStoreToBlueprint(
-  store: FactoryStore,
+  viewOrStore: FactoryViewBinding | FactoryStore,
   options?: BlueprintExportOptions,
 ): Blueprint {
   validateExportOptions(options);
+  const store =
+    "isFiltered" in viewOrStore
+      ? viewOrStore.isFiltered
+        ? cloneFactoryStoreView(viewOrStore)
+        : viewOrStore.store
+      : viewOrStore;
 
   const count = store.count;
   const records = new Array<BlueprintBuilding>(count);
@@ -450,6 +457,5 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
   store.revision = 0;
   store.geometryRevision = 0;
   store.topologyRevision = 0;
-  rebuildAddonLinks(store);
   return store;
 }

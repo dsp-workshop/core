@@ -38,24 +38,16 @@ export interface Pose {
   readonly rotation: Quaternion;
 }
 
-/** Axis-aligned 3D bounding box in factory coordinates (`float32`). */
-export interface Box3 {
-  /** Minimum coordinate corner along each axis. */
-  readonly min: Vector3;
-  /** Maximum coordinate corner along each axis. */
-  readonly max: Vector3;
-}
-
 /** 3D cubic Bezier curve segment in factory coordinates (`float32`). */
 export interface CubicBezier3 {
-  /** Curve start point. */
-  readonly start: Vector3;
-  /** First cubic Bezier control point. */
-  readonly startControl: Vector3;
-  /** Second cubic Bezier control point. */
-  readonly endControl: Vector3;
-  /** Curve end point. */
-  readonly end: Vector3;
+  /** Start anchor point. */
+  readonly p0: Vector3;
+  /** First control point. */
+  readonly p1: Vector3;
+  /** Second control point. */
+  readonly p2: Vector3;
+  /** End anchor point. */
+  readonly p3: Vector3;
 }
 
 export { GRID_METRES, LAYER_METRES, SURFACE_RADIUS };

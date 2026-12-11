@@ -1,9 +1,5 @@
 import type { BlueprintBuilding } from "@dspws/blueprint";
-import {
-  type FactoryStore,
-  KIND_CODE,
-  recomputeBeltDerivedState,
-} from "../engine/factory-store.js";
+import { type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
 
 const GRID_RADIANS = (2 * Math.PI) / 1000;
 const POSITION_TOLERANCE = Math.fround(0.00002);
@@ -153,26 +149,6 @@ export function normalizeVerticalBeltsOnImport(store: FactoryStore): void {
       store.posY[belt] = anchorY;
       store.endPosX[belt] = anchorX;
       store.endPosY[belt] = anchorY;
-    }
-
-    for (let i = 0; i < run.length; i += 1) {
-      const belt = run[i] ?? -1;
-      recomputeBeltDerivedState(store, belt);
-    }
-    const srcB = store.sparseIndex[source] ?? -1;
-    if (srcB >= 0) {
-      const b3 = srcB * 3;
-      const inCount = store.beltPool.inBeltCount[srcB] ?? 0;
-      for (let i = 0; i < inCount; i += 1) {
-        const inBelt = store.beltPool.inBeltSlots[b3 + i] ?? -1;
-        if (inBelt >= 0) {
-          recomputeBeltDerivedState(store, inBelt);
-        }
-      }
-    }
-    const afterSink = store.beltOutSlot[sink] ?? -1;
-    if (afterSink >= 0) {
-      recomputeBeltDerivedState(store, afterSink);
     }
   }
 }

@@ -9,12 +9,17 @@ import {
   BuildingKind,
   blueprintToFactory,
   createFactory,
+  editFactory,
   type Factory,
   FactoryError,
   FactoryErrorCode,
   factoryToBlueprint,
   ItemId,
   RecipeId,
+  resolveCargoBelt,
+  resolveConnectedPowerNodes,
+  resolvePoweredBuildings,
+  resolveTargetBelt,
   SignalIconId,
   SplitterLayout,
   ToneId,
@@ -145,7 +150,7 @@ function makeSingleAreaBlueprint(buildings: BlueprintBuilding[]): Blueprint {
 
 function buildAll18KindsFactory(): Factory {
   const factory = createFactory();
-  factory.edit((d) => {
+  editFactory(factory, (d) => {
     // 1. ConveyorBelts + Signal + SprayCoater + TrafficMonitor
     const b0 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 }, yaw: 0 });
     const b1 = d.add({
@@ -418,14 +423,14 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(rBelt1.tilt).toBe(15);
     expect(rBelt0.outputBelt?.id).toBe(rBelt1.id);
     expect(rBelt1.outputBelt?.id).toBe(rBelt2.id);
-    expect(rMonitor.targetBelt?.id).toBe(rBelt0.id);
+    expect(resolveTargetBelt(rMonitor)?.id).toBe(rBelt0.id);
     expect(rMonitor.offset).toBe(-3);
     expect(rMonitor.filterId).toBe(ItemId.CopperOre);
     expect(rMonitor.comparison).toBe(TrafficMonitorComparison.GreaterThanOrEqual);
     expect(rMonitor.toneId).toBe(ToneId.Alarm2);
     expect(rMonitor.sandboxMode).toBe(TrafficMonitorSandboxMode.Recycle);
     expect(rMonitor.digitalSignalChannel).toBe(49);
-    expect(rSpray.cargoBelt?.id).toBe(rBelt1.id);
+    expect(resolveCargoBelt(rSpray)?.id).toBe(rBelt1.id);
 
     // Splitter stack, layouts, priorities, and DepotMkI stacked on Splitter
     const rSpBase = mustAt(restored.buildings, 5);
@@ -506,13 +511,14 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     const rWireless = restored.buildings.find((b) => b.kind === BuildingKind.WirelessPowerTower);
     const rSub = restored.buildings.find((b) => b.kind === BuildingKind.SatelliteSubstation);
     expect(
-      rTesla?.kind === BuildingKind.TeslaTower && rTesla.connectedNodes.length,
+      rTesla?.kind === BuildingKind.TeslaTower && resolveConnectedPowerNodes(rTesla).length,
     ).toBeGreaterThan(0);
     expect(
-      rWireless?.kind === BuildingKind.WirelessPowerTower && rWireless.coveredBuildings.length,
+      rWireless?.kind === BuildingKind.WirelessPowerTower &&
+        resolvePoweredBuildings(rWireless).length,
     ).toBeGreaterThan(0);
     expect(
-      rSub?.kind === BuildingKind.SatelliteSubstation && rSub.connectedNodes.length,
+      rSub?.kind === BuildingKind.SatelliteSubstation && resolveConnectedPowerNodes(rSub).length,
     ).toBeGreaterThan(0);
 
     // Second export matches first export across building parameters & topology
@@ -534,7 +540,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
 
   it("normalizes native vertical belt micro-slope offsets on import and re-applies taper on export", () => {
     const factory = createFactory();
-    factory.edit((d) => {
+    editFactory(factory, (d) => {
       const b0 = d.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 4, y: 6, z: 0 },
@@ -591,7 +597,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
 
   it("shifts negative area bounds cleanly and rejects oversized or invalid shifted geometry", () => {
     const shiftedFactory = createFactory();
-    shiftedFactory.edit((d) => {
+    editFactory(shiftedFactory, (d) => {
       const a = d.add({
         itemId: ItemId.ConveyorBeltMkI,
         position: { x: -10.5, y: 12.125, z: 1.75 },
@@ -610,7 +616,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
 
     // Links at high latitude (y = 120) shrink on the sphere and exceed 5.3m2 when shifted to equator
     const highLatBelt = createFactory();
-    highLatBelt.edit((d) => {
+    editFactory(highLatBelt, (d) => {
       const b0 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 120, z: 0 } });
       const b1 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 2, y: 120, z: 0 } });
       d.connect(b0, b1);
@@ -622,7 +628,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     );
 
     const highLatSorter = createFactory();
-    highLatSorter.edit((d) => {
+    editFactory(highLatSorter, (d) => {
       const belt = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 140, z: 0 } });
       const sorter = d.add({
         itemId: ItemId.SorterMkIII,
@@ -635,7 +641,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
 
     // SlotToSorter at huge origin coordinate loses float32 precision when shifted back to origin
     const farSlotSorter = createFactory();
-    farSlotSorter.edit((d) => {
+    editFactory(farSlotSorter, (d) => {
       const basePos = { x: 1_000_000, y: 0, z: 0 };
       const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: basePos, yaw: 0 });
       const sPos = slotWorldPos(ItemId.AssemblingMachineMkI, basePos, 0, 0);
@@ -653,7 +659,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
 
     // Span exceeding Int16 max (32767) keeps original coordinates with fallback (size = 1)
     const oversized = createFactory();
-    oversized.edit((d) => {
+    editFactory(oversized, (d) => {
       d.add({ itemId: ItemId.TeslaTower, position: { x: -50, y: 0, z: 0 } });
       d.add({ itemId: ItemId.TeslaTower, position: { x: 40000, y: 0, z: 0 } });
     });
@@ -828,7 +834,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
       }),
     ]);
     const factory = blueprintToFactory(bp);
-    factory.edit((d) => {
+    editFactory(factory, (d) => {
       const s = d.buildings[0];
       if (s?.kind === BuildingKind.Sorter) {
         s.itemId = ItemId.SorterMkIII;
@@ -1064,10 +1070,11 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
   it("handles large-coordinate vertical belts, direction-reversing vertical runs, and upstream belt recompute", () => {
     // 1. Large-coordinate vertical run (x = 250) with upstream horizontal belt feeding run[0]
     const big = createFactory();
-    big.edit((d) => {
+    editFactory(big, (d) => {
       const lead = d.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 249, y: 250, z: 0 },
+        yaw: 90,
       });
       const v0 = d.add({
         itemId: ItemId.ConveyorBeltMkIII,
@@ -1090,7 +1097,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     });
 
     // Inject unshifted large coords at x=250 by anchoring a second building at x=0
-    big.edit((d) => {
+    editFactory(big, (d) => {
       d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
     });
     const bigBp = factoryToBlueprint(big);
@@ -1116,7 +1123,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
 
     // 2. Direction-reversing vertical belt (z: 0 -> 1 -> 2 -> 1) round-trips cleanly onto crisp (x, y)
     const rev = createFactory();
-    rev.edit((d) => {
+    editFactory(rev, (d) => {
       const b0 = d.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 5, y: 5, z: 0 },
@@ -1156,7 +1163,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     }
   });
 
-  it("keeps addon spatial index synced on the first edit after blueprint import", () => {
+  it("resolves updated addon belt targets on the first edit after blueprint import", () => {
     const bp = makeSingleAreaBlueprint([
       makeBlueprintRecord(
         0,
@@ -1173,16 +1180,16 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     ]);
     const factory = blueprintToFactory(bp);
     const mon0 = mustAt(factory.buildings, 1);
-    expect(mon0.kind === BuildingKind.TrafficMonitor && mon0.targetBelt?.id).toBe(1);
+    expect(mon0.kind === BuildingKind.TrafficMonitor && resolveTargetBelt(mon0)?.id).toBe(1);
 
     // First post-import edit removes belt 1 and adds a new belt at the same position
     let newBeltId = 0;
-    factory.edit((d) => {
+    editFactory(factory, (d) => {
       expect(d.remove(1)).toBe(true);
       newBeltId = d.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 0, y: 0, z: 0 } }).id;
     });
     const monAfter = factory.getBuilding(2);
-    expect(monAfter?.kind === BuildingKind.TrafficMonitor && monAfter.targetBelt?.id).toBe(
+    expect(monAfter?.kind === BuildingKind.TrafficMonitor && resolveTargetBelt(monAfter)?.id).toBe(
       newBeltId,
     );
   });

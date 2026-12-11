@@ -3,7 +3,6 @@ import {
   blueprintToFactoryStore,
   factoryStoreToBlueprint,
 } from "./blueprint/projection.js";
-import { getBeltPath } from "./buildings/belt-path.js";
 import {
   connectBeltToBelt,
   connectBeltToPort,
@@ -27,15 +26,6 @@ import {
   setSplitterPriorityInput,
   setSplitterPriorityOutput,
 } from "./buildings/connections.js";
-import {
-  captureAddonRemovalInfo,
-  commitAddonIndex,
-  getConnectedPowerNodeIds,
-  getCoveredBuildingIds,
-  invalidateAddonIndex,
-  syncAddonIndexAfterAdd,
-  syncAddonIndexAfterRemove,
-} from "./buildings/spatial-indexes.js";
 import { stackBuildings, unstackBuilding } from "./buildings/stacking.js";
 import {
   readMonitorPeriodSeconds,
@@ -78,7 +68,6 @@ import type {
   AnyBuildingDraft,
   Building,
   BuildingInitOptions,
-  CanPower,
   CanStack,
   ConveyorBelt,
   ConveyorBeltSignal,
@@ -86,26 +75,26 @@ import type {
   DepotMkII,
   Factory,
   FactoryDraft,
+  FactoryView,
   HasPorts,
   HasSlots,
   Lab,
+  MergeOptions,
   Port,
   Slot,
   Sorter,
   SorterEndpoint,
   Splitter,
   SplitterLayout,
-  SprayCoater,
   StorageTank,
-  TrafficMonitor,
   TrafficMonitorComparison,
   TrafficMonitorSandboxMode,
   TrafficMonitorSoundFalloff,
   TrafficMonitorTrigger,
 } from "./contracts.js";
-import { cloneFactoryStore, cloneFactoryStoreSelection } from "./engine/clone.js";
+import { cloneFactoryStoreView } from "./engine/clone.js";
 import { createFactoryColumns } from "./engine/columns-view.js";
-import { applyPatch, type EditSession, type FactoryPatch, runEdit } from "./engine/edit-patch.js";
+import { type EditSession, runEditWithResult } from "./engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "./engine/error.js";
 import {
   type BeltAux,
@@ -121,6 +110,15 @@ import {
   SORTER_TARGET_KIND,
   slotOf,
 } from "./engine/factory-store.js";
+import { mergeIntoDraft } from "./engine/merge.js";
+import {
+  type BuildingSelector,
+  createFilteredViewBinding,
+  createRootViewBinding,
+  type FactoryViewBinding,
+  registerFactoryViewBinding,
+  requireFactoryViewBinding,
+} from "./engine/view.js";
 import {
   BUILDING_SPECS,
   type BuildingItemId,
@@ -132,9 +130,10 @@ import {
 import type { Quaternion, Vector3 } from "./math/vec3.js";
 import { decodeFactoryStoreV1, encodeFactoryStoreV1 } from "./snapshot/codec-v1.js";
 
-const FACTORY_STORE = new WeakMap<Factory, FactoryStore>();
+const ROOT_FACTORY_STORE = new WeakMap<Factory, FactoryStore>();
+const ROOT_FACTORY_VIEW = new WeakMap<Factory, FactoryViewBinding>();
 
-const READ_HANDLE_CACHE = new WeakMap<FactoryStore, Map<number, AnyBuilding>>();
+const VIEW_READ_HANDLE_CACHE = new WeakMap<FactoryViewBinding, Map<number, AnyBuilding>>();
 const READ_PORTS_CACHE = new WeakMap<BaseBuildingHandle, readonly Port[]>();
 const READ_SLOTS_CACHE = new WeakMap<BaseBuildingHandle, readonly Slot[]>();
 const READ_SORTER_ENDS_CACHE = new WeakMap<
@@ -146,6 +145,7 @@ const EMPTY_HANDLES: readonly never[] = Object.freeze([]);
 const EMPTY_SLOTS: readonly Slot[] = EMPTY_HANDLES;
 
 class BaseBuildingHandle {
+  #viewBinding: FactoryViewBinding;
   #store: FactoryStore;
   #id: number;
   #kind: BuildingKind;
@@ -154,13 +154,14 @@ class BaseBuildingHandle {
   #session: EditSession | undefined;
 
   constructor(
-    store: FactoryStore,
+    viewBinding: FactoryViewBinding,
     id: number,
     kind: BuildingKind,
     gen: number,
     session: EditSession | undefined,
   ) {
-    this.#store = store;
+    this.#viewBinding = viewBinding;
+    this.#store = viewBinding.store;
     this.#id = id;
     this.#kind = kind;
     this.#gen = gen;
@@ -182,6 +183,10 @@ class BaseBuildingHandle {
       throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a building handle.");
     }
     return handle;
+  }
+
+  static viewBindingOf(h: BaseBuildingHandle): FactoryViewBinding {
+    return h.#viewBinding;
   }
 
   static storeOf(h: BaseBuildingHandle): FactoryStore {
@@ -351,15 +356,64 @@ class SorterEndpointHandle {
   }
 }
 
-function requireFactoryStore(factory: Factory): FactoryStore {
+/** Returns internal {@link FactoryStore} for a root {@link Factory}, rejecting filtered views. */
+export function requireFactoryStore(factory: Factory): FactoryStore {
   if (factory === null || typeof factory !== "object") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a Factory instance.");
   }
-  const store = FACTORY_STORE.get(factory);
+  const store = ROOT_FACTORY_STORE.get(factory);
   if (store === undefined) {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a valid Factory instance.");
   }
   return store;
+}
+
+/** Validated live building handle metadata bound to its owning view and store. */
+export interface LiveHandleInfo {
+  readonly viewBinding: FactoryViewBinding;
+  readonly store: FactoryStore;
+  readonly slot: number;
+  readonly id: number;
+  readonly kind: BuildingKind;
+}
+
+/** Validates an incoming public building handle and extracts its live binding and slot. */
+export function requireLiveHandleInfo(
+  obj: unknown,
+  expectedKinds?: readonly BuildingKind[],
+  label = "building handle",
+): LiveHandleInfo {
+  const h = BaseBuildingHandle.from(obj);
+  if (h === undefined) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, `Expected a valid ${label}.`);
+  }
+  const slot = BaseBuildingHandle.requireLiveSlot(h);
+  const kind = BaseBuildingHandle.kindOf(h);
+  if (expectedKinds !== undefined && !expectedKinds.includes(kind)) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, `Expected ${label}, got ${kind}.`);
+  }
+  const viewBinding = BaseBuildingHandle.viewBindingOf(h);
+  if (!viewBinding.includesSlot(slot)) {
+    throw new FactoryError(
+      FactoryErrorCode.BUILDING_REMOVED,
+      `Building ${BaseBuildingHandle.idOf(h)} is not present in this FactoryView.`,
+    );
+  }
+  return {
+    viewBinding,
+    store: BaseBuildingHandle.storeOf(h),
+    slot,
+    id: BaseBuildingHandle.idOf(h),
+    kind,
+  };
+}
+
+/** Returns a cached read-only handle for `slot` scoped to `viewBinding`. */
+export function getBuildingHandleBySlot(
+  viewBinding: FactoryViewBinding,
+  slot: number,
+): AnyBuilding {
+  return getReadHandleBySlot(viewBinding, slot);
 }
 
 function requireSameStoreBuilding(
@@ -392,7 +446,7 @@ function requireSameStoreBuilding(
 function resolveEndpointOwner(h: BaseBuildingHandle): BaseBuildingHandle {
   if (BaseBuildingHandle.sessionOf(h) !== undefined) {
     return getReadHandle(
-      BaseBuildingHandle.storeOf(h),
+      BaseBuildingHandle.viewBindingOf(h),
       BaseBuildingHandle.idOf(h),
     ) as unknown as BaseBuildingHandle;
   }
@@ -424,7 +478,10 @@ function readPortBelt(thisArg: unknown, expectedDir: number): ConveyorBelt | und
   const off = sIdx * pool.stride + PortHandle.indexOf(p);
   if (pool.portDirs[off] !== expectedDir) return undefined;
   const beltSlot = pool.portBeltSlots[off] ?? -1;
-  return beltSlot >= 0 ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt) : undefined;
+  const view = BaseBuildingHandle.viewBindingOf(owner);
+  return beltSlot >= 0 && view.includesSlot(beltSlot)
+    ? (getReadHandleBySlot(view, beltSlot) as ConveyorBelt)
+    : undefined;
 }
 
 Object.defineProperties(PortHandle.prototype, {
@@ -472,7 +529,10 @@ function readSlotSorter(thisArg: unknown, expectedDir: number): Sorter | undefin
   const off = sIdx * 12 + SlotHandle.indexOf(s);
   if (pool.slotDirs[off] !== expectedDir) return undefined;
   const sorterSlot = pool.slotSorterSlots[off] ?? -1;
-  return sorterSlot >= 0 ? (getReadHandleBySlot(store, sorterSlot) as Sorter) : undefined;
+  const view = BaseBuildingHandle.viewBindingOf(owner);
+  return sorterSlot >= 0 && view.includesSlot(sorterSlot)
+    ? (getReadHandleBySlot(view, sorterSlot) as Sorter)
+    : undefined;
 }
 
 Object.defineProperties(SlotHandle.prototype, {
@@ -578,7 +638,10 @@ Object.defineProperties(SorterEndpointHandle.prototype, {
         return undefined;
       }
       const targetSlot = isIn ? (sp.inTargetSlot[sIdx] ?? -1) : (sp.outTargetSlot[sIdx] ?? -1);
-      return targetSlot >= 0 ? (getReadHandleBySlot(store, targetSlot) as ConveyorBelt) : undefined;
+      const view = BaseBuildingHandle.viewBindingOf(owner);
+      return targetSlot >= 0 && view.includesSlot(targetSlot)
+        ? (getReadHandleBySlot(view, targetSlot) as ConveyorBelt)
+        : undefined;
     },
   },
   slot: {
@@ -597,8 +660,9 @@ Object.defineProperties(SorterEndpointHandle.prototype, {
       }
       const targetSlot = isIn ? (sp.inTargetSlot[sIdx] ?? -1) : (sp.outTargetSlot[sIdx] ?? -1);
       const subIndex = isIn ? (sp.inTargetSubIndex[sIdx] ?? 0) : (sp.outTargetSubIndex[sIdx] ?? 0);
-      if (targetSlot < 0) return undefined;
-      const targetHandle = getReadHandleBySlot(store, targetSlot) as AnyBuilding & HasSlots;
+      const view = BaseBuildingHandle.viewBindingOf(owner);
+      if (targetSlot < 0 || !view.includesSlot(targetSlot)) return undefined;
+      const targetHandle = getReadHandleBySlot(view, targetSlot) as AnyBuilding & HasSlots;
       return targetHandle.slots[subIndex];
     },
   },
@@ -660,6 +724,7 @@ function mapBeltAuxSlots<T>(
 ): readonly T[] {
   const h = BaseBuildingHandle.require(thisArg);
   const store = BaseBuildingHandle.storeOf(h);
+  const view = BaseBuildingHandle.viewBindingOf(h);
   const slot = BaseBuildingHandle.requireLiveSlot(h);
   const bIdx = store.sparseIndex[slot] ?? -1;
   const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
@@ -670,11 +735,14 @@ function mapBeltAuxSlots<T>(
   if (slots.length === 0) {
     return EMPTY_HANDLES as readonly T[];
   }
-  const out = new Array<T>(slots.length);
+  const out: T[] = [];
   for (let i = 0; i < slots.length; i += 1) {
-    out[i] = getReadHandleBySlot(store, slots[i] ?? 0) as T;
+    const s = slots[i] ?? -1;
+    if (s >= 0 && view.includesSlot(s)) {
+      out.push(getReadHandleBySlot(view, s) as T);
+    }
   }
-  return Object.freeze(out);
+  return out.length === 0 ? (EMPTY_HANDLES as readonly T[]) : Object.freeze(out);
 }
 
 function readItemId(thisArg: unknown): BuildingItemId {
@@ -848,13 +916,6 @@ Object.defineProperties(ConveyorBeltReadHandle.prototype, {
       });
     },
   },
-  path: {
-    enumerable: true,
-    get(this: unknown) {
-      const h = BaseBuildingHandle.require(this);
-      return getBeltPath(BaseBuildingHandle.storeOf(h), BaseBuildingHandle.requireLiveSlot(h));
-    },
-  },
   tilt: {
     enumerable: true,
     get(this: unknown): number {
@@ -867,6 +928,7 @@ Object.defineProperties(ConveyorBeltReadHandle.prototype, {
     get(this: unknown): readonly ConveyorBelt[] {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const slot = BaseBuildingHandle.requireLiveSlot(h);
       const bIdx = store.sparseIndex[slot] ?? -1;
       if (bIdx < 0) return EMPTY_HANDLES;
@@ -876,19 +938,11 @@ Object.defineProperties(ConveyorBeltReadHandle.prototype, {
       const out: ConveyorBelt[] = [];
       for (let i = 0; i < count; i += 1) {
         const s = store.beltPool.inBeltSlots[base3 + i] ?? -1;
-        if (s >= 0) out.push(getReadHandleBySlot(store, s) as ConveyorBelt);
+        if (s >= 0 && view.includesSlot(s)) {
+          out.push(getReadHandleBySlot(view, s) as ConveyorBelt);
+        }
       }
-      return Object.freeze(out);
-    },
-  },
-  mainInputBelt: {
-    enumerable: true,
-    get(this: unknown): ConveyorBelt | undefined {
-      const h = BaseBuildingHandle.require(this);
-      const store = BaseBuildingHandle.storeOf(h);
-      const slot = BaseBuildingHandle.requireLiveSlot(h);
-      const s = store.beltMainInSlot[slot] ?? -1;
-      return s >= 0 ? (getReadHandleBySlot(store, s) as ConveyorBelt) : undefined;
+      return out.length === 0 ? EMPTY_HANDLES : Object.freeze(out);
     },
   },
   outputBelt: {
@@ -896,9 +950,12 @@ Object.defineProperties(ConveyorBeltReadHandle.prototype, {
     get(this: unknown): ConveyorBelt | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const slot = BaseBuildingHandle.requireLiveSlot(h);
       const s = store.beltOutSlot[slot] ?? -1;
-      return s >= 0 ? (getReadHandleBySlot(store, s) as ConveyorBelt) : undefined;
+      return s >= 0 && view.includesSlot(s)
+        ? (getReadHandleBySlot(view, s) as ConveyorBelt)
+        : undefined;
     },
   },
   inputPort: {
@@ -906,13 +963,14 @@ Object.defineProperties(ConveyorBeltReadHandle.prototype, {
     get(this: unknown): Port | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const slot = BaseBuildingHandle.requireLiveSlot(h);
       const bIdx = store.sparseIndex[slot] ?? -1;
       if (bIdx < 0) return undefined;
       const bSlot = store.beltPool.inPortBuildingSlot[bIdx] ?? -1;
       const pIdx = store.beltPool.inPortIndex[bIdx] ?? -1;
-      if (bSlot < 0 || pIdx < 0) return undefined;
-      return (getReadHandleBySlot(store, bSlot) as AnyBuilding & HasPorts).ports[pIdx];
+      if (bSlot < 0 || pIdx < 0 || !view.includesSlot(bSlot)) return undefined;
+      return (getReadHandleBySlot(view, bSlot) as AnyBuilding & HasPorts).ports[pIdx];
     },
   },
   outputPort: {
@@ -920,13 +978,14 @@ Object.defineProperties(ConveyorBeltReadHandle.prototype, {
     get(this: unknown): Port | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const slot = BaseBuildingHandle.requireLiveSlot(h);
       const bIdx = store.sparseIndex[slot] ?? -1;
       if (bIdx < 0) return undefined;
       const bSlot = store.beltPool.outPortBuildingSlot[bIdx] ?? -1;
       const pIdx = store.beltPool.outPortIndex[bIdx] ?? -1;
-      if (bSlot < 0 || pIdx < 0) return undefined;
-      return (getReadHandleBySlot(store, bSlot) as AnyBuilding & HasPorts).ports[pIdx];
+      if (bSlot < 0 || pIdx < 0 || !view.includesSlot(bSlot)) return undefined;
+      return (getReadHandleBySlot(view, bSlot) as AnyBuilding & HasPorts).ports[pIdx];
     },
   },
   inputSorters: {
@@ -939,24 +998,6 @@ Object.defineProperties(ConveyorBeltReadHandle.prototype, {
     enumerable: true,
     get(this: unknown): readonly Sorter[] {
       return mapBeltAuxSlots<Sorter>(this, (aux) => aux.outputSorterSlots);
-    },
-  },
-  trafficMonitors: {
-    enumerable: true,
-    get(this: unknown): readonly TrafficMonitor[] {
-      return mapBeltAuxSlots<TrafficMonitor>(this, (aux) => aux.trafficMonitorSlots);
-    },
-  },
-  cargoSprayCoaters: {
-    enumerable: true,
-    get(this: unknown): readonly SprayCoater[] {
-      return mapBeltAuxSlots<SprayCoater>(this, (aux) => aux.cargoSprayCoaterSlots);
-    },
-  },
-  proliferatorSprayCoaters: {
-    enumerable: true,
-    get(this: unknown): readonly SprayCoater[] {
-      return mapBeltAuxSlots<SprayCoater>(this, (aux) => aux.proliferatorSprayCoaterSlots);
     },
   },
 });
@@ -1081,8 +1122,11 @@ Object.defineProperties(SplitterReadHandle.prototype, {
     get(this: unknown): Splitter | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
-      return bottom >= 0 ? (getReadHandleBySlot(store, bottom) as Splitter) : undefined;
+      return bottom >= 0 && view.includesSlot(bottom)
+        ? (getReadHandleBySlot(view, bottom) as Splitter)
+        : undefined;
     },
   },
   stackTop: {
@@ -1090,8 +1134,11 @@ Object.defineProperties(SplitterReadHandle.prototype, {
     get(this: unknown): Splitter | DepotMkI | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
-      return top >= 0 ? (getReadHandleBySlot(store, top) as Splitter | DepotMkI) : undefined;
+      return top >= 0 && view.includesSlot(top)
+        ? (getReadHandleBySlot(view, top) as Splitter | DepotMkI)
+        : undefined;
     },
   },
 });
@@ -1235,50 +1282,11 @@ function buildTrafficMonitorDescriptors(isDraft: boolean): PropertyDescriptorMap
     ),
   };
 
-  if (!isDraft) {
-    map.targetBelt = {
-      enumerable: true,
-      get(this: unknown): ConveyorBelt | undefined {
-        const h = BaseBuildingHandle.require(this);
-        const store = BaseBuildingHandle.storeOf(h);
-        const slot = BaseBuildingHandle.requireLiveSlot(h);
-        const mIdx = store.sparseIndex[slot] ?? -1;
-        const beltSlot = mIdx >= 0 ? (store.monitorPool.targetBeltSlot[mIdx] ?? -1) : -1;
-        return beltSlot >= 0 ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt) : undefined;
-      },
-    };
-  }
-
   return map;
 }
 
 Object.defineProperties(TrafficMonitorReadHandle.prototype, buildTrafficMonitorDescriptors(false));
 Object.defineProperties(TrafficMonitorDraftHandle.prototype, buildTrafficMonitorDescriptors(true));
-
-Object.defineProperties(SprayCoaterReadHandle.prototype, {
-  cargoBelt: {
-    enumerable: true,
-    get(this: unknown): ConveyorBelt | undefined {
-      const h = BaseBuildingHandle.require(this);
-      const store = BaseBuildingHandle.storeOf(h);
-      const slot = BaseBuildingHandle.requireLiveSlot(h);
-      const sIdx = store.sparseIndex[slot] ?? -1;
-      const beltSlot = sIdx >= 0 ? (store.sprayCoaterPool.cargoBeltSlot[sIdx] ?? -1) : -1;
-      return beltSlot >= 0 ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt) : undefined;
-    },
-  },
-  proliferatorBelt: {
-    enumerable: true,
-    get(this: unknown): ConveyorBelt | undefined {
-      const h = BaseBuildingHandle.require(this);
-      const store = BaseBuildingHandle.storeOf(h);
-      const slot = BaseBuildingHandle.requireLiveSlot(h);
-      const sIdx = store.sparseIndex[slot] ?? -1;
-      const beltSlot = sIdx >= 0 ? (store.sprayCoaterPool.proliferatorBeltSlot[sIdx] ?? -1) : -1;
-      return beltSlot >= 0 ? (getReadHandleBySlot(store, beltSlot) as ConveyorBelt) : undefined;
-    },
-  },
-});
 
 Object.defineProperty(FractionatorReadHandle.prototype, "ports", {
   enumerable: true,
@@ -1420,8 +1428,11 @@ Object.defineProperties(LabReadHandle.prototype, {
     get(this: unknown): Lab | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
-      return bottom >= 0 ? (getReadHandleBySlot(store, bottom) as Lab) : undefined;
+      return bottom >= 0 && view.includesSlot(bottom)
+        ? (getReadHandleBySlot(view, bottom) as Lab)
+        : undefined;
     },
   },
   stackTop: {
@@ -1429,8 +1440,11 @@ Object.defineProperties(LabReadHandle.prototype, {
     get(this: unknown): Lab | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
-      return top >= 0 ? (getReadHandleBySlot(store, top) as Lab) : undefined;
+      return top >= 0 && view.includesSlot(top)
+        ? (getReadHandleBySlot(view, top) as Lab)
+        : undefined;
     },
   },
 });
@@ -1472,39 +1486,6 @@ Object.defineProperties(LabDraftHandle.prototype, {
         BaseBuildingHandle.idOf(h),
         v,
       );
-    },
-  },
-});
-
-Object.defineProperties(PowerNodeReadHandle.prototype, {
-  connectedNodes: {
-    enumerable: true,
-    get(this: unknown): readonly (AnyBuilding & CanPower)[] {
-      const h = BaseBuildingHandle.require(this);
-      const store = BaseBuildingHandle.storeOf(h);
-      const slot = BaseBuildingHandle.requireLiveSlot(h);
-      const ids = getConnectedPowerNodeIds(store, slot);
-      if (ids.length === 0) return EMPTY_HANDLES;
-      const out = new Array<AnyBuilding & CanPower>(ids.length);
-      for (let i = 0; i < ids.length; i += 1) {
-        out[i] = getReadHandle(store, ids[i] ?? 0) as AnyBuilding & CanPower;
-      }
-      return Object.freeze(out);
-    },
-  },
-  coveredBuildings: {
-    enumerable: true,
-    get(this: unknown): readonly AnyBuilding[] {
-      const h = BaseBuildingHandle.require(this);
-      const store = BaseBuildingHandle.storeOf(h);
-      const slot = BaseBuildingHandle.requireLiveSlot(h);
-      const ids = getCoveredBuildingIds(store, slot);
-      if (ids.length === 0) return EMPTY_HANDLES;
-      const out = new Array<AnyBuilding>(ids.length);
-      for (let i = 0; i < ids.length; i += 1) {
-        out[i] = getReadHandle(store, ids[i] ?? 0);
-      }
-      return Object.freeze(out);
     },
   },
 });
@@ -1554,9 +1535,10 @@ Object.defineProperties(DepotReadHandle.prototype, {
     get(this: unknown): DepotMkI | DepotMkII | Splitter | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
-      return bottom >= 0
-        ? (getReadHandleBySlot(store, bottom) as DepotMkI | DepotMkII | Splitter)
+      return bottom >= 0 && view.includesSlot(bottom)
+        ? (getReadHandleBySlot(view, bottom) as DepotMkI | DepotMkII | Splitter)
         : undefined;
     },
   },
@@ -1565,8 +1547,11 @@ Object.defineProperties(DepotReadHandle.prototype, {
     get(this: unknown): DepotMkI | DepotMkII | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
-      return top >= 0 ? (getReadHandleBySlot(store, top) as DepotMkI | DepotMkII) : undefined;
+      return top >= 0 && view.includesSlot(top)
+        ? (getReadHandleBySlot(view, top) as DepotMkI | DepotMkII)
+        : undefined;
     },
   },
 });
@@ -1639,8 +1624,11 @@ Object.defineProperties(StorageTankReadHandle.prototype, {
     get(this: unknown): StorageTank | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
-      return bottom >= 0 ? (getReadHandleBySlot(store, bottom) as StorageTank) : undefined;
+      return bottom >= 0 && view.includesSlot(bottom)
+        ? (getReadHandleBySlot(view, bottom) as StorageTank)
+        : undefined;
     },
   },
   stackTop: {
@@ -1648,8 +1636,11 @@ Object.defineProperties(StorageTankReadHandle.prototype, {
     get(this: unknown): StorageTank | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
       const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
-      return top >= 0 ? (getReadHandleBySlot(store, top) as StorageTank) : undefined;
+      return top >= 0 && view.includesSlot(top)
+        ? (getReadHandleBySlot(view, top) as StorageTank)
+        : undefined;
     },
   },
 });
@@ -1674,7 +1665,7 @@ Object.defineProperties(StorageTankDraftHandle.prototype, {
 });
 
 type BuildingHandleCtor = new (
-  store: FactoryStore,
+  viewBinding: FactoryViewBinding,
   id: number,
   kind: BuildingKind,
   gen: number,
@@ -1735,13 +1726,14 @@ for (const proto of [
   Object.freeze(proto);
 }
 
-function getReadHandle(store: FactoryStore, buildingId: number): AnyBuilding {
+function getReadHandle(viewBinding: FactoryViewBinding, buildingId: number): AnyBuilding {
+  const store = viewBinding.store;
   const slot = requireSlot(store, buildingId);
   const gen = store.slotGen[slot] ?? 0;
-  let cache = READ_HANDLE_CACHE.get(store);
+  let cache = VIEW_READ_HANDLE_CACHE.get(viewBinding);
   if (cache === undefined) {
     cache = new Map();
-    READ_HANDLE_CACHE.set(store, cache);
+    VIEW_READ_HANDLE_CACHE.set(viewBinding, cache);
   }
   const existing = cache.get(buildingId);
   if (existing !== undefined) {
@@ -1756,14 +1748,14 @@ function getReadHandle(store: FactoryStore, buildingId: number): AnyBuilding {
   }
   const kind = CODE_TO_KIND[store.kind[slot] ?? 0] ?? BuildingKind.ConveyorBelt;
   const Ctor = READ_CTORS[kind];
-  const handle = new Ctor(store, buildingId, kind, gen, undefined) as unknown as AnyBuilding;
+  const handle = new Ctor(viewBinding, buildingId, kind, gen, undefined) as unknown as AnyBuilding;
   cache.set(buildingId, handle);
   return handle;
 }
 
-function getReadHandleBySlot(store: FactoryStore, slot: number): AnyBuilding {
-  const id = store.buildingId[slot] ?? 0;
-  return getReadHandle(store, id);
+function getReadHandleBySlot(viewBinding: FactoryViewBinding, slot: number): AnyBuilding {
+  const id = viewBinding.store.buildingId[slot] ?? 0;
+  return getReadHandle(viewBinding, id);
 }
 
 function requireEndpointMeta(
@@ -1816,6 +1808,7 @@ function requireEndpointMeta(
 }
 
 function createDraftWrapper(
+  viewBinding: FactoryViewBinding,
   session: EditSession,
   addedIds: number[],
   draftHandleCache: Map<number, AnyBuildingDraft>,
@@ -1835,7 +1828,13 @@ function createDraftWrapper(
       }
     }
     const Ctor = DRAFT_CTORS[kind];
-    const draftHandle = new Ctor(store, id, kind, gen, session) as unknown as AnyBuildingDraft;
+    const draftHandle = new Ctor(
+      viewBinding,
+      id,
+      kind,
+      gen,
+      session,
+    ) as unknown as AnyBuildingDraft;
     draftHandleCache.set(id, draftHandle);
     return draftHandle;
   };
@@ -1857,7 +1856,6 @@ function createDraftWrapper(
       session.assertOpen();
       const result = session.add(options);
       addedIds.push(result.id);
-      syncAddonIndexAfterAdd(session, result.slot);
       return getDraftHandleBySlot(result.slot);
     },
 
@@ -1883,12 +1881,7 @@ function createDraftWrapper(
       if (slot < 0) {
         return false;
       }
-      const removalInfo = captureAddonRemovalInfo(store, slot);
-      const removed = session.remove(id);
-      if (removed) {
-        syncAddonIndexAfterRemove(session, removalInfo);
-      }
-      return removed;
+      return session.remove(id);
     },
 
     connect(a: unknown, b: unknown, offset = 0): void {
@@ -2125,6 +2118,22 @@ function createDraftWrapper(
       }
       unstackBuilding(session, BaseBuildingHandle.idOf(handle));
     },
+
+    merge(source: FactoryView, options?: MergeOptions): ReadonlyMap<number, AnyBuildingDraft> {
+      session.assertOpen();
+      const sourceBinding = requireFactoryViewBinding(source, "source");
+      const entries = mergeIntoDraft(session, sourceBinding, options);
+      const mapped = new Map<number, AnyBuildingDraft>();
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
+        addedIds.push(entry.targetId);
+        const slot = slotOf(store, entry.targetId);
+        if (slot >= 0) {
+          mapped.set(entry.sourceId, getDraftHandleBySlot(slot));
+        }
+      }
+      return mapped;
+    },
   };
 
   Object.defineProperty(draft, "buildings", {
@@ -2142,134 +2151,63 @@ function createDraftWrapper(
   return draft as unknown as FactoryDraft;
 }
 
+function attachViewMembers(obj: Record<string, unknown>, binding: FactoryViewBinding): void {
+  const store = binding.store;
+  obj.getBuilding = function getBuilding(id: number): AnyBuilding | undefined {
+    const slot = slotOf(store, id);
+    if (slot < 0 || !binding.includesSlot(slot)) {
+      return undefined;
+    }
+    return getReadHandleBySlot(binding, slot);
+  };
+
+  Object.defineProperty(obj, "buildings", {
+    enumerable: true,
+    get: (): readonly AnyBuilding[] => {
+      if (!binding.isFiltered) {
+        const list: AnyBuilding[] = new Array(store.count);
+        for (let i = 0; i < store.count; i += 1) {
+          list[i] = getReadHandleBySlot(binding, i);
+        }
+        return Object.freeze(list);
+      }
+      const slots = binding.collectSlots();
+      const list: AnyBuilding[] = new Array(slots.length);
+      for (let i = 0; i < slots.length; i += 1) {
+        list[i] = getReadHandleBySlot(binding, slots[i]!);
+      }
+      return Object.freeze(list);
+    },
+  });
+}
+
+function wrapFactoryViewBinding(binding: FactoryViewBinding): FactoryView {
+  const viewObj: Record<string, unknown> = {};
+  attachViewMembers(viewObj, binding);
+  Object.freeze(viewObj);
+  const typedView = viewObj as unknown as FactoryView;
+  registerFactoryViewBinding(typedView, binding);
+  return typedView;
+}
+
 /** Wraps an internal {@link FactoryStore} inside a strictly read-only {@link Factory} handle. */
 export function wrapFactoryStore(store: FactoryStore): Factory {
   const columns = createFactoryColumns(store);
   Object.freeze(columns);
+  const rootBinding = createRootViewBinding(store);
 
-  const factoryObj: Record<string, unknown> = {
-    getBuilding(id: number): AnyBuilding | undefined {
-      const slot = slotOf(store, id);
-      return slot >= 0 ? getReadHandleBySlot(store, slot) : undefined;
-    },
-
-    edit(fn: (draft: FactoryDraft) => void): FactoryPatch | undefined {
-      if (typeof fn !== "function") {
-        throw new FactoryError(
-          FactoryErrorCode.INVALID_ARGUMENT,
-          "Edit callback must be a function.",
-        );
-      }
-      const addedIds: number[] = [];
-      const draftHandleCache = new Map<number, AnyBuildingDraft>();
-      let removedIds: readonly number[] = [];
-      try {
-        const patch = runEdit(store, (session) => {
-          removedIds = session.removedIds;
-          const draft = createDraftWrapper(session, addedIds, draftHandleCache);
-          fn(draft);
-        });
-        commitAddonIndex(store);
-        if (removedIds.length > 0) {
-          const readCache = READ_HANDLE_CACHE.get(store);
-          if (readCache !== undefined) {
-            for (let i = 0; i < removedIds.length; i += 1) {
-              const id = removedIds[i];
-              if (id !== undefined && slotOf(store, id) < 0) {
-                readCache.delete(id);
-              }
-            }
-          }
-        }
-        return patch;
-      } catch (error) {
-        invalidateAddonIndex(store);
-        const readCache = READ_HANDLE_CACHE.get(store);
-        for (let i = 0; i < addedIds.length; i += 1) {
-          const addedId = addedIds[i];
-          if (addedId === undefined) continue;
-          const draftHandle = draftHandleCache.get(addedId);
-          if (draftHandle !== undefined) {
-            const h = BaseBuildingHandle.from(draftHandle);
-            if (h !== undefined) {
-              BaseBuildingHandle.markRolledBack(h);
-            }
-          }
-          const readHandle = readCache?.get(addedId);
-          if (readHandle !== undefined) {
-            const rh = BaseBuildingHandle.from(readHandle);
-            if (rh !== undefined) {
-              BaseBuildingHandle.markRolledBack(rh);
-            }
-            readCache?.delete(addedId);
-          }
-        }
-        throw error;
-      }
-    },
-
-    apply(patch: FactoryPatch): FactoryPatch {
-      const removedIds: number[] = [];
-      const inverse = applyPatch(store, patch, removedIds);
-      invalidateAddonIndex(store);
-      if (removedIds.length > 0) {
-        const readCache = READ_HANDLE_CACHE.get(store);
-        if (readCache !== undefined) {
-          for (let i = 0; i < removedIds.length; i += 1) {
-            const id = removedIds[i];
-            if (id !== undefined && slotOf(store, id) < 0) {
-              readCache.delete(id);
-            }
-          }
-        }
-      }
-      return inverse;
-    },
-
-    clone(selection?: readonly (Building | number)[]): Factory {
-      if (selection === undefined) {
-        return wrapFactoryStore(cloneFactoryStore(store));
-      }
-      if (!Array.isArray(selection)) {
-        throw new FactoryError(
-          FactoryErrorCode.INVALID_ARGUMENT,
-          "Clone selection must be an array of building handles or IDs.",
-        );
-      }
-      const ids: number[] = new Array(selection.length);
-      for (let i = 0; i < selection.length; i += 1) {
-        const entry = selection[i];
-        if (typeof entry === "number") {
-          ids[i] = entry;
-        } else {
-          const handle = requireSameStoreBuilding(entry, store);
-          ids[i] = BaseBuildingHandle.idOf(handle);
-        }
-      }
-      return wrapFactoryStore(cloneFactoryStoreSelection(store, ids));
-    },
-  };
-
-  Object.defineProperties(factoryObj, {
-    columns: {
-      enumerable: true,
-      get: () => columns,
-    },
-    buildings: {
-      enumerable: true,
-      get: (): readonly AnyBuilding[] => {
-        const list: AnyBuilding[] = new Array(store.count);
-        for (let i = 0; i < store.count; i += 1) {
-          list[i] = getReadHandleBySlot(store, i);
-        }
-        return Object.freeze(list);
-      },
-    },
+  const factoryObj: Record<string, unknown> = {};
+  attachViewMembers(factoryObj, rootBinding);
+  Object.defineProperty(factoryObj, "columns", {
+    enumerable: true,
+    get: () => columns,
   });
 
   Object.freeze(factoryObj);
   const typedFactory = factoryObj as unknown as Factory;
-  FACTORY_STORE.set(typedFactory, store);
+  ROOT_FACTORY_STORE.set(typedFactory, store);
+  ROOT_FACTORY_VIEW.set(typedFactory, rootBinding);
+  registerFactoryViewBinding(typedFactory, rootBinding);
   return typedFactory;
 }
 
@@ -2278,9 +2216,78 @@ export function createFactory(): Factory {
   return wrapFactoryStore(createFactoryStore());
 }
 
-/** Encodes a {@link Factory} into uncompressed v1 binary format (`"DSPW"` + CRC32). */
-export function encodeFactorySnapshot(factory: Factory): Uint8Array {
-  return encodeFactoryStoreV1(requireFactoryStore(factory));
+/** Returns a zero-copy filtered ROI view over `source` retaining only buildings matched by `selector`. */
+export function filterFactory(source: FactoryView, selector: BuildingSelector): FactoryView {
+  const sourceBinding = requireFactoryViewBinding(source, "source");
+  return wrapFactoryViewBinding(createFilteredViewBinding(sourceBinding, selector));
+}
+
+/** Executes an atomic editing session on `factory` and returns the callback return value. */
+export function editFactory<T>(factory: Factory, fn: (draft: FactoryDraft) => T): T {
+  const store = requireFactoryStore(factory);
+  const rootBinding = ROOT_FACTORY_VIEW.get(factory);
+  if (rootBinding === undefined) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a valid Factory instance.");
+  }
+  if (typeof fn !== "function") {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Edit callback must be a function.");
+  }
+  const addedIds: number[] = [];
+  const draftHandleCache = new Map<number, AnyBuildingDraft>();
+  let removedIds: readonly number[] = [];
+  try {
+    const { result } = runEditWithResult(store, (session) => {
+      removedIds = session.removedIds;
+      const draft = createDraftWrapper(rootBinding, session, addedIds, draftHandleCache);
+      return fn(draft);
+    });
+    if (removedIds.length > 0) {
+      const readCache = VIEW_READ_HANDLE_CACHE.get(rootBinding);
+      if (readCache !== undefined) {
+        for (let i = 0; i < removedIds.length; i += 1) {
+          const id = removedIds[i];
+          if (id !== undefined && slotOf(store, id) < 0) {
+            readCache.delete(id);
+          }
+        }
+      }
+    }
+    return result;
+  } catch (error) {
+    const readCache = VIEW_READ_HANDLE_CACHE.get(rootBinding);
+    for (let i = 0; i < addedIds.length; i += 1) {
+      const addedId = addedIds[i];
+      if (addedId === undefined) continue;
+      const draftHandle = draftHandleCache.get(addedId);
+      if (draftHandle !== undefined) {
+        const h = BaseBuildingHandle.from(draftHandle);
+        if (h !== undefined) {
+          BaseBuildingHandle.markRolledBack(h);
+        }
+      }
+      const readHandle = readCache?.get(addedId);
+      if (readHandle !== undefined) {
+        const rh = BaseBuildingHandle.from(readHandle);
+        if (rh !== undefined) {
+          BaseBuildingHandle.markRolledBack(rh);
+        }
+        readCache?.delete(addedId);
+      }
+    }
+    throw error;
+  }
+}
+
+/** Creates an independent deep copy of `source` (either a full {@link Factory} or a filtered {@link FactoryView}). */
+export function cloneFactory(source: FactoryView): Factory {
+  const binding = requireFactoryViewBinding(source, "source");
+  return wrapFactoryStore(cloneFactoryStoreView(binding));
+}
+
+/** Encodes a {@link Factory} or {@link FactoryView} into uncompressed v1 binary format (`"DSPW"` + CRC32). */
+export function encodeFactorySnapshot(factory: FactoryView): Uint8Array {
+  const binding = requireFactoryViewBinding(factory, "factory");
+  return encodeFactoryStoreV1(binding.isFiltered ? cloneFactoryStoreView(binding) : binding.store);
 }
 
 /** Decodes an independent {@link Factory} from uncompressed v1 binary bytes. */
@@ -2288,9 +2295,10 @@ export function decodeFactorySnapshot(bytes: Uint8Array): Factory {
   return wrapFactoryStore(decodeFactoryStoreV1(bytes));
 }
 
-/** Projects a {@link Factory} into a native DSP blueprint. */
-export function projectFactoryToBlueprint(factory: Factory, options?: BlueprintExportOptions) {
-  return factoryStoreToBlueprint(requireFactoryStore(factory), options);
+/** Projects a {@link Factory} or {@link FactoryView} into a native DSP blueprint. */
+export function projectFactoryToBlueprint(factory: FactoryView, options?: BlueprintExportOptions) {
+  const binding = requireFactoryViewBinding(factory, "factory");
+  return factoryStoreToBlueprint(binding, options);
 }
 
 /** Projects a decoded native DSP blueprint into a new {@link Factory}. */

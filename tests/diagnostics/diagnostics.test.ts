@@ -1,0 +1,403 @@
+import {
+  BuildingKind,
+  createFactory,
+  createHistory,
+  DiagnosticCode,
+  diagnoseFactory,
+  diagnoseMerge,
+  editFactory,
+  filterFactory,
+  ItemId,
+  SplitterLayout,
+} from "@dspws/core";
+import { describe, expect, it } from "vitest";
+import { BUILDING_SPECS } from "../../src/generated/catalog.js";
+import {
+  eulerYawPitchTiltToQuat,
+  toGrid,
+  transformVec3ByQuat,
+  vec3Add,
+  yawQuaternion,
+} from "../../src/math/vec3.js";
+
+function slotWorldPos(
+  itemId: keyof typeof BUILDING_SPECS,
+  pos: { x: number; y: number; z: number },
+  yaw: number,
+  index: number,
+) {
+  const local = BUILDING_SPECS[itemId].slotPoses[index];
+  if (local === undefined) throw new Error(`Missing slot ${index}`);
+  return vec3Add(pos, toGrid(transformVec3ByQuat(local.position, yawQuaternion(yaw))));
+}
+
+function portWorldPos(
+  itemId: keyof typeof BUILDING_SPECS,
+  pos: { x: number; y: number; z: number },
+  yaw: number,
+  index: number,
+) {
+  const local = BUILDING_SPECS[itemId].portPoses[index];
+  if (local === undefined) throw new Error(`Missing port ${index}`);
+  return vec3Add(pos, toGrid(transformVec3ByQuat(local.position, yawQuaternion(yaw))));
+}
+
+describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incremental BVH sync", () => {
+  it("reports single-factory spatial, height, ground, stack, port, belt, and sorter diagnostics", () => {
+    const factory = createFactory();
+    let elevatedAsmId = 0;
+    let outOfHeightId = 0;
+    let collideAsmA = 0;
+    let collideAsmB = 0;
+    let closeSorterId = 0;
+    let farSorterId = 0;
+    let skewSorterId = 0;
+    let overflowTankTopId = 0;
+    let stackTankIds: number[] = [];
+
+    editFactory(factory, (d) => {
+      // 1. NEED_GROUND: elevated assembling machine without support
+      elevatedAsmId = d.add({
+        itemId: ItemId.AssemblingMachineMkI,
+        position: { x: 0, y: 0, z: 3 },
+      }).id;
+
+      // 2. OUT_OF_HEIGHT: building above max build altitude
+      outOfHeightId = d.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 10, y: 0, z: 60 },
+      }).id;
+
+      // 3. COLLIDE: two overlapping assembling machines
+      collideAsmA = d.add({
+        itemId: ItemId.AssemblingMachineMkI,
+        position: { x: 20, y: 0, z: 0 },
+      }).id;
+      collideAsmB = d.add({
+        itemId: ItemId.AssemblingMachineMkI,
+        position: { x: 21, y: 0, z: 0 },
+      }).id;
+
+      // 4. BELT_OVERLAP: two near-parallel same-tier belts inside native deduplication bucket
+      d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 35, y: 0, z: 0 } });
+      d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 35.16, y: 0, z: 0 } });
+
+      // 5. STACK_LIMIT: 9 StorageTanks stacked (> 8)
+      const tankIds: number[] = [];
+      for (let i = 0; i < 9; i += 1) {
+        const t = d.add({
+          itemId: ItemId.StorageTank,
+          position: { x: 50, y: 0, z: i * 3 },
+        });
+        tankIds.push(t.id);
+        if (i > 0 && i < 8) {
+          const prev = d.getBuilding(tankIds[i - 1] ?? 0);
+          if (prev?.kind === BuildingKind.StorageTank) {
+            d.stack(t, prev);
+          }
+        }
+      }
+      // Make 9th tank reference 8th stack depth via another factory or direct unstacked height check:
+      // Note: draft.stack enforces <= 8 on edit, so verify STACK_LIMIT via diagnoseMerge stacking onto an 8-high stack!
+      overflowTankTopId = tankIds[7] ?? 0;
+      d.remove(tankIds[8] ?? 0);
+      stackTankIds = tankIds.slice(0, 8);
+
+      // 6. Sorter geometry issues: SORTER_TOO_CLOSE, SORTER_TOO_FAR, SORTER_TOO_SKEW, SORTER_BELT_TOO_FAR
+      const identity = { x: 0, y: 0, z: 0, w: 1 } as const;
+      closeSorterId = d.add({
+        itemId: ItemId.SorterMkI,
+        input: { position: { x: 70, y: 0, z: 0 }, rotation: identity },
+        output: { position: { x: 70.2, y: 0, z: 0 }, rotation: identity },
+      }).id;
+      farSorterId = d.add({
+        itemId: ItemId.SorterMkI,
+        input: { position: { x: 80, y: 0, z: 0 }, rotation: identity },
+        output: { position: { x: 88, y: 0, z: 0 }, rotation: identity },
+      }).id;
+      skewSorterId = d.add({
+        itemId: ItemId.SorterMkI,
+        input: { position: { x: 100, y: 0, z: 0 }, rotation: eulerYawPitchTiltToQuat(0, 0, 0) },
+        output: { position: { x: 101, y: 0, z: 0 }, rotation: eulerYawPitchTiltToQuat(45, 0, 0) },
+      }).id;
+    });
+
+    const diags = diagnoseFactory(factory);
+    const codes = new Set(diags.map((d) => d.code));
+
+    expect(codes.has(DiagnosticCode.NEED_GROUND)).toBe(true);
+    expect(codes.has(DiagnosticCode.OUT_OF_HEIGHT)).toBe(true);
+    expect(codes.has(DiagnosticCode.COLLIDE)).toBe(true);
+    expect(codes.has(DiagnosticCode.BELT_OVERLAP)).toBe(true);
+    expect(codes.has(DiagnosticCode.SORTER_TOO_CLOSE)).toBe(true);
+    expect(codes.has(DiagnosticCode.SORTER_TOO_FAR)).toBe(true);
+    expect(codes.has(DiagnosticCode.SORTER_TOO_SKEW)).toBe(true);
+
+    // Check specific refs
+    expect(
+      diags.some(
+        (d) =>
+          d.code === DiagnosticCode.NEED_GROUND &&
+          d.refs.some((r) => r.kind === "building" && r.buildingId === elevatedAsmId),
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) =>
+          d.code === DiagnosticCode.OUT_OF_HEIGHT &&
+          d.refs.some((r) => r.kind === "building" && r.buildingId === outOfHeightId),
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) =>
+          d.code === DiagnosticCode.COLLIDE &&
+          d.refs.some((r) => r.kind === "building" && r.buildingId === collideAsmA) &&
+          d.refs.some((r) => r.kind === "building" && r.buildingId === collideAsmB),
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) =>
+          d.code === DiagnosticCode.SORTER_TOO_CLOSE && d.refs[0]?.buildingId === closeSorterId,
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) => d.code === DiagnosticCode.SORTER_TOO_FAR && d.refs[0]?.buildingId === farSorterId,
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) => d.code === DiagnosticCode.SORTER_TOO_SKEW && d.refs[0]?.buildingId === skewSorterId,
+      ),
+    ).toBe(true);
+
+    // Filtered ROI view containing all 8 stacked tanks returns empty diagnostics; isolating only the top tank masks its support and reports NEED_GROUND
+    const cleanView = filterFactory(factory, stackTankIds);
+    expect(diagnoseFactory(cleanView)).toEqual([]);
+    expect(diagnoseFactory(filterFactory(factory, [overflowTankTopId])).map((d) => d.code)).toEqual(
+      [DiagnosticCode.NEED_GROUND],
+    );
+
+    // STACK_LIMIT & SLOT_OCCUPIED via diagnoseMerge
+    const singleTankSource = createFactory();
+    editFactory(singleTankSource, (d) => {
+      d.add({ itemId: ItemId.StorageTank, position: { x: 0, y: 0, z: 0 } });
+    });
+    const overflowTankTop = factory.getBuilding(overflowTankTopId);
+    const tankBaseZ =
+      overflowTankTop?.kind === BuildingKind.StorageTank ? overflowTankTop.position.z : 21;
+    const stackLimitDiags = diagnoseMerge(factory, singleTankSource, {
+      anchor: { x: 50, y: 0, z: tankBaseZ + 3 },
+    });
+    expect(stackLimitDiags.some((d) => d.code === DiagnosticCode.STACK_LIMIT)).toBe(true);
+
+    // SORTER_BELT_TOO_FAR: belt-to-sorter valid at high latitude (y=140) exceeds equator belt radius once shifted
+    const highLatSource = createFactory();
+    editFactory(highLatSource, (d) => {
+      const b = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 140, z: 0 } });
+      const rotX = eulerYawPitchTiltToQuat(90, 0, 0);
+      const s = d.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: { x: 2.5, y: 140, z: 0 }, rotation: rotX },
+        output: { position: { x: 3.5, y: 140, z: 0 }, rotation: rotX },
+      });
+      d.connect(b, s);
+    });
+    expect(diagnoseFactory(highLatSource)).toEqual([]);
+    const shiftedSorterFactory = createFactory();
+    editFactory(shiftedSorterFactory, (d) => {
+      d.merge(highLatSource, { origin: { x: 0, y: 140, z: 0 }, anchor: { x: 0, y: 0, z: 0 } });
+    });
+    expect(
+      diagnoseFactory(shiftedSorterFactory).some(
+        (d) => d.code === DiagnosticCode.SORTER_BELT_TOO_FAR,
+      ),
+    ).toBe(true);
+  });
+
+  it("reports cross-factory SLOT_OCCUPIED, BELT_OVERLAP, COLLIDE, stacked support, transformed merge, and ROI masking in diagnoseMerge", () => {
+    const target = createFactory();
+    const source = createFactory();
+
+    const asmPos = { x: 0, y: 0, z: 0 };
+    const slot0Pos = slotWorldPos(ItemId.AssemblingMachineMkI, asmPos, 0, 0);
+
+    let targetAsmId = 0;
+    let targetDepotBaseId = 0;
+    let targetBeltId = 0;
+    let sourceSorterId = 0;
+    let sourceDepotId = 0;
+    let sourceBeltId = 0;
+
+    editFactory(target, (d) => {
+      const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: asmPos });
+      const b = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: -3, z: 0 } });
+      const s = d.add({
+        itemId: ItemId.SorterMkI,
+        input: { position: { x: 0, y: -3, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+        output: { position: slot0Pos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      });
+      d.connect(b, s);
+      const slot0 = asm.slots[0];
+      if (!slot0) throw new Error("Expected slot 0");
+      d.connect(s, slot0);
+
+      const depot = d.add({ itemId: ItemId.DepotMkI, position: { x: 10, y: 0, z: 0 } });
+      const belt = d.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 20, y: 0, z: 0 } });
+
+      targetAsmId = asm.id;
+      targetDepotBaseId = depot.id;
+      targetBeltId = belt.id;
+    });
+
+    editFactory(source, (d) => {
+      // Sorter targeting already-occupied slot 0 of target assembler -> SLOT_OCCUPIED
+      sourceSorterId = d.add({
+        itemId: ItemId.SorterMkI,
+        input: { position: { x: 0, y: -2, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+        output: { position: slot0Pos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      }).id;
+      // Elevated DepotMkI at (10, 0, 2) -> cleanly stacks onto target DepotMkI (no NEED_GROUND!)
+      sourceDepotId = d.add({ itemId: ItemId.DepotMkI, position: { x: 10, y: 0, z: 2 } }).id;
+      // Near-parallel belt at (20.16, 0, 0) -> cross-factory BELT_OVERLAP
+      sourceBeltId = d.add({
+        itemId: ItemId.ConveyorBeltMkII,
+        position: { x: 20.16, y: 0, z: 0 },
+      }).id;
+    });
+
+    const mergeDiags = diagnoseMerge(target, source);
+    expect(
+      mergeDiags.some(
+        (d) =>
+          d.code === DiagnosticCode.SLOT_OCCUPIED &&
+          d.source.some((r) => r.kind === "building" && r.buildingId === sourceSorterId) &&
+          d.target.some(
+            (r) => r.kind === "slot" && r.buildingId === targetAsmId && r.slotIndex === 0,
+          ),
+      ),
+    ).toBe(true);
+    expect(
+      mergeDiags.some(
+        (d) =>
+          d.code === DiagnosticCode.BELT_OVERLAP &&
+          d.source.some((r) => r.buildingId === sourceBeltId) &&
+          d.target.some((r) => r.buildingId === targetBeltId),
+      ),
+    ).toBe(true);
+    // Stacked source DepotMkI resting on target DepotMkI must NOT report NEED_GROUND or COLLIDE
+    expect(
+      mergeDiags.some(
+        (d) =>
+          d.source.some((r) => r.buildingId === sourceDepotId) ||
+          d.target.some((r) => r.buildingId === targetDepotBaseId),
+      ),
+    ).toBe(false);
+
+    // Filtered source containing only sourceDepotId -> completely clean merge!
+    expect(diagnoseMerge(target, filterFactory(source, [sourceDepotId]))).toEqual([]);
+
+    // Filtered target excluding targetBeltId -> eliminates BELT_OVERLAP!
+    const targetNoBelt = filterFactory(target, (id) => id !== targetBeltId);
+    const diagsNoBelt = diagnoseMerge(targetNoBelt, filterFactory(source, [sourceBeltId]));
+    expect(diagsNoBelt).toEqual([]);
+
+    // Internal self-conflict in source appears with empty target refs
+    const collidingSource = createFactory();
+    editFactory(collidingSource, (d) => {
+      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+      d.add({ itemId: ItemId.TeslaTower, position: { x: 0.2, y: 0, z: 0 } });
+    });
+    const selfConflict = diagnoseMerge(target, collidingSource, {
+      anchor: { x: 100, y: 100, z: 0 },
+      yaw: 90,
+    });
+    expect(
+      selfConflict.some((d) => d.code === DiagnosticCode.COLLIDE && d.target.length === 0),
+    ).toBe(true);
+
+    // PORT_OCCUPIED & PORT_CONFLICT in diagnoseMerge
+    const portTarget = createFactory();
+    let targetSpId = 0;
+    const spPos = { x: 0, y: 0, z: 0 };
+    const p0Pos = portWorldPos(ItemId.Splitter, spPos, 0, 0);
+    const p2Pos = portWorldPos(ItemId.Splitter, spPos, 0, 2);
+    editFactory(portTarget, (d) => {
+      const sp = d.add({ itemId: ItemId.Splitter, layout: SplitterLayout.A, position: spPos });
+      targetSpId = sp.id;
+      const bConnected = d.add({ itemId: ItemId.ConveyorBeltMkI, position: p0Pos });
+      d.connect(bConnected, sp.ports[0]!);
+    });
+
+    const portSource = createFactory();
+    let srcOccBeltId = 0;
+    let srcConflictBeltId = 0;
+    editFactory(portSource, (d) => {
+      srcOccBeltId = d.add({ itemId: ItemId.ConveyorBeltMkI, position: p0Pos }).id;
+      const cLead = d.add({ itemId: ItemId.ConveyorBeltMkI, position: p2Pos });
+      const cSide = d.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: p2Pos.x + 1, y: p2Pos.y, z: p2Pos.z },
+      });
+      d.connect(cLead, cSide);
+      srcConflictBeltId = cLead.id;
+    });
+
+    const portDiags = diagnoseMerge(portTarget, portSource);
+    expect(
+      portDiags.some(
+        (d) =>
+          d.code === DiagnosticCode.PORT_OCCUPIED &&
+          d.source.some((r) => r.buildingId === srcOccBeltId) &&
+          d.target.some(
+            (r) => r.kind === "port" && r.buildingId === targetSpId && r.portIndex === 0,
+          ),
+      ),
+    ).toBe(true);
+    expect(
+      portDiags.some(
+        (d) =>
+          d.code === DiagnosticCode.PORT_CONFLICT &&
+          d.source.some((r) => r.buildingId === srcConflictBeltId) &&
+          d.target.some(
+            (r) => r.kind === "port" && r.buildingId === targetSpId && r.portIndex === 2,
+          ),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps BVH synchronized incrementally across editFactory, undo, and redo", () => {
+    const factory = createFactory();
+    const history = createHistory(factory);
+    let tesla1Id = 0;
+    let tesla2Id = 0;
+
+    editFactory(factory, (d) => {
+      tesla1Id = d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } }).id;
+    });
+    expect(diagnoseFactory(factory)).toEqual([]);
+
+    editFactory(factory, (d) => {
+      tesla2Id = d.add({ itemId: ItemId.TeslaTower, position: { x: 0.2, y: 0, z: 0 } }).id;
+    });
+    expect(diagnoseFactory(factory).map((d) => d.code)).toEqual([DiagnosticCode.COLLIDE]);
+
+    // Undo removes colliding tower -> BVH updates cleanly
+    expect(history.undo()).toBe(true);
+    expect(diagnoseFactory(factory)).toEqual([]);
+
+    // Redo restores colliding tower -> BVH detects collision again
+    expect(history.redo()).toBe(true);
+    const afterRedo = diagnoseFactory(factory);
+    expect(afterRedo).toHaveLength(1);
+    expect(afterRedo[0]?.code).toBe(DiagnosticCode.COLLIDE);
+    expect(afterRedo[0]?.refs.map((r) => r.buildingId).sort((a, b) => a - b)).toEqual([
+      tesla1Id,
+      tesla2Id,
+    ]);
+
+    history.dispose();
+  });
+});

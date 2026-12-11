@@ -16,10 +16,8 @@ import {
   KIND_TO_CODE,
   type KindCode,
   PORT_DIR,
-  recomputeBeltDerivedState,
   reserveBeltPoolCapacity,
   reserveDecodedStoreCapacities,
-  setDerivedAddonBeltLink,
   slotOf,
 } from "../engine/factory-store.js";
 import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
@@ -208,6 +206,11 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
 
   // Dense SoA columns block
   if (count > 0) {
+    const expYawWire = new Float32Array(count);
+    for (let i = 0; i < count; i += 1) {
+      expYawWire[i] =
+        (store.kind[i] ?? 0) === KIND_CODE.ConveyorBelt ? (store.yaw[i] ?? 0) : Number.NaN;
+    }
     if (IS_LITTLE_ENDIAN) {
       pos = writeTypedColumn(out, pos, store.buildingId, count);
       pos = writeTypedColumn(out, pos, store.itemId, count);
@@ -220,7 +223,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
       pos = writeTypedColumn(out, pos, store.endPosZ, count);
       pos = writeTypedColumn(out, pos, store.yaw, count);
       pos = writeTypedColumn(out, pos, store.tilt, count);
-      pos = writeTypedColumn(out, pos, store.beltExplicitYaw, count);
+      pos = writeTypedColumn(out, pos, expYawWire, count);
       pos = writeTypedColumn(out, pos, store.flags, count);
       pos = writeTypedColumn(out, pos, store.recipeId, count);
       pos = writeTypedColumn(out, pos, store.filterId, count);
@@ -272,7 +275,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
         pos += 4;
       }
       for (let i = 0; i < count; i += 1) {
-        view.setFloat32(pos, store.beltExplicitYaw[i] ?? Number.NaN, true);
+        view.setFloat32(pos, expYawWire[i] ?? Number.NaN, true);
         pos += 4;
       }
       for (let i = 0; i < count; i += 1) {
@@ -357,7 +360,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
   const mp = store.monitorPool;
   for (let i = 0; i < monitorCount; i += 1) {
     view.setUint32(pos, (mp.ownerSlot[i] ?? 0) >>> 0, true);
-    view.setInt32(pos + 4, mp.targetBeltSlot[i] ?? -1, true);
+    view.setInt32(pos + 4, -1, true);
     view.setInt8(pos + 8, mp.offset[i] ?? 0);
     out[pos + 9] = mp.comparison[i] ?? 5;
     out[pos + 10] = mp.warningTrigger[i] ?? 0;
@@ -384,8 +387,8 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
   const scp = store.sprayCoaterPool;
   for (let i = 0; i < sprayCoaterCount; i += 1) {
     view.setUint32(pos, (scp.ownerSlot[i] ?? 0) >>> 0, true);
-    view.setInt32(pos + 4, scp.cargoBeltSlot[i] ?? -1, true);
-    view.setInt32(pos + 8, scp.proliferatorBeltSlot[i] ?? -1, true);
+    view.setInt32(pos + 4, -1, true);
+    view.setInt32(pos + 8, -1, true);
     pos += SPRAY_COATER_BYTES;
   }
 
@@ -517,6 +520,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     tanks: tankCount,
   });
 
+  const expYawWire = new Float32Array(count);
   if (count > 0) {
     if (IS_LITTLE_ENDIAN) {
       let rPos = HEADER_BYTES;
@@ -531,7 +535,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       rPos = readTypedColumn(bytes, rPos, store.endPosZ, count);
       rPos = readTypedColumn(bytes, rPos, store.yaw, count);
       rPos = readTypedColumn(bytes, rPos, store.tilt, count);
-      rPos = readTypedColumn(bytes, rPos, store.beltExplicitYaw, count);
+      rPos = readTypedColumn(bytes, rPos, expYawWire, count);
       rPos = readTypedColumn(bytes, rPos, store.flags, count);
       rPos = readTypedColumn(bytes, rPos, store.recipeId, count);
       rPos = readTypedColumn(bytes, rPos, store.filterId, count);
@@ -567,7 +571,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         store.endPosZ[slot] = view.getFloat32(offEndZ + slot * 4, true);
         store.yaw[slot] = view.getFloat32(offYaw + slot * 4, true);
         store.tilt[slot] = view.getFloat32(offTilt + slot * 4, true);
-        store.beltExplicitYaw[slot] = view.getFloat32(offExpYaw + slot * 4, true);
+        expYawWire[slot] = view.getFloat32(offExpYaw + slot * 4, true);
         store.flags[slot] = view.getUint32(offFlags + slot * 4, true);
         store.recipeId[slot] = view.getUint16(offRecipe + slot * 2, true);
         store.filterId[slot] = view.getUint16(offFilter + slot * 2, true);
@@ -627,7 +631,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
 
     const yaw = store.yaw[slot] ?? 0;
     const tilt = store.tilt[slot] ?? 0;
-    const beltExplicitYaw = store.beltExplicitYaw[slot] ?? Number.NaN;
+    const beltExplicitYaw = expYawWire[slot] ?? Number.NaN;
     if (!isFiniteF32(yaw) || !isFiniteF32(tilt)) {
       throw invalidBytes(`Non-finite orientation angle at slot ${slot}.`);
     }
@@ -877,7 +881,6 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         toIndex,
         offset,
         preferred,
-        true,
       );
     } catch (err) {
       if (err instanceof FactoryError) {
@@ -1102,9 +1105,6 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     mp.digitalSignalChannel[mIdx] = digitalSignalChannel;
     mp.targetCargoBytes[mIdx] = targetCargoBytes;
     mp.soundLength[mIdx] = soundLength;
-    if (targetBeltSlot >= 0) {
-      setDerivedAddonBeltLink(store, slot, "monitor", targetBeltSlot);
-    }
   }
 
   // Read spray coaters
@@ -1132,12 +1132,6 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       throw invalidBytes("Invalid spray coater record.");
     }
     seenSlots[slot] = 1;
-    if (cargoBeltSlot >= 0) {
-      setDerivedAddonBeltLink(store, slot, "cargo", cargoBeltSlot);
-    }
-    if (proliferatorBeltSlot >= 0) {
-      setDerivedAddonBeltLink(store, slot, "proliferator", proliferatorBeltSlot);
-    }
   }
 
   // Read depots
@@ -1195,13 +1189,6 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
 
   if (pos !== payloadEnd) {
     throw invalidBytes(`Unexpected trailing bytes (${payloadEnd - pos}) in snapshot.`);
-  }
-
-  // Recompute derived belt routing & yaw
-  for (let slot = 0; slot < count; slot += 1) {
-    if ((store.kind[slot] ?? 0) === KIND_CODE.ConveyorBelt) {
-      recomputeBeltDerivedState(store, slot);
-    }
   }
 
   return store;

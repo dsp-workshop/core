@@ -1,4 +1,4 @@
-import type { ItemId } from "../items.js";
+import type { ItemId } from "../catalog/items.js";
 import type {
   BuildingKind,
   CanStack,
@@ -50,7 +50,7 @@ export interface Splitter extends UprightBuilding, HasPorts, CanStack {
   readonly stackTop: Splitter | DepotMkI | undefined;
 }
 
-/** Mutable {@link Splitter} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link Splitter} handle valid only inside an active `editFactory` session. */
 export interface SplitterDraft extends Splitter {
   /** Active priority input port (must be a connected input port of this splitter), or `undefined` if none. */
   priorityInput: Port | undefined;

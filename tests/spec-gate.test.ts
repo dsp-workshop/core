@@ -176,12 +176,12 @@ describe("core spec gate", () => {
   it("rejects signature drift on createFactory", () => {
     const tmpDir = createTempPackageCopy();
     const srcPath = path.join(tmpDir, "src", "index.ts");
-    const updated = fs
+    const updated = `${fs
       .readFileSync(srcPath, "utf8")
       .replace(
-        "export function createFactory(): Factory {\n  return createFactoryImpl();\n}",
-        "export function createFactory(extra?: number): Factory {\n  void extra;\n  return createFactoryImpl();\n}",
-      );
+        "  createFactory,\n",
+        "",
+      )}\nimport { createFactory as _origCreateFactory } from "./facade.js";\nexport function createFactory(extra: number): ReturnType<typeof _origCreateFactory> {\n  void extra;\n  return _origCreateFactory();\n}\n`;
     fs.writeFileSync(srcPath, updated, "utf8");
 
     const result = runCheckSpec(tmpDir);

@@ -1,8 +1,7 @@
-import type { ItemId } from "../items.js";
-import type { SignalIconId } from "../signal-icons.js";
-import type { ToneId } from "../tones.js";
+import type { ItemId } from "../catalog/items.js";
+import type { SignalIconId } from "../catalog/signal-icons.js";
+import type { ToneId } from "../catalog/tones.js";
 import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "./building.js";
-import type { ConveyorBelt } from "./conveyor-belt.js";
 
 /** Cargo flow comparison operators for traffic monitors. */
 export declare const TrafficMonitorComparison: {
@@ -64,9 +63,7 @@ export interface TrafficMonitor extends UprightBuilding {
   readonly kind: typeof BuildingKind.TrafficMonitor;
   /** Fixed traffic monitor item identifier. */
   readonly itemId: typeof ItemId.TrafficMonitor;
-  /** Derived target belt falling within the monitor attachment zone, or `undefined` if none. */
-  readonly targetBelt: ConveyorBelt | undefined;
-  /** Sampling tick offset relative to `targetBelt.path.pivotIndex`, clamped to `-5..5` (defaults to `0`). */
+  /** Sampling tick offset clamped to `-5..5` (defaults to `0`). */
   readonly offset: number;
   /** Monitored item filter identifier, or `undefined` to monitor all items. */
   readonly filterId: ItemId | undefined;
@@ -104,9 +101,9 @@ export interface TrafficMonitor extends UprightBuilding {
   readonly digitalSignalChannel: number;
 }
 
-/** Mutable {@link TrafficMonitor} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link TrafficMonitor} handle valid only inside an active `editFactory` session. */
 export interface TrafficMonitorDraft extends TrafficMonitor {
-  /** Sampling tick offset relative to `targetBelt.path.pivotIndex`, clamped to `-5..5` (defaults to `0`). */
+  /** Sampling tick offset clamped to `-5..5` (defaults to `0`). */
   offset: number;
   /** Monitored item filter identifier, or `undefined` to monitor all items. */
   filterId: ItemId | undefined;

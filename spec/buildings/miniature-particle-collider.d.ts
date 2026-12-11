@@ -1,5 +1,5 @@
-import type { ItemId } from "../items.js";
-import type { RecipeId } from "../recipes.js";
+import type { ItemId } from "../catalog/items.js";
+import type { MiniatureParticleColliderRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
   CanProduce,
@@ -8,12 +8,6 @@ import type {
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "./building.js";
-
-/** Union of miniature particle collider recipe identifiers. */
-export type MiniatureParticleColliderRecipeId =
-  | typeof RecipeId.Deuterium
-  | typeof RecipeId.MassEnergyStorage
-  | typeof RecipeId.StrangeMatter;
 
 /** Creation options for adding a {@link MiniatureParticleCollider} via {@link FactoryDraft.add}. */
 export interface MiniatureParticleColliderInitOptions extends UprightBuildingInitOptions {
@@ -31,7 +25,7 @@ export interface MiniatureParticleCollider extends UprightBuilding, HasSlots, Ca
   readonly recipeId: MiniatureParticleColliderRecipeId | undefined;
 }
 
-/** Mutable {@link MiniatureParticleCollider} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link MiniatureParticleCollider} handle valid only inside an active `editFactory` session. */
 export interface MiniatureParticleColliderDraft
   extends Omit<MiniatureParticleCollider, keyof CanProduce>,
     CanProduceDraft {

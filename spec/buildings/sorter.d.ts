@@ -1,14 +1,7 @@
+import type { ItemId, SorterItemId } from "../catalog/items.js";
 import type { Pose } from "../geometry.js";
-import type { ItemId } from "../items.js";
 import type { Building, BuildingKind, Slot } from "./building.js";
 import type { ConveyorBelt } from "./conveyor-belt.js";
-
-/** Sorter item identifiers supporting in-place model upgrades. */
-export type SorterItemId =
-  | typeof ItemId.SorterMkI
-  | typeof ItemId.SorterMkII
-  | typeof ItemId.SorterMkIII
-  | typeof ItemId.PileSorter;
 
 /** Read-only input or output endpoint of a {@link Sorter}, describing physical placement and cargo connection. */
 export interface SorterEndpoint extends Pose {
@@ -46,7 +39,7 @@ export interface Sorter extends Building {
   readonly filterId: ItemId | undefined;
 }
 
-/** Mutable {@link Sorter} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link Sorter} handle valid only inside an active `editFactory` session. */
 export interface SorterDraft extends Sorter {
   /** Active sorter tier. Assigning upgrades or downgrades the sorter in place. */
   itemId: SorterItemId;

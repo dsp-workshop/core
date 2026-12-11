@@ -1,0 +1,349 @@
+{
+  "source": "Research revision-01/collision-native.json",
+  "sha256": "880B68D71D645DE18ADDFC3C9787072A58D160708E77B80ECCBFF17AE5B98B57",
+  "cases": [
+    {
+      "id": "monitor:aligned:yaw0",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aaligned%3Ayaw0,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVcHijgwMBxyQ9TMCMVDNf0Y0c2dBxZA0PkDRyIRHIxOqRjCGA2Y8GplRNQqgaGTBo5EFVaMCisb/UMCARSMrkH7HfgHTqbg0gW0HANn/HlqGAQAA\"38185CF8ED432BED64100363FF235225"
+    },
+    {
+      "id": "monitor:side:yaw0",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aside%3Ayaw0,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUHUAQcGBg5HiOotThA9DAxANf8Z0cydBRWDanyAoZEJj0YmhEYGR3SNzHg0MiM0CmBoZMGjkQWhUQFD438oYMCikRVIv2O/AHMqgyNMEpcmsO0ACwlFIoYBAAA=\"D12A1AEC75F672FED2ED68B0A0406BA9"
+    },
+    {
+      "id": "monitor:outside:yaw0",
+      "accepted": true,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aoutside%3Ayaw0,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUHUAQcGBgNHiOotThA9DAxANf8Z0cydBRWDanyAoZEJj0YmhEYGR3SNzHg0MiM0CmBoZMGjkQWhUQFD438oYMCikRVIv2O/AHMqgyNMEpcmsO0AA7+gUoYBAAA=\"AB365D953958B820A9E60ABD5808B8C9"
+    },
+    {
+      "id": "monitor:aligned-plus-side:yaw0",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aaligned-plus-side%3Ayaw0,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGTiB9Kz///+D+JfZVcHijgwMBxyQ9TMCMVDNf0Y0c2dBxZA0PkDRyIRHIxOqRjCGA2Y8GplRNQqgaGTBo5EFVaMCisb/UMCARSMrQiPIfxxQjVucQCQbHhvZUG1E1ciORyM7QqMAhkZ8TuUA0u/YL8BsRIQqLk1g2wFiG0UEMQIAAA==\"AA08767C3072564462398B346056B15E"
+    },
+    {
+      "id": "monitor:aligned:yaw90",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aaligned%3Ayaw90,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUHUAQcg4QhRvcUJooeBAajmPyOaubOgYlCNDzA0MuHRyITQCNaEopEZj0ZmhEYBDI0seDSyIDQqYGj8DwUMWDSyAul37BcwnYpLE9h2ABYoCVGGAQAA\"07A30F0357D279700882605D5E2D6811"
+    },
+    {
+      "id": "monitor:side:yaw90",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aside%3Ayaw90,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUEUhyMDg4IjRLWJM0QPAwNQzX9GNHNnQcWQNAqgaGTCo5EJVSMDikZmPBqZUTU+cEDWyIJHIwuqxgMoGv9DAQMWjaxA+h37BTAfyalbnHBpAtsOAFYYiiGGAQAA\"BA10033652DF84B3D1C3F8644B7D1D96"
+    },
+    {
+      "id": "monitor:outside:yaw90",
+      "accepted": true,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aoutside%3Ayaw90,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUGUgSMDg4IjRLWJM0QPAwNQzX9GNHNnQcWQNAqgaGTCo5EJVSMDikZmPBqZUTU+cEDWyIJHIwuqxgMoGv9DAQMWjaxA+h37BTAfyalbnHBpAtsOAI7E4VaGAQAA\"AB17186D9EB1790E4E015E6C3335B51F"
+    },
+    {
+      "id": "monitor:aligned-plus-side:yaw90",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aaligned-plus-side%3Ayaw90,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGTiB9Kz///+D+JfZVUHUAQcg4QhRvcUJooeBAajmPyOaubOgYlCNDzA0MuHRyITQCNaEopEZj0ZmhEYBDI0seDSyIDQqYGj8DwUMWDSyIjRyOEJtBQITZxDJhsdGNlSNDCga2fFoZEfVCA5ZuEZ8TuUA0u/YL4D5KH7EpQlsOwA9RADFMQIAAA==\"53903404AF04A90F169B2B39612871B0"
+    },
+    {
+      "id": "monitor:parallel-offset:0.29",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aparallel-offset%3A0.29,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVRkYHDcyOzIwHHBA1s8IxEA1/xnRzJ0FFUPS+ABFIxMejUyoGhkckRUw49HIjKpRAEUjCx6NLKgaFVA0/ocCBiwaWYH0O/YLYD6KU3FpAtsOAIvrgP+GAQAA\"3D1B9AE2C7E657E6C66D8B13661310B9"
+    },
+    {
+      "id": "monitor:parallel-offset:0.31",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aparallel-offset%3A0.31,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVRkYCj8xOzIwHHBA1s8IxEA1/xnRzJ0FFUPS+ABFIxMejUyoGhkckRUw49HIjKpRAEUjCx6NLKgaFVA0/ocCBiwaWYH0O/YLYD6KU3FpAtsOALxmvR6GAQAA\"9029FF3A0F73F0EB7FFEDBA4EF225D85"
+    },
+    {
+      "id": "monitor:isolated-anchor",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Aisolated-anchor,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiA9Kz///+D+JfZVcHijlAMB/+hAM1YsEZGIP2O/QKmRlyaQBoYAHGPHYSiAAAA\"EF8E12B0A9856330C53AC9D5D8091803"
+    },
+    {
+      "id": "monitor:single-neighbor-cross-anchor",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Asingle-neighbor-cross-anchor,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVcHijlAMBFucIHoYGIBq/jOimTsLKgbVKICh8T8UMGDRyASk37FfQLcRtyaw7QBo6Clj2wAAAA==\"9E539E997BD4CB1A3F95CF5F9BCEA0A7"
+    },
+    {
+      "id": "monitor:input-only-cross-anchor",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Ainput-only-cross-anchor,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVUGUgCOQcISo3nIIooeBAajmPyOaubOgYlCNDBga/0NNhpqBopEJSL9jv4CuEaIJSSMcgE0AAJglET/bAAAA\"CCE8A2D006C9D241B27D73EBC94ACAF5"
+    },
+    {
+      "id": "monitor:three-nodes-output-only",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Athree-nodes-output-only,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVUHUAwcg4QhRvcUJooeBAajmPyOaubOgYlCNYE0oGpnwaGRCaBTA0PgfChiwaGQG0u/YL6DbiFsT2HYAvSIq9BQBAAA=\"52931509C27CB39755EF1821A5B54670"
+    },
+    {
+      "id": "monitor:double-neighbor-cross-anchor",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,monitor%3Adouble-neighbor-cross-anchor,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVUHUAwcg4QhRvcUJooeBAajmPyOaubOgYlCNYE0oGpngljIwomtkQmgUwNCIZBuGRmYg/Y79ArqNEE3/oX5BBmATAI5PrZsUAQAA\"60D46F3FA8C2400E85AD584908E57048"
+    },
+    {
+      "id": "spray:aligned:yaw0",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998841925,0.10.35.29151,spray%3Aaligned%3Ayaw0,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVcHijgwMBxyQ9TMCMVDNf0Y0c2dBxZA0PkDRyIRHIxOqRjCGA2Y8GplRNQqgaGTBo5EFVaMCisb/UMCARSMrkObkrMB0Ki5NYNsBquBCPoYBAAA=\"1E4A5884073170A6876DDF6362C6DCE4"
+    },
+    {
+      "id": "spray:side:yaw0",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aside%3Ayaw0,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUHUAQcGBg5HiOotThA9DAxANf8Z0cydBRWDanyAoZEJj0YmhEYGR3SNzHg0MiM0CmBoZMGjkQWhUQFD438oYMCikRVIc3JWwJzK4AiTxKUJbDsAeBYZRoYBAAA=\"1B8C365689B34658E7803DDD38EAC3E0"
+    },
+    {
+      "id": "spray:outside:yaw0",
+      "accepted": true,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aoutside%3Ayaw0,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUHUAQcGBgNHiOotThA9DAxANf8Z0cydBRWDanyAoZEJj0YmhEYGR3SNzHg0MiM0CmBoZMGjkQWhUQFD438oYMCikRVIc3JWwJzK4AiTxKUJbDsAcKD8NoYBAAA=\"F0B9413BBB44930AEB10AFAB4FBCD454"
+    },
+    {
+      "id": "spray:aligned-plus-side:yaw0",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aaligned-plus-side%3Ayaw0,,,,\"H4sIAAAAAAAACn3Q0RGDIAwG4IBW5E038KV7VKdyFudwgD723QW6SQQuFX6ryV3gyPERwBJGLxnDEBN9pNyTD/PCzHG9uWeqj0TvV+lNyLCHzencRWoF/AK0CrQIUx5RKbBC2AGsFVgjHACyBF3AR4bxfa3AdYpjo3RssCNCp0CXYfcHtau2YfZ+/nXMv3qHUvcdEQQZYDECAAA=\"2D6AC8962B72871DA67D60EF0478FF80"
+    },
+    {
+      "id": "spray:aligned:yaw90",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aaligned%3Ayaw90,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUHUAQcg4QhRvcUJooeBAajmPyOaubOgYlCNDzA0MuHRyITQCNaEopEZj0ZmhEYBDI0seDSyIDQqYGj8DwUMWDSyAmlOzgpMp+LSBLYdAGU3VTWGAQAA\"BEFD97B7DD397A57EBC2996E1C6BCB0E"
+    },
+    {
+      "id": "spray:side:yaw90",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aside%3Ayaw90,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUEUhyMDg4IjRLWJM0QPAwNQzX9GNHNnQcWQNAqgaGTCo5EJVSMDikZmPBqZUTU+cEDWyIJHIwuqxgMoGv9DAQMWjaxAmpOzAsxHcuoWJ1yawLYDACUH1kWGAQAA\"50379AE70C8B73DF4F4750E760B3CA8D"
+    },
+    {
+      "id": "spray:outside:yaw90",
+      "accepted": true,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aoutside%3Ayaw90,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVUGUgSMDg4IjRLWJM0QPAwNQzX9GNHNnQcWQNAqgaGTCo5EJVSMDikZmPBqZUTU+cEDWyIJHIwuqxgMoGv9DAQMWjaxAmpOzAsxHcuoWJ1yawLYDAP3bvTKGAQAA\"05581DB535AE8C6CD2F0B8442B97E461"
+    },
+    {
+      "id": "spray:aligned-plus-side:yaw90",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aaligned-plus-side%3Ayaw90,,,,\"H4sIAAAAAAAACn3Q0RGDIAwG4F+0Im91g750gw6gdanO4hwO4KPvLtBN0oC5cik2uSM5OD4COOjoZcSoQMAmyz0C15mI4nz391jWgdN47F6ehwF4D1U/586yJvBdQGdAl2FCCtYGrDO8FrAxYJPhrYAkgRN4ybAbpSvHY4q5NTq2GkJBb0CvYfrZL7Su2nEN4ZXm6o3/UOr+AU5bXKExAgAA\"C81BDA9390AECD18B8C4DC21136A60D9"
+    },
+    {
+      "id": "spray:parallel-offset:0.29",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aparallel-offset%3A0.29,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVRkYHDcyOzIwHHBA1s8IxEA1/xnRzJ0FFUPS+ABFIxMejUyoGhkckRUw49HIjKpRAEUjCx6NLKgaFVA0/ocCBiwaWYE0J2cFmI/iVFyawLYDAPj03JuGAQAA\"9FD41D7C933D6683BCFAB1D55D06BC2F"
+    },
+    {
+      "id": "spray:parallel-offset:0.31",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aparallel-offset%3A0.31,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGdiA9Kz///+D+JfZVRkYCj8xOzIwHHBA1s8IxEA1/xnRzJ0FFUPS+ABFIxMejUyoGhkckRUw49HIjKpRAEUjCx6NLKgaFVA0/ocCBiwaWYE0J2cFmI/iVFyawLYDAM954XqGAQAA\"858D092BED3D11CC84E8BE9CF6772C5E"
+    },
+    {
+      "id": "spray:isolated-anchor",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aisolated-anchor,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiA9Kz///+D+JfZVcHijlAMB/+hAM1YsEZGIM3JWYGpEZcmkAYGAAKQQeCiAAAA\"3934A6196F488E7DC031DB0CEF00F87C"
+    },
+    {
+      "id": "spray:single-neighbor-cross-anchor",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Asingle-neighbor-cross-anchor,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVcHijlAMBFucIHoYGIBq/jOimTsLKgbVKICh8T8UMGDRyASkOTkr0G3ErQlsOwAb93UH2wAAAA==\"446782E664A7074857BFD2882F7AA0A2"
+    },
+    {
+      "id": "spray:input-only-cross-anchor",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Ainput-only-cross-anchor,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVUGUgCOQcISo3nIIooeBAajmPyOaubOgYlCNDBga/0NNhpqBopEJSHNyVqBrhGhC0ggHYBMA6zpNW9sAAAA=\"60709E8411D97942062654B05ED27B01"
+    },
+    {
+      "id": "spray:three-nodes-output-only",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Athree-nodes-output-only,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVUHUAwcg4QhRvcUJooeBAajmPyOaubOgYlCNYE0oGpnwaGRCaBTA0PgfChiwaGQG0pycFeg24tYEth0Azj12kBQBAAA=\"612ADE26815074B0B97DEF86D30FC8B2"
+    },
+    {
+      "id": "spray:double-neighbor-cross-anchor",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Adouble-neighbor-cross-anchor,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVUHUAwcg4QhRvcUJooeBAajmPyOaubOgYlCNYE0oGpngljIwomtkQmgUwNCIZBuGRmYgzclZgW4jRNN/qF+QAdgEAP1Q8f8UAQAA\"12F705E0D6374DBC235743646424E617"
+    },
+    {
+      "id": "spray:lower-user:1456",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A1456,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViB9Kz///+D+JfZVUHUAwcGBgFHiGoTZ4geBgagmv+MaObOgoohaWSAatziBCKZ8GhkQmgEa0LRyIxHIzNCowCGxv9QwIBFIwuQ5uSswLQRlyaw7QA8i2xpTQEAAA==\"616A092402D4C501F8B7A8C64DC6E837"
+    },
+    {
+      "id": "spray:lower-user:1456:reciprocal-records",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A1456%3Areciprocal-records,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViB9Kz///+D+JfZVUHUAwcGBgFHiGoTZ4geBgagmv+MaObOgoohaWSAatziBCKZ4JYyMKJrZEJoBGtC0cgMtRWbRmaERgEMjf+hJjNg0cgCpDk5KzBt/A8FaN6DmAAAqRl2xk0BAAA=\"4CBE28977F347859B58CF85D5E77E7C8"
+    },
+    {
+      "id": "spray:lower-user:256",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A256,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVcHijgwMAo4Q1SbOED0MDEA1/xnRzJ0FFUPSyADVuMUJRDLh0ciE0CiAofE/FDBg0cgMpDk5KzBtxKUJbDsAHyxahRQBAAA=\"58838B7FE3C9E0C56A2663065EA23F2D"
+    },
+    {
+      "id": "spray:lower-user:256:reciprocal-records",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A256%3Areciprocal-records,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVcHijgwMAo4Q1SbOED0MDEA1/xnRzJ0FFUPSyADVuMUJRDLBLWVgRNfIhNAogKERyTYMjcxAmpOzAtPG/1CA5kqICQAsQd3qFAEAAA==\"5AEB53CFBB878B790DB63170E9D8BC50"
+    },
+    {
+      "id": "spray:lower-user:36",
+      "accepted": true,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A36,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVUGUgCMEg4CJM0QPAwNQzX9GNHNnQcWQNDKgaPwPBQxYNDIBaU7OCjAfSeMWJ1yawLYDAPXPw+vbAAAA\"4794EF8B9E0936AF588688BA49E82357"
+    },
+    {
+      "id": "spray:lower-user:36:reciprocal-records",
+      "accepted": true,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A36%3Areciprocal-records,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVUGUgCMEg4CJM0QPAwNQzX9GNHNnQcWQNDKgaPwPNRlqBopGJiDNyVkB5iNp3OL0HwrQLIOYAAAIvo6O2wAAAA==\"E47E834A178E4AE704D0754878E28526"
+    },
+    {
+      "id": "spray:lower-user:2456",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A2456,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViB9Kz///+D+JfZVcHijgwMAo4Q1eyHIXoYGIBq/jOimTsLKgbV+MABohkEtjiBSCY8GplQbUTVyIxHIzNCowCGxv9QwIBFIwuQ5uSswLQRlyaw7QCj1+DSTQEAAA==\"68E7F35237B7189A292D09A4F6CCF19C"
+    },
+    {
+      "id": "spray:lower-user:2456:reciprocal-records",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A2456%3Areciprocal-records,,,,\"H4sIAAAAAAAACm2Pyw2AIBBEB9AYblCEfYhVWQt12IEX7zZgJysrGw2fSWDDZN9M0Cjl5bAUCDjF9hjTjETE72uaXz8ALuTt6cgMkHZIVblRPAHvJcOsfeVbf6VQNajLxhI00toDzQ+6BiRJRgcc0rR2axtJVH0vJzw2Rfp9TQEAAA==\"B0343CA1F31FA66AC75522137DEFFC31"
+    },
+    {
+      "id": "spray:lower-user:856",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A856,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVcHijgwMDxyQ9TMCMVDNf0Y0c2dBxZA0gjEQbHECkUx4NDIhNApgaPwPBQxYNDIDaU7OCkwbcWkC2w4Agf4PgxQBAAA=\"6B73C25B133AA29A643941FAB78D1C83"
+    },
+    {
+      "id": "spray:lower-user:856:reciprocal-records",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A856%3Areciprocal-records,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVcHijgwMDxyQ9TMCMVDNf0Y0c2dBxZA0gjEQbHECkUwIAxjRNTIhNApgaESyDUMjM5Dm5KzAtPE/FKC5EmICALKTiOwUAQAA\"195CA518B79F62314F02185296BD176A"
+    },
+    {
+      "id": "spray:lower-user:96",
+      "accepted": true,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A96,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVUGUgCMDwwMHZP2MQAxU858RzdxZUDEkjQyOyAr+QwEDFo1MQJqTswLMR9K4xQmXJrDtAPzn48vbAAAA\"CE371EEF73C9B8D55D888FE66CF44A28"
+    },
+    {
+      "id": "spray:lower-user:96:reciprocal-records",
+      "accepted": true,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-user%3A96%3Areciprocal-records,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVUGUgCMDwwMHZP2MQAxU858RzdxZUDEkjQyOyAr+Q02GmoGikQlIc3JWgPlIGrc4/YcCNMsgJgAAAZaurtsAAAA=\"2AC6659CE217DDE557909F7D401BB597"
+    },
+    {
+      "id": "spray:lower-from-below",
+      "accepted": true,
+      "role": 0,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-from-below,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVcHijgwMDxyQ9TMCMVDNf0Y0c2dBxZA0gnCDPUzBfyhgwKKRCUhzclZgasSlCWw7ABgoUK/bAAAA\"CBCFC1FC6A6C81912664E867BD27A5A4"
+    },
+    {
+      "id": "spray:lower-from-above",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Alower-from-above,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVcHijgwMDxwYGBrsGeB6GBiAav4zopk7CyqGpBGM4eA/FDBg0cgEpDk5KzA14tIEth0AwKv/e9sAAAA=\"FD8EEDF70F60F4A36D40E611B77A2DF1"
+    },
+    {
+      "id": "spray:opposite-side-exit",
+      "accepted": false,
+      "role": 0,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aopposite-side-exit,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVUHUAwcIBgETJ4geBgagmv+MaObOgopBNTI4QjFcIxMejUwIjQKOEIzQ+B8KGLBoZAbSnJwV6Dbi1gS2HQCKxmd6FAEAAA==\"AF4D5CEA00D37389CA966499EF4BA9CB"
+    },
+    {
+      "id": "spray:upper-rear",
+      "accepted": true,
+      "role": 1,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aupper-rear,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVUHUAQcGhgdA3GDPwLDFCaKHgQGo5j8jmrmzoGJQjQ8wNDLh0ciE0MjgiK7xPxQwYNHIDKQ5OStgGsGYAZ8msO0AAKF4QRQBAAA=\"0B14CA652E93BB6FA2BFB4B15154A9DB"
+    },
+    {
+      "id": "spray:upper-from-above",
+      "accepted": true,
+      "role": 1,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aupper-from-above,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVUHUAwcIZgDiLU4QPQwMQDX/GdHMnQUVg2pkcIRobLCHafwPBQxYNDIBaU7OCphGMGbApwlsOwBvuCcF2wAAAA==\"D335282C6A0D509945BE13ED57A2BA99"
+    },
+    {
+      "id": "spray:upper-front",
+      "accepted": false,
+      "role": 1,
+      "linked": false,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aupper-front,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGViA9Kz///+D+JfZVcHijgwMAkDcYM/AYOIM0cPAAFTznxHN3FlQMSSNDCgamfBoZELV+MABWeN/KGDAopEZSHNyViDbCAG4NIFtBwDguwZWFAEAAA==\"4AA81AC4CC7C15CC4BBE067BF3462CBD"
+    },
+    {
+      "id": "spray:upper-from-below",
+      "accepted": true,
+      "role": 1,
+      "linked": true,
+      "blueprint": "BLUEPRINT:1,10,0,0,0,0,0,0,639317529998851936,0.10.35.29151,spray%3Aupper-from-below,,,,\"H4sIAAAAAAAACmNiQAWCUAwCjAz/GRhOQIUFGZiB9Kz///+D+JfZVUHUAwcIBoEtThA9DAxANf8Z0cydBRWDamRwhGhssIdp/A8FDFg0MgFpTs4KmEYwZsCnCWw7AL78393bAAAA\"CF9454707BD814AA13FE3D5E77E8067E"
+    }
+  ]
+}

@@ -179,3 +179,68 @@ export declare const ItemId: {
 
 /** Union of all valid native item identifiers. */
 export type ItemId = (typeof ItemId)[keyof typeof ItemId];
+
+/** Union of all 30 supported building item identifiers in the factory model. */
+export type BuildingItemId =
+  | typeof ItemId.ConveyorBeltMkI
+  | typeof ItemId.ConveyorBeltMkII
+  | typeof ItemId.ConveyorBeltMkIII
+  | typeof ItemId.SorterMkI
+  | typeof ItemId.SorterMkII
+  | typeof ItemId.SorterMkIII
+  | typeof ItemId.PileSorter
+  | typeof ItemId.Splitter
+  | typeof ItemId.TrafficMonitor
+  | typeof ItemId.DepotMkI
+  | typeof ItemId.DepotMkII
+  | typeof ItemId.StorageTank
+  | typeof ItemId.TeslaTower
+  | typeof ItemId.WirelessPowerTower
+  | typeof ItemId.SatelliteSubstation
+  | typeof ItemId.ArcSmelter
+  | typeof ItemId.AssemblingMachineMkI
+  | typeof ItemId.AssemblingMachineMkII
+  | typeof ItemId.AssemblingMachineMkIII
+  | typeof ItemId.OilRefinery
+  | typeof ItemId.ChemicalPlant
+  | typeof ItemId.MiniatureParticleCollider
+  | typeof ItemId.SprayCoater
+  | typeof ItemId.Fractionator
+  | typeof ItemId.PlaneSmelter
+  | typeof ItemId.QuantumChemicalPlant
+  | typeof ItemId.ReComposingAssembler
+  | typeof ItemId.NegentropySmelter
+  | typeof ItemId.MatrixLab
+  | typeof ItemId.SelfEvolutionLab;
+
+/** Conveyor belt item identifiers supporting in-place model upgrades. */
+export type ConveyorBeltItemId =
+  | typeof ItemId.ConveyorBeltMkI
+  | typeof ItemId.ConveyorBeltMkII
+  | typeof ItemId.ConveyorBeltMkIII;
+
+/** Sorter item identifiers supporting in-place model upgrades. */
+export type SorterItemId =
+  | typeof ItemId.SorterMkI
+  | typeof ItemId.SorterMkII
+  | typeof ItemId.SorterMkIII
+  | typeof ItemId.PileSorter;
+
+/** Assembling machine item identifiers supporting in-place model upgrades. */
+export type AssemblingMachineItemId =
+  | typeof ItemId.AssemblingMachineMkI
+  | typeof ItemId.AssemblingMachineMkII
+  | typeof ItemId.AssemblingMachineMkIII
+  | typeof ItemId.ReComposingAssembler;
+
+/** Smelter item identifiers supporting in-place model upgrades. */
+export type SmelterItemId =
+  | typeof ItemId.ArcSmelter
+  | typeof ItemId.PlaneSmelter
+  | typeof ItemId.NegentropySmelter;
+
+/** Chemical plant item identifiers supporting in-place model upgrades. */
+export type ChemicalPlantItemId = typeof ItemId.ChemicalPlant | typeof ItemId.QuantumChemicalPlant;
+
+/** Matrix lab item identifiers supporting in-place model upgrades. */
+export type LabItemId = typeof ItemId.MatrixLab | typeof ItemId.SelfEvolutionLab;

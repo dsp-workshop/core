@@ -10,17 +10,10 @@ import {
 import {
   type Pose,
   type Quaternion,
-  toWorld,
   type Vector3,
   validateFiniteAngle,
   validateFiniteVec3,
   validatePose,
-  vec3Cross,
-  vec3Dot,
-  vec3LengthSq,
-  vec3Normalize,
-  vec3Scale,
-  vec3Sub,
 } from "../math/vec3.js";
 import { FactoryError, FactoryErrorCode } from "./error.js";
 
@@ -145,10 +138,6 @@ const MAX_DENSE_ID_CAPACITY = 1 << 21;
 export interface BeltAux {
   inputSorterSlots: number[];
   outputSorterSlots: number[];
-  trafficMonitorSlots: number[];
-  cargoSprayCoaterSlots: number[];
-  proliferatorSprayCoaterSlots: number[];
-  pathCache: unknown;
 }
 
 export interface BeltPool {
@@ -234,7 +223,6 @@ export interface MonitorPool {
   count: number;
   capacity: number;
   ownerSlot: Int32Array;
-  targetBeltSlot: Int32Array;
   offset: Int8Array;
   targetCargoBytes: Int32Array;
   periodTicks: Uint16Array;
@@ -259,9 +247,19 @@ export interface SprayCoaterPool {
   count: number;
   capacity: number;
   ownerSlot: Int32Array;
-  cargoBeltSlot: Int32Array;
-  proliferatorBeltSlot: Int32Array;
 }
+
+export interface CommitDelta {
+  readonly addedIds: readonly number[];
+  readonly removedIds: readonly number[];
+  readonly updatedIds: readonly number[];
+}
+
+export type CommitListener = (
+  patch: unknown,
+  origin: "edit" | "replay",
+  delta: CommitDelta,
+) => void;
 
 export interface EditHook {
   closed: boolean;
@@ -278,6 +276,7 @@ export interface FactoryStore {
   geometryRevision: number;
   topologyRevision: number;
   activeEdit: EditHook | null;
+  commitListeners: Set<CommitListener> | null;
 
   idToSlot: Int32Array;
   overflowIdToSlot: Map<number, number> | null;
@@ -299,11 +298,9 @@ export interface FactoryStore {
   recipeId: Uint16Array;
   filterId: Uint16Array;
   beltOutSlot: Int32Array;
-  beltMainInSlot: Int32Array;
   stackBottomSlot: Int32Array;
   stackTopSlot: Int32Array;
   sparseIndex: Int32Array;
-  beltExplicitYaw: Float32Array;
 
   edgeCount: number;
   edgeCapacity: number;
@@ -374,7 +371,6 @@ export interface BuildingSnapshot {
   readonly flags: number;
   readonly recipeId: number;
   readonly filterId: number;
-  readonly beltExplicitYaw: number;
   readonly beltSignalIconId: number;
   readonly beltSignalNumber: number;
   readonly sorterInRot?: Quaternion;
@@ -533,7 +529,6 @@ function createMonitorPool(capacity: number): MonitorPool {
     count: 0,
     capacity,
     ownerSlot: createInt32Filled(capacity, -1),
-    targetBeltSlot: createInt32Filled(capacity, -1),
     offset: new Int8Array(capacity),
     targetCargoBytes: new Int32Array(capacity),
     periodTicks: new Uint16Array(capacity),
@@ -560,16 +555,12 @@ function createSprayCoaterPool(capacity: number): SprayCoaterPool {
     count: 0,
     capacity,
     ownerSlot: createInt32Filled(capacity, -1),
-    cargoBeltSlot: createInt32Filled(capacity, -1),
-    proliferatorBeltSlot: createInt32Filled(capacity, -1),
   };
 }
 
 /** Creates an empty dense SoA {@link FactoryStore}. */
 export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryStore {
   const cap = Math.max(INITIAL_CAPACITY, initialCapacity);
-  const beltExplicitYaw = new Float32Array(cap);
-  beltExplicitYaw.fill(Number.NaN);
 
   return {
     token: Symbol("FactoryStore"),
@@ -582,6 +573,7 @@ export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryS
     geometryRevision: 0,
     topologyRevision: 0,
     activeEdit: null,
+    commitListeners: null,
 
     idToSlot: createInt32Filled(cap * 2, -1),
     overflowIdToSlot: null,
@@ -603,11 +595,9 @@ export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryS
     recipeId: new Uint16Array(cap),
     filterId: new Uint16Array(cap),
     beltOutSlot: createInt32Filled(cap, -1),
-    beltMainInSlot: createInt32Filled(cap, -1),
     stackBottomSlot: createInt32Filled(cap, -1),
     stackTopSlot: createInt32Filled(cap, -1),
     sparseIndex: createInt32Filled(cap, -1),
-    beltExplicitYaw,
 
     edgeCount: 0,
     edgeCapacity: cap,
@@ -643,18 +633,14 @@ export function createFactoryStoreForClone(
   const cap = Math.max(INITIAL_CAPACITY, count);
   const edgeCap = Math.max(cap, edgeCount);
   const beltOutSlot = new Int32Array(cap);
-  const beltMainInSlot = new Int32Array(cap);
   const stackBottomSlot = new Int32Array(cap);
   const stackTopSlot = new Int32Array(cap);
   const sparseIndex = new Int32Array(cap);
-  const beltExplicitYaw = new Float32Array(cap);
   if (count < cap) {
     beltOutSlot.fill(-1, count);
-    beltMainInSlot.fill(-1, count);
     stackBottomSlot.fill(-1, count);
     stackTopSlot.fill(-1, count);
     sparseIndex.fill(-1, count);
-    beltExplicitYaw.fill(Number.NaN, count);
   }
   const edgeFromSlot = new Int32Array(edgeCap);
   const edgeToSlot = new Int32Array(edgeCap);
@@ -674,6 +660,7 @@ export function createFactoryStoreForClone(
     geometryRevision: 0,
     topologyRevision: 0,
     activeEdit: null,
+    commitListeners: null,
 
     idToSlot,
     overflowIdToSlot,
@@ -695,11 +682,9 @@ export function createFactoryStoreForClone(
     recipeId: new Uint16Array(cap),
     filterId: new Uint16Array(cap),
     beltOutSlot,
-    beltMainInSlot,
     stackBottomSlot,
     stackTopSlot,
     sparseIndex,
-    beltExplicitYaw,
 
     edgeCount,
     edgeCapacity: edgeCap,
@@ -721,6 +706,35 @@ export function createFactoryStoreForClone(
     productionPool: createSlotPool(16),
     fractionatorPool: createPortPool(16, 3),
   };
+}
+
+/** Subscribes an internal listener to committed edits and patch replays on `store`. */
+export function subscribeCommit(store: FactoryStore, listener: CommitListener): () => void {
+  let set = store.commitListeners;
+  if (set === null) {
+    set = new Set();
+    store.commitListeners = set;
+  }
+  set.add(listener);
+  return () => {
+    store.commitListeners?.delete(listener);
+  };
+}
+
+/** Invokes internal commit listeners for `store` when registered. */
+export function notifyCommit(
+  store: FactoryStore,
+  patch: unknown,
+  origin: "edit" | "replay",
+  delta: CommitDelta,
+): void {
+  const listeners = store.commitListeners;
+  if (listeners === null || listeners.size === 0) {
+    return;
+  }
+  for (const listener of listeners) {
+    listener(patch, origin, delta);
+  }
 }
 
 /** Pre-sizes sparse pools and edge buffers on a fresh decoded store to exact header counts. */
@@ -927,14 +941,9 @@ export function ensurePrimaryCapacity(store: FactoryStore, needed: number): void
   store.recipeId = growUint16(store.recipeId, cap);
   store.filterId = growUint16(store.filterId, cap);
   store.beltOutSlot = growInt32(store.beltOutSlot, cap, -1);
-  store.beltMainInSlot = growInt32(store.beltMainInSlot, cap, -1);
   store.stackBottomSlot = growInt32(store.stackBottomSlot, cap, -1);
   store.stackTopSlot = growInt32(store.stackTopSlot, cap, -1);
   store.sparseIndex = growInt32(store.sparseIndex, cap, -1);
-  const nextExplicitYaw = new Float32Array(cap);
-  nextExplicitYaw.fill(Number.NaN);
-  nextExplicitYaw.set(store.beltExplicitYaw);
-  store.beltExplicitYaw = nextExplicitYaw;
   store.capacity = cap;
 }
 
@@ -1078,7 +1087,6 @@ function ensureMonitorPoolCapacity(pool: MonitorPool, needed: number): void {
     cap *= 2;
   }
   pool.ownerSlot = growInt32(pool.ownerSlot, cap, -1);
-  pool.targetBeltSlot = growInt32(pool.targetBeltSlot, cap, -1);
   pool.offset = growInt8(pool.offset, cap);
   pool.targetCargoBytes = growInt32(pool.targetCargoBytes, cap);
   pool.periodTicks = growUint16(pool.periodTicks, cap);
@@ -1109,8 +1117,6 @@ function ensureSprayCoaterPoolCapacity(pool: SprayCoaterPool, needed: number): v
     cap *= 2;
   }
   pool.ownerSlot = growInt32(pool.ownerSlot, cap, -1);
-  pool.cargoBeltSlot = growInt32(pool.cargoBeltSlot, cap, -1);
-  pool.proliferatorBeltSlot = growInt32(pool.proliferatorBeltSlot, cap, -1);
   pool.capacity = cap;
 }
 
@@ -1158,10 +1164,6 @@ export function ensureBeltAux(pool: BeltPool, poolIdx: number): BeltAux {
     aux = {
       inputSorterSlots: [],
       outputSorterSlots: [],
-      trafficMonitorSlots: [],
-      cargoSprayCoaterSlots: [],
-      proliferatorSprayCoaterSlots: [],
-      pathCache: undefined,
     };
     pool.aux[poolIdx] = aux;
     pool.auxCount += 1;
@@ -1305,7 +1307,6 @@ function allocMonitorEntry(store: FactoryStore, slot: number): number {
   ensureMonitorPoolCapacity(pool, idx + 1);
   pool.count = idx + 1;
   pool.ownerSlot[idx] = slot;
-  pool.targetBeltSlot[idx] = -1;
   pool.offset[idx] = 0;
   pool.targetCargoBytes[idx] = 0;
   pool.periodTicks[idx] = 360;
@@ -1334,8 +1335,6 @@ function allocSprayCoaterEntry(store: FactoryStore, slot: number): number {
   ensureSprayCoaterPoolCapacity(pool, idx + 1);
   pool.count = idx + 1;
   pool.ownerSlot[idx] = slot;
-  pool.cargoBeltSlot[idx] = -1;
-  pool.proliferatorBeltSlot[idx] = -1;
   store.sparseIndex[slot] = idx;
   return idx;
 }
@@ -1505,7 +1504,6 @@ function freeMonitorPoolEntry(store: FactoryStore, idx: number): void {
   if (idx !== last) {
     const movedOwner = pool.ownerSlot[last] ?? -1;
     pool.ownerSlot[idx] = movedOwner;
-    pool.targetBeltSlot[idx] = pool.targetBeltSlot[last] ?? -1;
     pool.offset[idx] = pool.offset[last] ?? 0;
     pool.targetCargoBytes[idx] = pool.targetCargoBytes[last] ?? 0;
     pool.periodTicks[idx] = pool.periodTicks[last] ?? 360;
@@ -1538,8 +1536,6 @@ function freeSprayCoaterPoolEntry(store: FactoryStore, idx: number): void {
   if (idx !== last) {
     const movedOwner = pool.ownerSlot[last] ?? -1;
     pool.ownerSlot[idx] = movedOwner;
-    pool.cargoBeltSlot[idx] = pool.cargoBeltSlot[last] ?? -1;
-    pool.proliferatorBeltSlot[idx] = pool.proliferatorBeltSlot[last] ?? -1;
     if (movedOwner >= 0) {
       store.sparseIndex[movedOwner] = idx;
     }
@@ -1547,7 +1543,7 @@ function freeSprayCoaterPoolEntry(store: FactoryStore, idx: number): void {
   pool.ownerSlot[last] = -1;
 }
 
-function getPortPoolForKind(store: FactoryStore, kindCode: number): PortPool | null {
+export function getPortPoolForKind(store: FactoryStore, kindCode: number): PortPool | null {
   switch (kindCode) {
     case KIND_CODE.Splitter:
       return store.splitterPool;
@@ -1560,7 +1556,7 @@ function getPortPoolForKind(store: FactoryStore, kindCode: number): PortPool | n
   }
 }
 
-function getSlotPoolForKind(store: FactoryStore, kindCode: number): SlotPool | null {
+export function getSlotPoolForKind(store: FactoryStore, kindCode: number): SlotPool | null {
   switch (kindCode) {
     case KIND_CODE.Lab:
       return store.labPool;
@@ -1711,9 +1707,6 @@ function relocateSlotReferences(store: FactoryStore, oldSlot: number, newSlot: n
           }
         }
       }
-      if (store.beltMainInSlot[outBelt] === oldSlot) {
-        store.beltMainInSlot[outBelt] = newSlot;
-      }
     }
 
     if (sIdx >= 0) {
@@ -1779,24 +1772,6 @@ function relocateSlotReferences(store: FactoryStore, oldSlot: number, newSlot: n
             if (eId >= 0) {
               store.edgeFromSlot[eId] = newSlot;
             }
-          }
-        }
-        for (const monSlot of aux.trafficMonitorSlots) {
-          const monIdx = store.sparseIndex[monSlot] ?? -1;
-          if (monIdx >= 0) {
-            store.monitorPool.targetBeltSlot[monIdx] = newSlot;
-          }
-        }
-        for (const scSlot of aux.cargoSprayCoaterSlots) {
-          const scIdx = store.sparseIndex[scSlot] ?? -1;
-          if (scIdx >= 0) {
-            store.sprayCoaterPool.cargoBeltSlot[scIdx] = newSlot;
-          }
-        }
-        for (const scSlot of aux.proliferatorSprayCoaterSlots) {
-          const scIdx = store.sparseIndex[scSlot] ?? -1;
-          if (scIdx >= 0) {
-            store.sprayCoaterPool.proliferatorBeltSlot[scIdx] = newSlot;
           }
         }
       }
@@ -1907,37 +1882,6 @@ function relocateSlotReferences(store: FactoryStore, oldSlot: number, newSlot: n
     }
     return;
   }
-
-  if (kindCode === KIND_CODE.TrafficMonitor && sIdx >= 0) {
-    const beltSlot = store.monitorPool.targetBeltSlot[sIdx] ?? -1;
-    if (beltSlot >= 0) {
-      const bIdx = store.sparseIndex[beltSlot] ?? -1;
-      const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-      if (aux) {
-        replaceIntInArray(aux.trafficMonitorSlots, oldSlot, newSlot);
-      }
-    }
-    return;
-  }
-
-  if (kindCode === KIND_CODE.SprayCoater && sIdx >= 0) {
-    const cargoBelt = store.sprayCoaterPool.cargoBeltSlot[sIdx] ?? -1;
-    if (cargoBelt >= 0) {
-      const bIdx = store.sparseIndex[cargoBelt] ?? -1;
-      const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-      if (aux) {
-        replaceIntInArray(aux.cargoSprayCoaterSlots, oldSlot, newSlot);
-      }
-    }
-    const prolifBelt = store.sprayCoaterPool.proliferatorBeltSlot[sIdx] ?? -1;
-    if (prolifBelt >= 0) {
-      const bIdx = store.sparseIndex[prolifBelt] ?? -1;
-      const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-      if (aux) {
-        replaceIntInArray(aux.proliferatorSprayCoaterSlots, oldSlot, newSlot);
-      }
-    }
-  }
 }
 
 function copyPrimarySlot(store: FactoryStore, dstSlot: number, srcSlot: number): void {
@@ -1958,11 +1902,9 @@ function copyPrimarySlot(store: FactoryStore, dstSlot: number, srcSlot: number):
   store.recipeId[dstSlot] = store.recipeId[srcSlot] ?? 0;
   store.filterId[dstSlot] = store.filterId[srcSlot] ?? 0;
   store.beltOutSlot[dstSlot] = store.beltOutSlot[srcSlot] ?? -1;
-  store.beltMainInSlot[dstSlot] = store.beltMainInSlot[srcSlot] ?? -1;
   store.stackBottomSlot[dstSlot] = store.stackBottomSlot[srcSlot] ?? -1;
   store.stackTopSlot[dstSlot] = store.stackTopSlot[srcSlot] ?? -1;
   store.sparseIndex[dstSlot] = store.sparseIndex[srcSlot] ?? -1;
-  store.beltExplicitYaw[dstSlot] = store.beltExplicitYaw[srcSlot] ?? Number.NaN;
 }
 
 function clearPrimarySlot(store: FactoryStore, slot: number): void {
@@ -1983,11 +1925,9 @@ function clearPrimarySlot(store: FactoryStore, slot: number): void {
   store.recipeId[slot] = 0;
   store.filterId[slot] = 0;
   store.beltOutSlot[slot] = -1;
-  store.beltMainInSlot[slot] = -1;
   store.stackBottomSlot[slot] = -1;
   store.stackTopSlot[slot] = -1;
   store.sparseIndex[slot] = -1;
-  store.beltExplicitYaw[slot] = Number.NaN;
 }
 
 /** Validates and adds a new building to `store`, returning `{ slot, id }`. */
@@ -2072,19 +2012,17 @@ export function addBuildingDirect(
     store.recipeId[slot] = 0;
     store.filterId[slot] = 0;
     store.beltOutSlot[slot] = -1;
-    store.beltMainInSlot[slot] = -1;
     store.stackBottomSlot[slot] = -1;
     store.stackTopSlot[slot] = -1;
     store.sparseIndex[slot] = -1;
-    store.beltExplicitYaw[slot] = Number.NaN;
     allocSorterEntry(store, slot, inputPose.rotation, outputPose.rotation);
     indexBuildingId(store, id, slot);
     return { slot, id };
   }
 
   const position = validateFiniteVec3(options.position as Vector3, "position");
-  const hasExplicitYaw = options.yaw !== undefined;
-  const yawAngle = hasExplicitYaw ? validateFiniteAngle(options.yaw as number, "yaw") : 0;
+  const yawAngle =
+    options.yaw !== undefined ? validateFiniteAngle(options.yaw as number, "yaw") : 0;
   let variant = 0;
   if (kindCode === KIND_CODE.Splitter) {
     const layout = options.layout;
@@ -2098,10 +2036,8 @@ export function addBuildingDirect(
   }
 
   let tiltAngle = 0;
-  let explicitBeltYaw = Number.NaN;
   if (kindCode === KIND_CODE.ConveyorBelt) {
     tiltAngle = options.tilt !== undefined ? validateFiniteAngle(options.tilt, "tilt") : 0;
-    explicitBeltYaw = hasExplicitYaw ? yawAngle : Number.NaN;
   }
 
   const slot = store.count;
@@ -2130,11 +2066,9 @@ export function addBuildingDirect(
   store.recipeId[slot] = 0;
   store.filterId[slot] = 0;
   store.beltOutSlot[slot] = -1;
-  store.beltMainInSlot[slot] = -1;
   store.stackBottomSlot[slot] = -1;
   store.stackTopSlot[slot] = -1;
   store.sparseIndex[slot] = -1;
-  store.beltExplicitYaw[slot] = explicitBeltYaw;
 
   switch (kindCode) {
     case KIND_CODE.Splitter:
@@ -2221,160 +2155,6 @@ export function hasExplicitConnections(store: FactoryStore, slot: number): boole
   return false;
 }
 
-/** Clears derived addon links (traffic monitors / spray coaters) referencing `slot`. */
-export function clearDerivedAddonLinksForSlot(store: FactoryStore, slot: number): void {
-  const kindCode = store.kind[slot] ?? 0;
-  const sIdx = store.sparseIndex[slot] ?? -1;
-  if (sIdx < 0) {
-    return;
-  }
-  if (kindCode === KIND_CODE.ConveyorBelt) {
-    const aux = store.beltPool.aux[sIdx];
-    if (aux === undefined) {
-      return;
-    }
-    for (const monSlot of aux.trafficMonitorSlots) {
-      const mIdx = store.sparseIndex[monSlot] ?? -1;
-      if (mIdx >= 0 && store.monitorPool.targetBeltSlot[mIdx] === slot) {
-        store.monitorPool.targetBeltSlot[mIdx] = -1;
-      }
-    }
-    aux.trafficMonitorSlots.length = 0;
-
-    for (const scSlot of aux.cargoSprayCoaterSlots) {
-      const scIdx = store.sparseIndex[scSlot] ?? -1;
-      if (scIdx >= 0 && store.sprayCoaterPool.cargoBeltSlot[scIdx] === slot) {
-        store.sprayCoaterPool.cargoBeltSlot[scIdx] = -1;
-      }
-    }
-    aux.cargoSprayCoaterSlots.length = 0;
-
-    for (const scSlot of aux.proliferatorSprayCoaterSlots) {
-      const scIdx = store.sparseIndex[scSlot] ?? -1;
-      if (scIdx >= 0 && store.sprayCoaterPool.proliferatorBeltSlot[scIdx] === slot) {
-        store.sprayCoaterPool.proliferatorBeltSlot[scIdx] = -1;
-      }
-    }
-    aux.proliferatorSprayCoaterSlots.length = 0;
-    return;
-  }
-
-  if (kindCode === KIND_CODE.TrafficMonitor) {
-    const beltSlot = store.monitorPool.targetBeltSlot[sIdx] ?? -1;
-    if (beltSlot >= 0) {
-      const bIdx = store.sparseIndex[beltSlot] ?? -1;
-      const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-      if (aux) {
-        removeIntFromArray(aux.trafficMonitorSlots, slot);
-      }
-      store.monitorPool.targetBeltSlot[sIdx] = -1;
-    }
-    return;
-  }
-
-  if (kindCode === KIND_CODE.SprayCoater) {
-    const cargoBelt = store.sprayCoaterPool.cargoBeltSlot[sIdx] ?? -1;
-    if (cargoBelt >= 0) {
-      const bIdx = store.sparseIndex[cargoBelt] ?? -1;
-      const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-      if (aux) {
-        removeIntFromArray(aux.cargoSprayCoaterSlots, slot);
-      }
-      store.sprayCoaterPool.cargoBeltSlot[sIdx] = -1;
-    }
-    const prolifBelt = store.sprayCoaterPool.proliferatorBeltSlot[sIdx] ?? -1;
-    if (prolifBelt >= 0) {
-      const bIdx = store.sparseIndex[prolifBelt] ?? -1;
-      const aux = bIdx >= 0 ? store.beltPool.aux[bIdx] : undefined;
-      if (aux) {
-        removeIntFromArray(aux.proliferatorSprayCoaterSlots, slot);
-      }
-      store.sprayCoaterPool.proliferatorBeltSlot[sIdx] = -1;
-    }
-  }
-}
-
-/**
- * Attaches a derived addon target link between a TrafficMonitor or SprayCoater and a ConveyorBelt.
- */
-export function setDerivedAddonBeltLink(
-  store: FactoryStore,
-  addonSlot: number,
-  role: "monitor" | "cargo" | "proliferator",
-  beltSlot: number,
-): void {
-  const sIdx = store.sparseIndex[addonSlot] ?? -1;
-  if (sIdx < 0) {
-    return;
-  }
-
-  if (role === "monitor") {
-    const prev = store.monitorPool.targetBeltSlot[sIdx] ?? -1;
-    if (prev === beltSlot) {
-      return;
-    }
-    if (prev >= 0) {
-      const prevBIdx = store.sparseIndex[prev] ?? -1;
-      const prevAux = prevBIdx >= 0 ? store.beltPool.aux[prevBIdx] : undefined;
-      if (prevAux) {
-        removeIntFromArray(prevAux.trafficMonitorSlots, addonSlot);
-      }
-    }
-    store.monitorPool.targetBeltSlot[sIdx] = beltSlot;
-    if (beltSlot >= 0) {
-      const bIdx = ensureBeltPoolEntry(store, beltSlot);
-      const aux = ensureBeltAux(store.beltPool, bIdx);
-      if (!aux.trafficMonitorSlots.includes(addonSlot)) {
-        aux.trafficMonitorSlots.push(addonSlot);
-      }
-    }
-    return;
-  }
-
-  if (role === "cargo") {
-    const prev = store.sprayCoaterPool.cargoBeltSlot[sIdx] ?? -1;
-    if (prev === beltSlot) {
-      return;
-    }
-    if (prev >= 0) {
-      const prevBIdx = store.sparseIndex[prev] ?? -1;
-      const prevAux = prevBIdx >= 0 ? store.beltPool.aux[prevBIdx] : undefined;
-      if (prevAux) {
-        removeIntFromArray(prevAux.cargoSprayCoaterSlots, addonSlot);
-      }
-    }
-    store.sprayCoaterPool.cargoBeltSlot[sIdx] = beltSlot;
-    if (beltSlot >= 0) {
-      const bIdx = ensureBeltPoolEntry(store, beltSlot);
-      const aux = ensureBeltAux(store.beltPool, bIdx);
-      if (!aux.cargoSprayCoaterSlots.includes(addonSlot)) {
-        aux.cargoSprayCoaterSlots.push(addonSlot);
-      }
-    }
-    return;
-  }
-
-  const prev = store.sprayCoaterPool.proliferatorBeltSlot[sIdx] ?? -1;
-  if (prev === beltSlot) {
-    return;
-  }
-  if (prev >= 0) {
-    const prevBIdx = store.sparseIndex[prev] ?? -1;
-    const prevAux = prevBIdx >= 0 ? store.beltPool.aux[prevBIdx] : undefined;
-    if (prevAux) {
-      removeIntFromArray(prevAux.proliferatorSprayCoaterSlots, addonSlot);
-    }
-  }
-  store.sprayCoaterPool.proliferatorBeltSlot[sIdx] = beltSlot;
-  if (beltSlot >= 0) {
-    const bIdx = ensureBeltPoolEntry(store, beltSlot);
-    const aux = ensureBeltAux(store.beltPool, bIdx);
-    if (!aux.proliferatorSprayCoaterSlots.includes(addonSlot)) {
-      aux.proliferatorSprayCoaterSlots.push(addonSlot);
-    }
-  }
-}
-
 /**
  * Removes an isolated building at `slot` via swap-remove, keeping `[0..count-1]` dense.
  * Throws `INVALID_STATE` if the building still has explicit connections or stack links.
@@ -2392,8 +2172,6 @@ export function removeBuildingSlotDirect(store: FactoryStore, slot: number): voi
       "Disconnect all explicit connections before removing the building.",
     );
   }
-
-  clearDerivedAddonLinksForSlot(store, slot);
 
   const removedId = store.buildingId[slot] ?? 0;
   freeSparseEntryForSlot(store, slot);
@@ -2439,7 +2217,6 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
     flags: store.flags[slot] ?? 0,
     recipeId: store.recipeId[slot] ?? 0,
     filterId: store.filterId[slot] ?? 0,
-    beltExplicitYaw: store.beltExplicitYaw[slot] ?? Number.NaN,
     beltSignalIconId,
     beltSignalNumber,
   };
@@ -2552,11 +2329,9 @@ export function restoreBuildingSnapshotAtSlot(
   store.recipeId[destSlot] = snapshot.recipeId;
   store.filterId[destSlot] = snapshot.filterId;
   store.beltOutSlot[destSlot] = -1;
-  store.beltMainInSlot[destSlot] = -1;
   store.stackBottomSlot[destSlot] = -1;
   store.stackTopSlot[destSlot] = -1;
   store.sparseIndex[destSlot] = -1;
-  store.beltExplicitYaw[destSlot] = snapshot.beltExplicitYaw;
 
   switch (snapshot.kindCode) {
     case KIND_CODE.ConveyorBelt: {
@@ -2640,221 +2415,6 @@ export function restoreBuildingSnapshotAtSlot(
 
   indexBuildingId(store, snapshot.buildingId, destSlot);
   return destSlot;
-}
-
-// ============================================================================
-// Belt routing & yaw derivation (matching NativeBeltPath)
-// ============================================================================
-
-function getBeltPos(store: FactoryStore, slot: number): Vector3 {
-  return {
-    x: store.posX[slot] ?? 0,
-    y: store.posY[slot] ?? 0,
-    z: store.posZ[slot] ?? 0,
-  };
-}
-
-function compareBeltsForRouting(store: FactoryStore, a: number, b: number): number {
-  const dx = (store.posX[a] ?? 0) - (store.posX[b] ?? 0);
-  if (dx !== 0) return dx < 0 ? -1 : 1;
-  const dy = (store.posY[a] ?? 0) - (store.posY[b] ?? 0);
-  if (dy !== 0) return dy < 0 ? -1 : 1;
-  const dz = (store.posZ[a] ?? 0) - (store.posZ[b] ?? 0);
-  if (dz !== 0) return dz < 0 ? -1 : 1;
-  const dt = (store.tilt[a] ?? 0) - (store.tilt[b] ?? 0);
-  if (dt !== 0) return dt < 0 ? -1 : 1;
-  return (store.buildingId[a] ?? 0) - (store.buildingId[b] ?? 0);
-}
-
-function flattenBeltDelta(delta: Vector3, up: Vector3): Vector3 {
-  const scale = Math.fround(0.8 * vec3Dot(delta, up));
-  return vec3Normalize(vec3Sub(delta, vec3Scale(up, scale)));
-}
-
-function turnAngle(side: number, along: number): number {
-  const angle = Math.fround(Math.atan2(side, along));
-  return angle < 0 ? Math.fround(angle + Math.fround(Math.PI * 2)) : angle;
-}
-
-function angleBetweenDegrees(first: Vector3, second: Vector3): number {
-  const denom = Math.fround(Math.sqrt(vec3LengthSq(first) * vec3LengthSq(second)));
-  if (denom < 1e-15) return 0;
-  const ratio = Math.max(-1, Math.min(1, Math.fround(vec3Dot(first, second) / denom)));
-  return Math.fround(Math.fround(Math.acos(ratio)) * Math.fround(180 / Math.PI));
-}
-
-function withSide(back: number, side: number, sign: number): readonly [number, number, number] {
-  return sign > 0 ? [back, -1, side] : [back, side, -1];
-}
-
-function assignThreeSides(
-  back: number,
-  backDelta: Vector3,
-  a: number,
-  aDelta: Vector3,
-  b: number,
-  bDelta: Vector3,
-  up: Vector3,
-): readonly [number, number, number] {
-  const lateral = vec3Cross(up, vec3Scale(vec3Normalize(backDelta), -1));
-  return vec3Dot(lateral, vec3Normalize(aDelta)) < vec3Dot(lateral, vec3Normalize(bDelta))
-    ? [back, a, b]
-    : [back, b, a];
-}
-
-/**
- * Classifies up to 3 upstream conveyor belts into `[backSlot, leftSlot, rightSlot]`.
- */
-export function classifyBeltInputs(
-  store: FactoryStore,
-  beltSlot: number,
-): readonly [number, number, number] {
-  const sIdx = store.sparseIndex[beltSlot] ?? -1;
-  if (sIdx < 0) {
-    return [-1, -1, -1];
-  }
-  const bp = store.beltPool;
-  const count = bp.inBeltCount[sIdx] ?? 0;
-  if (count === 0) {
-    return [-1, -1, -1];
-  }
-
-  const base3 = sIdx * 3;
-  let first = -1;
-  let second = -1;
-  let third = -1;
-
-  for (let i = 0; i < count; i += 1) {
-    const upstream = bp.inBeltSlots[base3 + i] ?? -1;
-    if (upstream < 0) continue;
-    if (first < 0 || compareBeltsForRouting(store, upstream, first) < 0) {
-      third = second;
-      second = first;
-      first = upstream;
-    } else if (second < 0 || compareBeltsForRouting(store, upstream, second) < 0) {
-      third = second;
-      second = upstream;
-    } else {
-      third = upstream;
-    }
-  }
-
-  if (first < 0) {
-    return [-1, -1, -1];
-  }
-
-  const center = toWorld(getBeltPos(store, beltSlot));
-  const up = vec3Normalize(center);
-  let a = vec3Sub(toWorld(getBeltPos(store, first)), center);
-  let b = second >= 0 ? vec3Sub(toWorld(getBeltPos(store, second)), center) : { x: 0, y: 0, z: 0 };
-  let c = third >= 0 ? vec3Sub(toWorld(getBeltPos(store, third)), center) : { x: 0, y: 0, z: 0 };
-
-  const outSlot = store.beltOutSlot[beltSlot] ?? -1;
-  if (outSlot >= 0) {
-    const forward = flattenBeltDelta(vec3Sub(toWorld(getBeltPos(store, outSlot)), center), up);
-    const lateral = vec3Cross(up, forward);
-    a = flattenBeltDelta(a, up);
-    const sideA = vec3Dot(lateral, a);
-    const alongA = vec3Dot(forward, a);
-    if (second < 0) {
-      return alongA <= Math.fround(-0.70710677) ? [first, -1, -1] : withSide(-1, first, sideA);
-    }
-
-    b = flattenBeltDelta(b, up);
-    const sideB = vec3Dot(lateral, b);
-    const alongB = vec3Dot(forward, b);
-    if (third < 0) {
-      if (Math.fround(sideA * sideB) <= Math.fround(-0.001) && Math.min(alongA, alongB) > -0.5) {
-        return sideA > 0 ? [-1, second, first] : [-1, first, second];
-      }
-      return alongA < alongB ? withSide(first, second, sideB) : withSide(second, first, sideA);
-    }
-
-    c = flattenBeltDelta(c, up);
-    const angleA = turnAngle(sideA, alongA);
-    const angleB = turnAngle(sideB, alongB);
-    const angleC = turnAngle(vec3Dot(lateral, c), vec3Dot(forward, c));
-    if (angleA <= angleB && angleA <= angleC) {
-      return angleB > angleC ? [third, second, first] : [second, third, first];
-    }
-    if (angleB <= angleA && angleB <= angleC) {
-      return angleA > angleC ? [third, first, second] : [first, third, second];
-    }
-    return angleA > angleB ? [second, first, third] : [first, second, third];
-  }
-
-  if (second < 0) {
-    return [first, -1, -1];
-  }
-  const angleAB = angleBetweenDegrees(a, b);
-  if (third < 0) {
-    if (angleAB >= 120) {
-      return [-1, second, first];
-    }
-    const beltTilt = store.tilt[beltSlot] ?? 0;
-    const firstIsBack =
-      Math.abs((store.tilt[first] ?? 0) - beltTilt) <
-      Math.abs((store.tilt[second] ?? 0) - beltTilt);
-    return firstIsBack
-      ? withSide(
-          first,
-          second,
-          vec3Dot(vec3Cross(up, vec3Scale(vec3Normalize(a), -1)), vec3Normalize(b)),
-        )
-      : withSide(
-          second,
-          first,
-          vec3Dot(vec3Cross(up, vec3Scale(vec3Normalize(b), -1)), vec3Normalize(a)),
-        );
-  }
-
-  const angleAC = angleBetweenDegrees(a, c);
-  const angleBC = angleBetweenDegrees(b, c);
-  if (angleAB >= angleAC && angleAB >= angleBC) {
-    return assignThreeSides(third, c, first, a, second, b, up);
-  }
-  if (angleBC >= angleAC && angleBC >= angleAB) {
-    return assignThreeSides(first, a, second, b, third, c, up);
-  }
-  return assignThreeSides(second, b, first, a, third, c, up);
-}
-
-/** Recomputes `beltMainInSlot`, effective `yaw`, and invalidates cached path for `beltSlot`. */
-export function recomputeBeltDerivedState(store: FactoryStore, beltSlot: number): boolean {
-  if (beltSlot < 0 || (store.kind[beltSlot] ?? 0) !== KIND_CODE.ConveyorBelt) {
-    return false;
-  }
-  const [back, left, right] = classifyBeltInputs(store, beltSlot);
-  const mainIn = back >= 0 ? back : left < 0 ? right : right < 0 ? left : -1;
-  store.beltMainInSlot[beltSlot] = mainIn;
-
-  let yawChanged = false;
-  if (Number.isNaN(store.beltExplicitYaw[beltSlot])) {
-    const outSlot = store.beltOutSlot[beltSlot] ?? -1;
-    let dx = 0;
-    let dy = 1;
-    if (outSlot >= 0) {
-      dx = Math.fround((store.posX[outSlot] ?? 0) - (store.posX[beltSlot] ?? 0));
-      dy = Math.fround((store.posY[outSlot] ?? 0) - (store.posY[beltSlot] ?? 0));
-    } else if (mainIn >= 0) {
-      dx = Math.fround((store.posX[beltSlot] ?? 0) - (store.posX[mainIn] ?? 0));
-      dy = Math.fround((store.posY[beltSlot] ?? 0) - (store.posY[mainIn] ?? 0));
-    }
-    const nextYaw = Math.fround(Math.atan2(dx, dy) * (180 / Math.PI));
-    if (!Object.is(store.yaw[beltSlot], nextYaw)) {
-      store.yaw[beltSlot] = nextYaw;
-      yawChanged = true;
-    }
-  }
-
-  const sIdx = store.sparseIndex[beltSlot] ?? -1;
-  if (sIdx >= 0) {
-    const aux = store.beltPool.aux[sIdx];
-    if (aux !== undefined) {
-      aux.pathCache = undefined;
-    }
-  }
-  return yawChanged;
 }
 
 // ============================================================================
@@ -3029,7 +2589,6 @@ export interface DirectEdgeResult {
   readonly edgeId: number;
   readonly fromIndex: number;
   readonly toIndex: number;
-  readonly yawChanged: boolean;
 }
 
 /**
@@ -3044,7 +2603,6 @@ export function connectEdgeDirect(
   toIndexArg: number,
   offset = 0,
   preferredBeltEndpoint?: number,
-  skipBeltRecompute = false,
 ): DirectEdgeResult {
   if (fromSlot === toSlot) {
     throw new FactoryError(FactoryErrorCode.INVALID_STATE, "A building cannot connect to itself.");
@@ -3058,7 +2616,6 @@ export function connectEdgeDirect(
 
   let fromIndex = fromIndexArg;
   let toIndex = toIndexArg;
-  let yawChanged = false;
 
   switch (kind) {
     case EDGE_KIND.BeltToBelt: {
@@ -3116,11 +2673,7 @@ export function connectEdgeDirect(
       store.beltPool.occupiedEndpoints[toB] =
         (store.beltPool.occupiedEndpoints[toB] ?? 0) | (1 << toIndex);
 
-      if (!skipBeltRecompute) {
-        if (recomputeBeltDerivedState(store, fromSlot)) yawChanged = true;
-        if (recomputeBeltDerivedState(store, toSlot)) yawChanged = true;
-      }
-      return { edgeId, fromIndex, toIndex, yawChanged };
+      return { edgeId, fromIndex, toIndex };
     }
 
     case EDGE_KIND.BeltToPort: {
@@ -3178,8 +2731,7 @@ export function connectEdgeDirect(
       if ((store.kind[toSlot] ?? 0) === KIND_CODE.Splitter) {
         applySplitterPriorityOnPortAttach(store, toSlot, toIndex, true);
       }
-      if (!skipBeltRecompute && recomputeBeltDerivedState(store, fromSlot)) yawChanged = true;
-      return { edgeId, fromIndex, toIndex, yawChanged };
+      return { edgeId, fromIndex, toIndex };
     }
 
     case EDGE_KIND.PortToBelt: {
@@ -3240,8 +2792,7 @@ export function connectEdgeDirect(
       if ((store.kind[fromSlot] ?? 0) === KIND_CODE.Splitter) {
         applySplitterPriorityOnPortAttach(store, fromSlot, fromIndex, false);
       }
-      if (!skipBeltRecompute && recomputeBeltDerivedState(store, toSlot)) yawChanged = true;
-      return { edgeId, fromIndex, toIndex, yawChanged };
+      return { edgeId, fromIndex, toIndex };
     }
 
     case EDGE_KIND.BeltToSorter: {
@@ -3299,7 +2850,7 @@ export function connectEdgeDirect(
       sp.inTargetSubIndex[sIdx] = fromIndex;
       sp.inOffset[sIdx] = offset;
       sp.inEdgeId[sIdx] = edgeId;
-      return { edgeId, fromIndex, toIndex, yawChanged: false };
+      return { edgeId, fromIndex, toIndex };
     }
 
     case EDGE_KIND.SorterToBelt: {
@@ -3354,7 +2905,7 @@ export function connectEdgeDirect(
       sp.outTargetSubIndex[sIdx] = toIndex;
       sp.outOffset[sIdx] = offset;
       sp.outEdgeId[sIdx] = edgeId;
-      return { edgeId, fromIndex, toIndex, yawChanged: false };
+      return { edgeId, fromIndex, toIndex };
     }
 
     case EDGE_KIND.SlotToSorter: {
@@ -3430,7 +2981,7 @@ export function connectEdgeDirect(
       sp.inTargetSubIndex[sIdx] = fromIndex;
       sp.inOffset[sIdx] = 0;
       sp.inEdgeId[sIdx] = edgeId;
-      return { edgeId, fromIndex, toIndex, yawChanged: false };
+      return { edgeId, fromIndex, toIndex };
     }
 
     case EDGE_KIND.SorterToSlot: {
@@ -3503,7 +3054,7 @@ export function connectEdgeDirect(
       sp.outTargetSubIndex[sIdx] = toIndex;
       sp.outOffset[sIdx] = 0;
       sp.outEdgeId[sIdx] = edgeId;
-      return { edgeId, fromIndex, toIndex, yawChanged: false };
+      return { edgeId, fromIndex, toIndex };
     }
   }
 }
@@ -3518,8 +3069,6 @@ export function disconnectEdgeDirect(store: FactoryStore, edgeId: number): boole
   const toSlot = store.edgeToSlot[edgeId] ?? -1;
   const fromIndex = store.edgeFromIndex[edgeId] ?? 0;
   const toIndex = store.edgeToIndex[edgeId] ?? 0;
-
-  let yawChanged = false;
 
   switch (kind) {
     case EDGE_KIND.BeltToBelt: {
@@ -3551,8 +3100,6 @@ export function disconnectEdgeDirect(store: FactoryStore, edgeId: number): boole
         }
         bp.occupiedEndpoints[toB] = (bp.occupiedEndpoints[toB] ?? 0) & ~(1 << toIndex);
       }
-      if (recomputeBeltDerivedState(store, fromSlot)) yawChanged = true;
-      if (recomputeBeltDerivedState(store, toSlot)) yawChanged = true;
       break;
     }
 
@@ -3577,7 +3124,6 @@ export function disconnectEdgeDirect(store: FactoryStore, edgeId: number): boole
       if ((store.kind[toSlot] ?? 0) === KIND_CODE.Splitter) {
         clearSplitterPriorityOnPortDetach(store, toSlot, toIndex);
       }
-      if (recomputeBeltDerivedState(store, fromSlot)) yawChanged = true;
       break;
     }
 
@@ -3601,7 +3147,6 @@ export function disconnectEdgeDirect(store: FactoryStore, edgeId: number): boole
         store.beltPool.inPortIndex[toB] = -1;
         store.beltPool.inPortEdgeId[toB] = -1;
       }
-      if (recomputeBeltDerivedState(store, toSlot)) yawChanged = true;
       break;
     }
 
@@ -3698,7 +3243,7 @@ export function disconnectEdgeDirect(store: FactoryStore, edgeId: number): boole
   store.edgeFromSlot[lastEdge] = -1;
   store.edgeToSlot[lastEdge] = -1;
 
-  return yawChanged;
+  return true;
 }
 
 /** Collects all explicit edge IDs attached to `slot` (in safe snapshot order for disconnecting). */

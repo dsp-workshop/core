@@ -1,11 +1,17 @@
 import {
   BuildingKind,
   blueprintToFactory,
+  cloneFactory,
   createFactory,
+  createHistory,
   decodeFactory,
+  diagnoseFactory,
+  diagnoseMerge,
+  editFactory,
   encodeFactory,
   type Factory,
   factoryToBlueprint,
+  filterFactory,
   ItemId,
   RecipeId,
   SignalIconId,
@@ -70,7 +76,7 @@ function synthesizeFactory(targetBuildings: number): {
   let expectedChecksum = 0;
 
   const factory = createFactory();
-  factory.edit((d) => {
+  editFactory(factory, (d) => {
     const gridWidth = 2000;
     let placed = 0;
 
@@ -261,10 +267,29 @@ function measureSoaFootprintBytes(factory: Factory): number {
     c.recipeId.byteLength +
     c.filterId.byteLength +
     c.beltOutSlot.byteLength +
-    c.beltMainInSlot.byteLength +
     c.stackBottomSlot.byteLength +
     c.stackTopSlot.byteLength
   );
+}
+
+interface BenchmarkRow {
+  readonly scale: number;
+  readonly soaBytes: number;
+  readonly bytesPerBuilding: number;
+  readonly scanMs: number;
+  readonly encodeMs: number;
+  readonly decodeMs: number;
+  readonly snapshotBytes: number;
+  readonly editMs: number;
+  readonly patchBytes: number;
+  readonly undoMs: number;
+  readonly redoMs: number;
+  readonly fullCloneMs: number;
+  readonly subsetCloneMs: number;
+  readonly diagnoseMs?: number;
+  readonly diagnoseMergeMs?: number;
+  readonly bpExportMs?: number;
+  readonly bpImportMs?: number;
 }
 
 function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): BenchmarkRow {
@@ -296,20 +321,27 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
   expect(sum).toBeCloseTo(expectedChecksum, 0);
 
   // 2. Binary v1 encode/decode
-  const tEnc0 = performance.now();
-  const snapshotBytes = encodeFactory(factory);
-  const encodeMs = performance.now() - tEnc0;
+  let encodeMs = 0;
+  let decodeMs = 0;
+  let snapshotBytesLen = 0;
+  {
+    const tEnc0 = performance.now();
+    const snapshotBytes = encodeFactory(factory);
+    encodeMs = performance.now() - tEnc0;
+    snapshotBytesLen = snapshotBytes.byteLength;
 
-  const tDec0 = performance.now();
-  const decoded = decodeFactory(snapshotBytes);
-  const decodeMs = performance.now() - tDec0;
-  expect(decoded.columns.count).toBe(scale);
+    const tDec0 = performance.now();
+    const decoded = decodeFactory(snapshotBytes);
+    decodeMs = performance.now() - tDec0;
+    expect(decoded.columns.count).toBe(scale);
+  }
 
-  // 3. Incremental edit() + apply() undo/redo patch
+  // 3. Incremental editFactory() + createHistory() undo/redo
+  const history = createHistory(factory);
   const sampleBelts = beltIds.slice(0, Math.min(100, beltIds.length));
   const sampleAsms = asmIds.slice(0, Math.min(50, asmIds.length));
   const tEdit0 = performance.now();
-  const undoPatch = factory.edit((d) => {
+  editFactory(factory, (d) => {
     for (const id of sampleBelts) {
       const b = d.getBuilding(id);
       if (b?.kind === BuildingKind.ConveyorBelt) {
@@ -324,31 +356,66 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
     }
   });
   const editMs = performance.now() - tEdit0;
-  expect(undoPatch).toBeDefined();
-  const patchBytes = undoPatch?.byteLength ?? 0;
+  expect(history.cursor).toBe(1);
+  const patchBytes = history.steps[0]?.byteLength ?? 0;
 
   const tUndo0 = performance.now();
-  const redoPatch = undoPatch ? factory.apply(undoPatch) : undefined;
+  const undone = history.undo();
   const undoMs = performance.now() - tUndo0;
+  expect(undone).toBe(true);
 
   const tRedo0 = performance.now();
-  const undoAgain = redoPatch ? factory.apply(redoPatch) : undefined;
+  const redone = history.redo();
   const redoMs = performance.now() - tRedo0;
-  if (undoAgain) {
-    factory.apply(undoAgain);
-  }
+  expect(redone).toBe(true);
+  history.undo();
+  history.dispose();
 
   // 4. Full clone & subset clone
-  const tClone0 = performance.now();
-  const fullClone = factory.clone();
-  const fullCloneMs = performance.now() - tClone0;
-  expect(fullClone.columns.count).toBe(scale);
+  let fullCloneMs = 0;
+  {
+    const tClone0 = performance.now();
+    const fullClone = cloneFactory(factory);
+    fullCloneMs = performance.now() - tClone0;
+    expect(fullClone.columns.count).toBe(scale);
+  }
 
-  const selection = Array.from(factory.columns.buildingId.subarray(0, Math.min(1000, scale)));
-  const tSub0 = performance.now();
-  const subClone = factory.clone(selection);
-  const subsetCloneMs = performance.now() - tSub0;
-  expect(subClone.columns.count).toBe(selection.length);
+  let subsetCloneMs = 0;
+  {
+    const selection = Array.from(factory.columns.buildingId.subarray(0, Math.min(1000, scale)));
+    const tSub0 = performance.now();
+    const subClone = cloneFactory(filterFactory(factory, selection));
+    subsetCloneMs = performance.now() - tSub0;
+    expect(subClone.columns.count).toBe(selection.length);
+  }
+
+  // 5. Incremental BVH diagnostics & ghost merge diagnostics (up to 100k target scale)
+  let diagnoseMs: number | undefined;
+  let diagnoseMergeMs: number | undefined;
+  if (scale <= 100_000) {
+    const ghost = createFactory();
+    editFactory(ghost, (d) => {
+      for (let i = 0; i < 4; i += 1) {
+        d.add({ itemId: ItemId.TeslaTower, position: { x: i * 4, y: 0, z: 0 } });
+        d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: i, y: 1, z: 0 } });
+      }
+    });
+    // Warm up BVH once, then measure incremental diagnoseFactory + diagnoseMerge
+    diagnoseFactory(factory);
+    editFactory(factory, (d) => {
+      const first = d.getBuilding(beltIds[0] ?? 1);
+      if (first?.kind === BuildingKind.ConveyorBelt) {
+        first.itemId = ItemId.ConveyorBeltMkII;
+      }
+    });
+    const tDiag0 = performance.now();
+    diagnoseFactory(factory);
+    diagnoseMs = performance.now() - tDiag0;
+
+    const tMergeDiag0 = performance.now();
+    diagnoseMerge(factory, ghost, { origin: { x: 0, y: 0, z: 0 } });
+    diagnoseMergeMs = performance.now() - tMergeDiag0;
+  }
 
   let bpExportMs: number | undefined;
   let bpImportMs: number | undefined;
@@ -371,13 +438,15 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
     scanMs,
     encodeMs,
     decodeMs,
-    snapshotBytes: snapshotBytes.byteLength,
+    snapshotBytes: snapshotBytesLen,
     editMs,
     patchBytes,
     undoMs,
     redoMs,
     fullCloneMs,
     subsetCloneMs,
+    diagnoseMs,
+    diagnoseMergeMs,
     bpExportMs,
     bpImportMs,
   };
@@ -401,16 +470,20 @@ describe("@dspws/core 10k-500k SoA & Blueprint projection benchmarks", () => {
 
     const lines = [
       "",
-      "| Scale | SoA Bytes (B/bldg) | Scan (ms) | Encode (ms) | Decode (ms) | Snapshot | Edit (ms) | Patch (B) | Undo/Redo (ms) | Full Clone (ms) | Subset Clone 1k (ms) | BP Export / Import (ms) |",
-      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| Scale | SoA Bytes (B/bldg) | Scan (ms) | Encode (ms) | Decode (ms) | Snapshot | Edit (ms) | Patch (B) | Undo/Redo (ms) | Full Clone (ms) | Subset Clone 1k (ms) | Diag / Merge (ms) | BP Export / Import (ms) |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ];
     for (const r of rows) {
       const bpCol =
         r.bpExportMs !== undefined && r.bpImportMs !== undefined
           ? `${r.bpExportMs.toFixed(1)} / ${r.bpImportMs.toFixed(1)}`
           : "—";
+      const diagCol =
+        r.diagnoseMs !== undefined && r.diagnoseMergeMs !== undefined
+          ? `${r.diagnoseMs.toFixed(2)} / ${r.diagnoseMergeMs.toFixed(2)}`
+          : "—";
       lines.push(
-        `| ${r.scale.toLocaleString("en-US")} | ${r.soaBytes.toLocaleString("en-US")} (${r.bytesPerBuilding.toFixed(1)}) | ${r.scanMs.toFixed(2)} | ${r.encodeMs.toFixed(1)} | ${r.decodeMs.toFixed(1)} | ${(r.snapshotBytes / (1024 * 1024)).toFixed(2)} MB | ${r.editMs.toFixed(2)} | ${r.patchBytes} | ${r.undoMs.toFixed(2)} / ${r.redoMs.toFixed(2)} | ${r.fullCloneMs.toFixed(1)} | ${r.subsetCloneMs.toFixed(2)} | ${bpCol} |`,
+        `| ${r.scale.toLocaleString("en-US")} | ${r.soaBytes.toLocaleString("en-US")} (${r.bytesPerBuilding.toFixed(1)}) | ${r.scanMs.toFixed(2)} | ${r.encodeMs.toFixed(1)} | ${r.decodeMs.toFixed(1)} | ${(r.snapshotBytes / (1024 * 1024)).toFixed(2)} MB | ${r.editMs.toFixed(2)} | ${r.patchBytes} | ${r.undoMs.toFixed(2)} / ${r.redoMs.toFixed(2)} | ${r.fullCloneMs.toFixed(1)} | ${r.subsetCloneMs.toFixed(2)} | ${diagCol} | ${bpCol} |`,
       );
     }
     const mem = process.memoryUsage();
@@ -423,7 +496,7 @@ describe("@dspws/core 10k-500k SoA & Blueprint projection benchmarks", () => {
     expect(rows).toHaveLength(4);
     expect(mem.heapUsed).toBeLessThan(1024 * 1024 * 1024);
     for (const row of rows) {
-      expect(row.bytesPerBuilding).toBeCloseTo(59, 0);
+      expect(row.bytesPerBuilding).toBeCloseTo(55, 0);
     }
   });
 });

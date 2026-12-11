@@ -1,12 +1,8 @@
-import { FactoryError, FactoryErrorCode } from "../engine/error.js";
+import type { BeltPath, ConveyorBelt } from "../contracts.js";
+import { BuildingKind, type FactoryStore, KIND_CODE, slotOf } from "../engine/factory-store.js";
+import type { FactoryViewBinding } from "../engine/view.js";
+import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
 import {
-  ensureBeltAux,
-  ensureBeltPoolEntry,
-  type FactoryStore,
-  KIND_CODE,
-} from "../engine/factory-store.js";
-import {
-  type Box3,
   type CubicBezier3,
   DEGREES_PER_RADIAN_F32,
   GRID_ANGLE,
@@ -29,23 +25,13 @@ import {
   vec3Scale,
   vec3Sub,
 } from "../math/vec3.js";
-
-export interface ConveyorBeltPath {
-  readonly curves: readonly CubicBezier3[];
-  readonly bounds: Box3;
-  readonly pivotIndex: number;
-  readonly stepCount: number;
-  readonly steps: readonly Pose[];
-  stepAt(index: number): Pose;
-}
+import { resolveMainInputSlot } from "./belt-inputs.js";
 
 const TICK_STEP_F32 = Math.fround(0.06);
 const TICK_BIAS_F32 = Math.fround(0.3);
 const FACTOR_BASE_F32 = Math.fround(0.55192);
 const FACTOR_MAX_F32 = Math.fround(0.66667);
 const FACTOR_SPAN_F32 = Math.fround(FACTOR_MAX_F32 - FACTOR_BASE_F32);
-const EPS_001_F32 = Math.fround(0.001);
-const POLE_EPS_F32 = Math.fround(0.000001);
 
 interface ArcData {
   readonly center: Vector3;
@@ -93,11 +79,13 @@ interface BeltShape {
   readonly targetOutTilt: number;
 }
 
-interface BeltPathCache {
+interface CachedBeltPath {
   readonly shape: BeltShape;
-  readonly path: ConveyorBeltPath;
+  readonly path: BeltPath;
   stateVersion: number;
 }
+
+const VIEW_BELT_PATH_CACHE = new WeakMap<FactoryViewBinding, Map<number, CachedBeltPath>>();
 
 function roundToEven(value: number): number {
   const floor = Math.floor(value);
@@ -465,97 +453,12 @@ function projectSample(
   });
 }
 
-function computeBounds(arc: ArcData, extension: ArcData | null, referenceLongitude: number): Box3 {
-  const radial = vec3Normalize(arc.center);
-  let minLon = Number.POSITIVE_INFINITY;
-  let maxLon = Number.NEGATIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let minRadial = Number.POSITIVE_INFINITY;
-  let maxRadius = 0;
-  let nearPole = false;
-
-  const include = (point: Vector3): void => {
-    let lon = Math.fround(Math.fround(Math.atan2(point.x, -point.z)) / GRID_ANGLE);
-    lon = Math.fround(
-      lon + Math.fround(Math.round(Math.fround((referenceLongitude - lon) / 1000)) * 1000),
-    );
-    minLon = Math.min(minLon, lon);
-    maxLon = Math.max(maxLon, lon);
-    minY = Math.min(minY, point.y);
-    maxY = Math.max(maxY, point.y);
-    minRadial = Math.min(minRadial, vec3Dot(point, radial));
-    maxRadius = Math.max(maxRadius, vec3Length(point));
-    if (
-      Math.fround(Math.fround(point.x * point.x) + Math.fround(point.z * point.z)) < POLE_EPS_F32
-    ) {
-      nearPole = true;
-    }
-  };
-
-  include(arc.center);
-  include(arc.start);
-  include(arc.controlA);
-  include(arc.controlB);
-  include(arc.end);
-  if (extension !== null) {
-    include(extension.start);
-    include(extension.controlA);
-    include(extension.controlB);
-    include(extension.end);
-  }
-
-  const radiusMin = Math.fround(minRadial - EPS_001_F32);
-  const radiusMax = Math.fround(maxRadius + EPS_001_F32);
-  if (
-    nearPole ||
-    !(
-      radiusMin > 0 &&
-      radiusMax < Number.POSITIVE_INFINITY &&
-      maxLon - minLon < 250 &&
-      minLon > referenceLongitude - 499 &&
-      maxLon < referenceLongitude + 499
-    )
-  ) {
-    const negInf = Number.NEGATIVE_INFINITY;
-    const posInf = Number.POSITIVE_INFINITY;
-    return Object.freeze({
-      min: Object.freeze({ x: negInf, y: negInf, z: negInf }),
-      max: Object.freeze({ x: posInf, y: posInf, z: posInf }),
-    });
-  }
-
-  const yMin = Math.fround(minY - EPS_001_F32);
-  const yMax = Math.fround(maxY + EPS_001_F32);
-  const latMin = Math.fround(
-    Math.fround(Math.asin(clamp(Math.fround(yMin / (yMin < 0 ? radiusMin : radiusMax)), -1, 1))) /
-      GRID_ANGLE,
-  );
-  const latMax = Math.fround(
-    Math.fround(Math.asin(clamp(Math.fround(yMax / (yMax < 0 ? radiusMax : radiusMin)), -1, 1))) /
-      GRID_ANGLE,
-  );
-
-  return Object.freeze({
-    min: Object.freeze({
-      x: Math.fround(minLon - EPS_001_F32),
-      y: latMin,
-      z: Math.fround(Math.fround(radiusMin - SURFACE_RADIUS) / LAYER_METRES),
-    }),
-    max: Object.freeze({
-      x: Math.fround(maxLon + EPS_001_F32),
-      y: latMax,
-      z: Math.fround(Math.fround(radiusMax - SURFACE_RADIUS) / LAYER_METRES),
-    }),
-  });
-}
-
 function toCurve(arc: ArcData, referenceLongitude: number): CubicBezier3 {
   return Object.freeze({
-    start: Object.freeze(toLocal(arc.start, referenceLongitude)),
-    startControl: Object.freeze(toLocal(arc.controlA, referenceLongitude)),
-    endControl: Object.freeze(toLocal(arc.controlB, referenceLongitude)),
-    end: Object.freeze(toLocal(arc.end, referenceLongitude)),
+    p0: Object.freeze(toLocal(arc.start, referenceLongitude)),
+    p1: Object.freeze(toLocal(arc.controlA, referenceLongitude)),
+    p2: Object.freeze(toLocal(arc.controlB, referenceLongitude)),
+    p3: Object.freeze(toLocal(arc.end, referenceLongitude)),
   });
 }
 
@@ -567,19 +470,57 @@ function readSlotPos(store: FactoryStore, slot: number): Vector3 {
   };
 }
 
-function readBeltShape(store: FactoryStore, beltSlot: number): BeltShape {
-  const inSlot = store.beltMainInSlot[beltSlot] ?? -1;
-  const outSlot = store.beltOutSlot[beltSlot] ?? -1;
-  const targetInSlot = outSlot >= 0 ? (store.beltMainInSlot[outSlot] ?? -1) : -1;
+function deriveBeltYawIfMissing(
+  store: FactoryStore,
+  beltSlot: number,
+  inSlot: number,
+  outSlot: number,
+): number {
+  let dx = 0;
+  let dy = 1;
+  if (outSlot >= 0) {
+    dx = Math.fround((store.posX[outSlot] ?? 0) - (store.posX[beltSlot] ?? 0));
+    dy = Math.fround((store.posY[outSlot] ?? 0) - (store.posY[beltSlot] ?? 0));
+  } else if (inSlot >= 0) {
+    dx = Math.fround((store.posX[beltSlot] ?? 0) - (store.posX[inSlot] ?? 0));
+    dy = Math.fround((store.posY[beltSlot] ?? 0) - (store.posY[inSlot] ?? 0));
+  } else {
+    return store.yaw[beltSlot] ?? 0;
+  }
+  if (dx === 0 && dy === 0) {
+    return store.yaw[beltSlot] ?? 0;
+  }
+  return Math.fround(Math.atan2(dx, dy) * (180 / Math.PI));
+}
+
+function readBeltShape(viewBinding: FactoryViewBinding, beltSlot: number): BeltShape {
+  const store = viewBinding.store;
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+
+  const inSlot = resolveMainInputSlot(store, beltSlot, includesFn);
+  const rawOutSlot = store.beltOutSlot[beltSlot] ?? -1;
+  const outSlot =
+    rawOutSlot >= 0 && (includesFn === undefined || includesFn(rawOutSlot)) ? rawOutSlot : -1;
+  const targetInSlot = outSlot >= 0 ? resolveMainInputSlot(store, outSlot, includesFn) : -1;
   const hasExtension = outSlot >= 0 && targetInSlot !== beltSlot;
-  const targetOutSlot = hasExtension && outSlot >= 0 ? (store.beltOutSlot[outSlot] ?? -1) : -1;
+  const rawTargetOut = hasExtension && outSlot >= 0 ? (store.beltOutSlot[outSlot] ?? -1) : -1;
+  const targetOutSlot =
+    rawTargetOut >= 0 && (includesFn === undefined || includesFn(rawTargetOut)) ? rawTargetOut : -1;
+
+  const storedYaw = store.yaw[beltSlot] ?? 0;
+  const yaw =
+    outSlot >= 0 || inSlot >= 0
+      ? deriveBeltYawIfMissing(store, beltSlot, inSlot, outSlot)
+      : storedYaw;
 
   return {
     posX: store.posX[beltSlot] ?? 0,
     posY: store.posY[beltSlot] ?? 0,
     posZ: store.posZ[beltSlot] ?? 0,
     tilt: store.tilt[beltSlot] ?? 0,
-    yaw: store.yaw[beltSlot] ?? 0,
+    yaw,
     inSlot,
     inX: inSlot >= 0 ? (store.posX[inSlot] ?? 0) : 0,
     inY: inSlot >= 0 ? (store.posY[inSlot] ?? 0) : 0,
@@ -635,7 +576,12 @@ function shapesEqual(a: BeltShape, b: BeltShape): boolean {
   );
 }
 
-function buildBeltPath(store: FactoryStore, beltSlot: number, shape: BeltShape): ConveyorBeltPath {
+function buildBeltPath(
+  viewBinding: FactoryViewBinding,
+  beltSlot: number,
+  shape: BeltShape,
+): BeltPath {
+  const store = viewBinding.store;
   const beltPos = readSlotPos(store, beltSlot);
   const inputPos = shape.inSlot >= 0 ? readSlotPos(store, shape.inSlot) : null;
   const outputPos = shape.outSlot >= 0 ? readSlotPos(store, shape.outSlot) : null;
@@ -665,43 +611,30 @@ function buildBeltPath(store: FactoryStore, beltSlot: number, shape: BeltShape):
   const yaw = shape.yaw;
   const totalSteps = arc.length + (extension !== null ? extension.length : 0);
   const endTangent = extension !== null ? extension.tangentTarget : arc.end;
+  const mainInputId = shape.inSlot >= 0 ? (store.buildingId[shape.inSlot] ?? 0) : 0;
+  const curves =
+    extension === null
+      ? Object.freeze([toCurve(arc, refLon)])
+      : Object.freeze([toCurve(arc, refLon), toCurve(extension, refLon)]);
 
   const sampleWorldPoint = (index: number): Vector3 =>
     index < arc.length ? arcPoint(arc, index) : arcPoint(extension as ArcData, index - arc.length);
 
-  const computeStepAt = (index: number): Pose => {
-    const earlier = index === 0 ? arc.start : sampleWorldPoint(index - 1);
-    const point = sampleWorldPoint(index);
-    const later = index + 1 === totalSteps ? endTangent : sampleWorldPoint(index + 1);
-    return projectSample(arc, refLon, yaw, index, earlier, point, later);
-  };
-
-  let curvesCache: readonly CubicBezier3[] | undefined;
-  let boundsCache: Box3 | undefined;
   let stepsCache: readonly Pose[] | undefined;
 
   return Object.freeze({
-    get curves(): readonly CubicBezier3[] {
-      if (curvesCache === undefined) {
-        curvesCache =
-          extension === null
-            ? Object.freeze([toCurve(arc, refLon)])
-            : Object.freeze([toCurve(arc, refLon), toCurve(extension, refLon)]);
+    get mainInput(): ConveyorBelt | undefined {
+      if (mainInputId <= 0 || !viewBinding.includesId(mainInputId)) {
+        return undefined;
       }
-      return curvesCache;
+      const liveSlot = slotOf(store, mainInputId);
+      return liveSlot >= 0
+        ? (getBuildingHandleBySlot(viewBinding, liveSlot) as ConveyorBelt)
+        : undefined;
     },
-    get bounds(): Box3 {
-      if (boundsCache === undefined) {
-        boundsCache = computeBounds(arc, extension, refLon);
-      }
-      return boundsCache;
-    },
-    get pivotIndex(): number {
-      return arc.before;
-    },
-    get stepCount(): number {
-      return totalSteps;
-    },
+    curves,
+    pivotIndex: arc.before,
+    stepCount: totalSteps,
     get steps(): readonly Pose[] {
       if (stepsCache === undefined) {
         const list: Pose[] = new Array(totalSteps);
@@ -719,33 +652,30 @@ function buildBeltPath(store: FactoryStore, beltSlot: number, shape: BeltShape):
       }
       return stepsCache;
     },
-    stepAt(index: number): Pose {
-      if (!Number.isInteger(index) || index < 0 || index >= totalSteps) {
-        throw new FactoryError(
-          FactoryErrorCode.OUT_OF_RANGE,
-          `Step index ${index} is out of range [0..${totalSteps - 1}].`,
-        );
-      }
-      if (stepsCache !== undefined) {
-        return stepsCache[index] as Pose;
-      }
-      return computeStepAt(index);
-    },
   });
 }
 
 /**
- * Returns the cached lazy {@link ConveyorBeltPath} snapshot for `beltSlot`,
- * recomputing only when the belt or its routing neighborhood shape changes.
+ * Resolves and caches the derived DSP centerline curves, main input belt, and cargo steps
+ * for `belt` within its owning factory or {@link FactoryView}.
  */
-export function getBeltPath(store: FactoryStore, beltSlot: number): ConveyorBeltPath {
-  if (beltSlot < 0 || (store.kind[beltSlot] ?? 0) !== KIND_CODE.ConveyorBelt) {
-    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a conveyor belt.");
+export function resolveBeltPath(belt: ConveyorBelt): BeltPath {
+  const { viewBinding, store, slot, id } = requireLiveHandleInfo(
+    belt,
+    [BuildingKind.ConveyorBelt],
+    "conveyor belt",
+  );
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.ConveyorBelt) {
+    throw new Error("Unexpected kind mismatch for conveyor belt.");
   }
-  const bIdx = ensureBeltPoolEntry(store, beltSlot);
-  const aux = ensureBeltAux(store.beltPool, bIdx);
-  const existing = aux.pathCache as BeltPathCache | undefined;
 
+  let cacheMap = VIEW_BELT_PATH_CACHE.get(viewBinding);
+  if (cacheMap === undefined) {
+    cacheMap = new Map();
+    VIEW_BELT_PATH_CACHE.set(viewBinding, cacheMap);
+  }
+
+  const existing = cacheMap.get(id);
   if (
     existing !== undefined &&
     store.activeEdit === null &&
@@ -754,7 +684,7 @@ export function getBeltPath(store: FactoryStore, beltSlot: number): ConveyorBelt
     return existing.path;
   }
 
-  const shape = readBeltShape(store, beltSlot);
+  const shape = readBeltShape(viewBinding, slot);
   if (existing !== undefined && shapesEqual(existing.shape, shape)) {
     if (store.activeEdit === null) {
       existing.stateVersion = store.stateVersion;
@@ -762,11 +692,11 @@ export function getBeltPath(store: FactoryStore, beltSlot: number): ConveyorBelt
     return existing.path;
   }
 
-  const path = buildBeltPath(store, beltSlot, shape);
-  aux.pathCache = {
+  const path = buildBeltPath(viewBinding, slot, shape);
+  cacheMap.set(id, {
     shape,
     path,
     stateVersion: store.activeEdit === null ? store.stateVersion : -1,
-  } satisfies BeltPathCache;
+  });
   return path;
 }

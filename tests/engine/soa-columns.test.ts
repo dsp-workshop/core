@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { resolveMainInputSlot } from "../../src/analysis/belt-inputs.js";
 import { createFactoryColumns } from "../../src/engine/columns-view.js";
 import { FactoryError, FactoryErrorCode } from "../../src/engine/error.js";
 import {
@@ -38,7 +39,7 @@ import {
 describe("FactoryError and math utilities", () => {
   it("exposes frozen FactoryErrorCode and FactoryError without private/hash fields", () => {
     expect(Object.isFrozen(FactoryErrorCode)).toBe(true);
-    expect(Object.keys(FactoryErrorCode)).toHaveLength(10);
+    expect(Object.keys(FactoryErrorCode)).toHaveLength(9);
 
     const err = new FactoryError(FactoryErrorCode.BUILDING_REMOVED, "Building removed.");
     expect(err).toBeInstanceOf(Error);
@@ -272,8 +273,7 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
     connectEdgeDirect(store, EDGE_KIND.BeltToBelt, a.slot, 0, c.slot, 1);
     stackDirect(store, e.slot, d.slot);
     expect(columns.beltOutSlot[a.slot]).toBe(c.slot);
-    expect(columns.beltMainInSlot[c.slot]).toBe(a.slot);
-    expect(columns.yaw[a.slot]).toBeCloseTo(90, 4);
+    expect(resolveMainInputSlot(store, c.slot)).toBe(a.slot);
     expect(columns.stackTopSlot[d.slot]).toBe(e.slot);
     expect(columns.stackBottomSlot[e.slot]).toBe(d.slot);
 
@@ -311,10 +311,10 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
     expect(edgeId).toBe(0);
     disconnectEdgeDirect(store, edgeId);
     expect(columns.beltOutSlot[a.slot]).toBe(-1);
-    expect(columns.beltMainInSlot[c.slot]).toBe(-1);
+    expect(resolveMainInputSlot(store, c.slot)).toBe(-1);
   });
 
-  it("synchronizes lab stack settings and derives deterministic belt routing yaw", () => {
+  it("synchronizes lab stack settings and resolves 3-way belt merge main input", () => {
     const store = createFactoryStore();
     const lab1 = addBuildingDirect(store, {
       itemId: ItemId.MatrixLab,
@@ -353,7 +353,6 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
     connectEdgeDirect(store, EDGE_KIND.BeltToBelt, left.slot, 0, center.slot, 1);
     connectEdgeDirect(store, EDGE_KIND.BeltToBelt, back.slot, 0, center.slot, 2);
 
-    expect(store.beltMainInSlot[center.slot]).toBe(back.slot);
-    expect(store.yaw[center.slot]).toBeCloseTo(0, 4);
+    expect(resolveMainInputSlot(store, center.slot)).toBe(back.slot);
   });
 });

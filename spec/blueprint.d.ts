@@ -1,6 +1,6 @@
 import type { Blueprint, BlueprintLayout } from "@dspws/blueprint";
-import type { Factory } from "./factory.js";
-import type { SignalIconId } from "./signal-icons.js";
+import type { SignalIconId } from "./catalog/signal-icons.js";
+import type { Factory, FactoryView } from "./factory.js";
 
 /** Optional metadata overrides when converting a {@link Factory} via {@link factoryToBlueprint}. */
 export interface BlueprintExportOptions {
@@ -31,17 +31,18 @@ export interface BlueprintExportOptions {
 }
 
 /**
- * Projects a {@link Factory} into a native DSP {@link Blueprint} structure.
+ * Projects a {@link Factory} or filtered {@link FactoryView} into a native DSP {@link Blueprint} structure.
  *
  * Automatically shifts negative or out-of-bounds areas and validates shifted connection and stack geometry.
+ * Connections or stacks pointing outside a filtered {@link FactoryView} are omitted cleanly.
  *
- * @param factory - Source factory to project.
+ * @param factory - Source factory or filtered ROI view to project.
  * @param options - Optional blueprint header metadata overrides.
  * @returns Validated {@link Blueprint} object.
- * @throws {@link FactoryError} (`INVALID_BLUEPRINT`) if factory state cannot be represented cleanly in a blueprint.
+ * @throws {@link FactoryError} (`INVALID_BLUEPRINT`) if visible state cannot be represented cleanly in a blueprint.
  */
 export declare function factoryToBlueprint(
-  factory: Factory,
+  factory: FactoryView,
   options?: BlueprintExportOptions,
 ): Blueprint;
 

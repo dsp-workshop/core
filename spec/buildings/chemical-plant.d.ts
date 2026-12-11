@@ -1,5 +1,5 @@
-import type { ItemId } from "../items.js";
-import type { RecipeId } from "../recipes.js";
+import type { ChemicalPlantItemId } from "../catalog/items.js";
+import type { ChemicalPlantRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
   CanProduce,
@@ -8,21 +8,6 @@ import type {
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "./building.js";
-
-/** Chemical plant item identifiers supporting in-place model upgrades. */
-export type ChemicalPlantItemId = typeof ItemId.ChemicalPlant | typeof ItemId.QuantumChemicalPlant;
-
-/** Union of chemical plant recipe identifiers. */
-export type ChemicalPlantRecipeId =
-  | typeof RecipeId.Plastic
-  | typeof RecipeId.SulfuricAcid
-  | typeof RecipeId.OrganicCrystal
-  | typeof RecipeId.Graphene
-  | typeof RecipeId.GrapheneAdvanced
-  | typeof RecipeId.CarbonNanotube
-  | typeof RecipeId.CarbonNanotubeAdvanced
-  | typeof RecipeId.ExplosiveUnit
-  | typeof RecipeId.CrystalExplosiveUnit;
 
 /** Creation options for adding a {@link ChemicalPlant} via {@link FactoryDraft.add}. */
 export interface ChemicalPlantInitOptions extends UprightBuildingInitOptions {
@@ -40,7 +25,7 @@ export interface ChemicalPlant extends UprightBuilding, HasSlots, CanProduce {
   readonly recipeId: ChemicalPlantRecipeId | undefined;
 }
 
-/** Mutable {@link ChemicalPlant} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link ChemicalPlant} handle valid only inside an active `editFactory` session. */
 export interface ChemicalPlantDraft extends Omit<ChemicalPlant, keyof CanProduce>, CanProduceDraft {
   /** Active chemical plant tier. Assigning upgrades or downgrades the facility in place. */
   itemId: ChemicalPlantItemId;

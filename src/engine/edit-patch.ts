@@ -4,6 +4,7 @@ import {
   addBuildingDirect,
   type BuildingAddInput,
   type BuildingSnapshot,
+  type CommitDelta,
   captureBuildingSnapshot,
   collectEdgeIdsForSlot,
   connectEdgeDirect,
@@ -14,11 +15,10 @@ import {
   type FactoryStore,
   hasExplicitConnections,
   KIND_CODE,
-  recomputeBeltDerivedState,
+  notifyCommit,
   removeBuildingSlotDirect,
   requireSlot,
   restoreBuildingSnapshotAtSlot,
-  setDerivedAddonBeltLink,
   slotOf,
   stackDirect,
   unstackDirect,
@@ -30,21 +30,7 @@ export interface FactoryPatch {
   readonly byteLength: number;
 }
 
-export type DenseNumberField =
-  | "itemId"
-  | "variant"
-  | "posX"
-  | "posY"
-  | "posZ"
-  | "endPosX"
-  | "endPosY"
-  | "endPosZ"
-  | "yaw"
-  | "tilt"
-  | "flags"
-  | "recipeId"
-  | "filterId"
-  | "beltExplicitYaw";
+export type DenseNumberField = "itemId" | "variant" | "flags" | "recipeId" | "filterId";
 
 export type MonitorNumericField =
   | "offset"
@@ -117,12 +103,6 @@ type PatchOp =
       readonly filterId: number;
     }
   | {
-      readonly op: "setAddonBeltLink";
-      readonly addonId: number;
-      readonly role: "monitor" | "cargo" | "proliferator";
-      readonly beltId: number;
-    }
-  | {
       readonly op: "connectEdge";
       readonly edgeKind: EdgeKind;
       readonly fromId: number;
@@ -173,7 +153,6 @@ function estimateOpBytes(op: PatchOp): number {
     case "setMonitorField":
     case "setDepotBannedCount":
     case "setDepotCellFilter":
-    case "setAddonBeltLink":
     case "stackLink":
     case "unstackLink":
       return 32;
@@ -203,30 +182,12 @@ function readDenseField(store: FactoryStore, slot: number, field: DenseNumberFie
       return store.itemId[slot] ?? 0;
     case "variant":
       return store.variant[slot] ?? 0;
-    case "posX":
-      return store.posX[slot] ?? 0;
-    case "posY":
-      return store.posY[slot] ?? 0;
-    case "posZ":
-      return store.posZ[slot] ?? 0;
-    case "endPosX":
-      return store.endPosX[slot] ?? 0;
-    case "endPosY":
-      return store.endPosY[slot] ?? 0;
-    case "endPosZ":
-      return store.endPosZ[slot] ?? 0;
-    case "yaw":
-      return store.yaw[slot] ?? 0;
-    case "tilt":
-      return store.tilt[slot] ?? 0;
     case "flags":
       return store.flags[slot] ?? 0;
     case "recipeId":
       return store.recipeId[slot] ?? 0;
     case "filterId":
       return store.filterId[slot] ?? 0;
-    case "beltExplicitYaw":
-      return store.beltExplicitYaw[slot] ?? Number.NaN;
   }
 }
 
@@ -243,30 +204,6 @@ function writeDenseField(
     case "variant":
       store.variant[slot] = value;
       return;
-    case "posX":
-      store.posX[slot] = value;
-      return;
-    case "posY":
-      store.posY[slot] = value;
-      return;
-    case "posZ":
-      store.posZ[slot] = value;
-      return;
-    case "endPosX":
-      store.endPosX[slot] = value;
-      return;
-    case "endPosY":
-      store.endPosY[slot] = value;
-      return;
-    case "endPosZ":
-      store.endPosZ[slot] = value;
-      return;
-    case "yaw":
-      store.yaw[slot] = value;
-      return;
-    case "tilt":
-      store.tilt[slot] = value;
-      return;
     case "flags":
       store.flags[slot] = value;
       return;
@@ -275,9 +212,6 @@ function writeDenseField(
       return;
     case "filterId":
       store.filterId[slot] = value;
-      return;
-    case "beltExplicitYaw":
-      store.beltExplicitYaw[slot] = value;
       return;
   }
 }
@@ -451,11 +385,49 @@ function findEdgeId(
   return -1;
 }
 
+/** Tracks net building ID additions, removals, and updates within a committed edit or replay. */
+export class DeltaTracker {
+  private readonly added = new Set<number>();
+  private readonly removed = new Set<number>();
+  private readonly updated = new Set<number>();
+
+  onAdd(id: number): void {
+    this.removed.delete(id);
+    this.updated.delete(id);
+    this.added.add(id);
+  }
+
+  onRemove(id: number): void {
+    if (this.added.has(id)) {
+      this.added.delete(id);
+      this.updated.delete(id);
+    } else {
+      this.updated.delete(id);
+      this.removed.add(id);
+    }
+  }
+
+  onUpdate(id: number): void {
+    if (!this.added.has(id) && !this.removed.has(id)) {
+      this.updated.add(id);
+    }
+  }
+
+  toDelta(): CommitDelta {
+    return {
+      addedIds: [...this.added],
+      removedIds: [...this.removed],
+      updatedIds: [...this.updated],
+    };
+  }
+}
+
 function applyOp(
   store: FactoryStore,
   op: PatchOp,
   inverseOut: PatchOp[] | null,
   removedIdsOut?: number[],
+  deltaOut?: DeltaTracker,
 ): void {
   switch (op.op) {
     case "removeBuilding": {
@@ -471,6 +443,7 @@ function applyOp(
         });
       }
       removeBuildingSlotDirect(store, slot);
+      deltaOut?.onRemove(op.buildingId);
       if (removedIdsOut !== undefined) {
         removedIdsOut.push(op.buildingId);
       }
@@ -490,6 +463,7 @@ function applyOp(
         });
       }
       restoreBuildingSnapshotAtSlot(store, op.snapshot, op.targetSlot);
+      deltaOut?.onAdd(op.snapshot.buildingId);
       if (op.nextNextId !== null) {
         store.nextId = op.nextNextId;
       } else if (store.nextId <= op.snapshot.buildingId) {
@@ -510,21 +484,7 @@ function applyOp(
         });
       }
       writeDenseField(store, slot, op.field, op.value);
-      if ((store.kind[slot] ?? 0) === KIND_CODE.ConveyorBelt) {
-        if (
-          op.field === "posX" ||
-          op.field === "posY" ||
-          op.field === "posZ" ||
-          op.field === "tilt" ||
-          op.field === "beltExplicitYaw"
-        ) {
-          recomputeBeltDerivedState(store, slot);
-          const outSlot = store.beltOutSlot[slot] ?? -1;
-          if (outSlot >= 0) {
-            recomputeBeltDerivedState(store, outSlot);
-          }
-        }
-      }
+      deltaOut?.onUpdate(op.buildingId);
       return;
     }
 
@@ -551,6 +511,7 @@ function applyOp(
         store.beltPool.signalIconId[bIdx] = op.iconId;
         store.beltPool.signalNumber[bIdx] = op.number;
       }
+      deltaOut?.onUpdate(op.buildingId);
       return;
     }
 
@@ -575,6 +536,7 @@ function applyOp(
       store.filterId[slot] = op.priorityFilterId;
       sp.priorityPresets[sIdx] = op.priorityPresets;
       sp.priorityFilterPresetId[sIdx] = op.priorityFilterPresetId;
+      deltaOut?.onUpdate(op.buildingId);
       return;
     }
 
@@ -591,6 +553,7 @@ function applyOp(
         });
       }
       writeMonitorField(store, mIdx, op.field, op.value);
+      deltaOut?.onUpdate(op.buildingId);
       return;
     }
 
@@ -606,6 +569,7 @@ function applyOp(
         });
       }
       store.depotPool.bannedCount[dIdx] = op.bannedCount;
+      deltaOut?.onUpdate(op.buildingId);
       return;
     }
 
@@ -623,33 +587,7 @@ function applyOp(
         });
       }
       store.depotPool.cellFilters[offset] = op.filterId;
-      return;
-    }
-
-    case "setAddonBeltLink": {
-      const addonSlot = requireSlot(store, op.addonId);
-      const beltSlot = op.beltId > 0 ? requireSlot(store, op.beltId) : -1;
-      if (inverseOut !== null) {
-        let prevBeltSlot = -1;
-        const sIdx = store.sparseIndex[addonSlot] ?? -1;
-        if (sIdx >= 0) {
-          if (op.role === "monitor") {
-            prevBeltSlot = store.monitorPool.targetBeltSlot[sIdx] ?? -1;
-          } else if (op.role === "cargo") {
-            prevBeltSlot = store.sprayCoaterPool.cargoBeltSlot[sIdx] ?? -1;
-          } else {
-            prevBeltSlot = store.sprayCoaterPool.proliferatorBeltSlot[sIdx] ?? -1;
-          }
-        }
-        const prevBeltId = prevBeltSlot >= 0 ? (store.buildingId[prevBeltSlot] ?? 0) : 0;
-        inverseOut.push({
-          op: "setAddonBeltLink",
-          addonId: op.addonId,
-          role: op.role,
-          beltId: prevBeltId,
-        });
-      }
-      setDerivedAddonBeltLink(store, addonSlot, op.role, beltSlot);
+      deltaOut?.onUpdate(op.buildingId);
       return;
     }
 
@@ -684,6 +622,8 @@ function applyOp(
           preferredBeltEndpoint: preferred,
         });
       }
+      deltaOut?.onUpdate(op.fromId);
+      deltaOut?.onUpdate(op.toId);
       return;
     }
 
@@ -693,7 +633,7 @@ function applyOp(
       const edgeId = findEdgeId(store, op.edgeKind, fromSlot, op.fromIndex, toSlot, op.toIndex);
       if (edgeId < 0) {
         throw new FactoryError(
-          FactoryErrorCode.INVALID_PATCH,
+          FactoryErrorCode.INVALID_STATE,
           "Edge referenced by patch no longer exists.",
         );
       }
@@ -710,6 +650,8 @@ function applyOp(
         });
       }
       disconnectEdgeDirect(store, edgeId);
+      deltaOut?.onUpdate(op.fromId);
+      deltaOut?.onUpdate(op.toId);
       return;
     }
 
@@ -725,6 +667,8 @@ function applyOp(
       }
       store.stackBottomSlot[topSlot] = bottomSlot;
       store.stackTopSlot[bottomSlot] = topSlot;
+      deltaOut?.onUpdate(op.topId);
+      deltaOut?.onUpdate(op.bottomId);
       return;
     }
 
@@ -744,6 +688,8 @@ function applyOp(
       if (store.stackTopSlot[bottomSlot] === topSlot) {
         store.stackTopSlot[bottomSlot] = -1;
       }
+      deltaOut?.onUpdate(op.topId);
+      deltaOut?.onUpdate(op.bottomId);
       return;
     }
   }
@@ -757,6 +703,7 @@ export class EditSession {
   readonly store: FactoryStore;
   readonly undoOps: PatchOp[] = [];
   readonly removedIds: number[] = [];
+  readonly delta = new DeltaTracker();
   closed = false;
   dirtyGeometry = false;
   dirtyTopology = false;
@@ -783,6 +730,7 @@ export class EditSession {
       buildingId: result.id,
       prevNextId,
     });
+    this.delta.onAdd(result.id);
     this.dirtyGeometry = true;
     this.dirtyTopology = true;
     return result;
@@ -795,7 +743,6 @@ export class EditSession {
       return false;
     }
 
-    // Validate before touching derived addon links so failure leaves zero side effects
     if (
       (this.store.stackBottomSlot[slot] ?? -1) >= 0 ||
       (this.store.stackTopSlot[slot] ?? -1) >= 0
@@ -812,10 +759,10 @@ export class EditSession {
       );
     }
 
-    this.recordDerivedAddonsCleared(slot);
     const snapshot = captureBuildingSnapshot(this.store, slot);
     removeBuildingSlotDirect(this.store, slot);
     this.removedIds.push(buildingId);
+    this.delta.onRemove(buildingId);
     this.undoOps.push({
       op: "restoreBuilding",
       snapshot,
@@ -825,80 +772,6 @@ export class EditSession {
     this.dirtyGeometry = true;
     this.dirtyTopology = true;
     return true;
-  }
-
-  private recordDerivedAddonsCleared(slot: number): void {
-    const kindCode = this.store.kind[slot] ?? 0;
-    const sIdx = this.store.sparseIndex[slot] ?? -1;
-    if (sIdx < 0) return;
-
-    if (kindCode === KIND_CODE.ConveyorBelt) {
-      const aux = this.store.beltPool.aux[sIdx];
-      if (!aux) return;
-      const beltId = this.store.buildingId[slot] ?? 0;
-      for (const monSlot of aux.trafficMonitorSlots) {
-        const monId = this.store.buildingId[monSlot] ?? 0;
-        this.undoOps.push({
-          op: "setAddonBeltLink",
-          addonId: monId,
-          role: "monitor",
-          beltId,
-        });
-      }
-      for (const scSlot of aux.cargoSprayCoaterSlots) {
-        const scId = this.store.buildingId[scSlot] ?? 0;
-        this.undoOps.push({
-          op: "setAddonBeltLink",
-          addonId: scId,
-          role: "cargo",
-          beltId,
-        });
-      }
-      for (const scSlot of aux.proliferatorSprayCoaterSlots) {
-        const scId = this.store.buildingId[scSlot] ?? 0;
-        this.undoOps.push({
-          op: "setAddonBeltLink",
-          addonId: scId,
-          role: "proliferator",
-          beltId,
-        });
-      }
-      return;
-    }
-
-    if (kindCode === KIND_CODE.TrafficMonitor) {
-      const beltSlot = this.store.monitorPool.targetBeltSlot[sIdx] ?? -1;
-      if (beltSlot >= 0) {
-        this.undoOps.push({
-          op: "setAddonBeltLink",
-          addonId: this.store.buildingId[slot] ?? 0,
-          role: "monitor",
-          beltId: this.store.buildingId[beltSlot] ?? 0,
-        });
-      }
-      return;
-    }
-
-    if (kindCode === KIND_CODE.SprayCoater) {
-      const cargoBelt = this.store.sprayCoaterPool.cargoBeltSlot[sIdx] ?? -1;
-      if (cargoBelt >= 0) {
-        this.undoOps.push({
-          op: "setAddonBeltLink",
-          addonId: this.store.buildingId[slot] ?? 0,
-          role: "cargo",
-          beltId: this.store.buildingId[cargoBelt] ?? 0,
-        });
-      }
-      const prolifBelt = this.store.sprayCoaterPool.proliferatorBeltSlot[sIdx] ?? -1;
-      if (prolifBelt >= 0) {
-        this.undoOps.push({
-          op: "setAddonBeltLink",
-          addonId: this.store.buildingId[slot] ?? 0,
-          role: "proliferator",
-          beltId: this.store.buildingId[prolifBelt] ?? 0,
-        });
-      }
-    }
   }
 
   setDenseField(
@@ -920,6 +793,7 @@ export class EditSession {
       value: prev,
     });
     writeDenseField(this.store, slot, field, nextValue);
+    this.delta.onUpdate(buildingId);
     if (markGeometry) {
       this.dirtyGeometry = true;
     }
@@ -954,6 +828,7 @@ export class EditSession {
       this.store.beltPool.signalIconId[bIdx] = iconId;
       this.store.beltPool.signalNumber[bIdx] = normNum;
     }
+    this.delta.onUpdate(buildingId);
   }
 
   setSplitterPriority(
@@ -1001,6 +876,7 @@ export class EditSession {
     this.store.filterId[slot] = next.priorityFilterId;
     sp.priorityPresets[sIdx] = next.priorityPresets;
     sp.priorityFilterPresetId[sIdx] = next.priorityFilterPresetId;
+    this.delta.onUpdate(buildingId);
   }
 
   setMonitorField(buildingId: number, field: MonitorNumericField, nextValue: number): void {
@@ -1024,6 +900,7 @@ export class EditSession {
       value: prev,
     });
     writeMonitorField(this.store, mIdx, field, nextValue);
+    this.delta.onUpdate(buildingId);
   }
 
   setDepotBannedCount(buildingId: number, bannedCount: number): void {
@@ -1051,6 +928,7 @@ export class EditSession {
       bannedCount: prev,
     });
     this.store.depotPool.bannedCount[dIdx] = bannedCount;
+    this.delta.onUpdate(buildingId);
   }
 
   setDepotCellFilter(buildingId: number, cellIndex: number, filterId: number): void {
@@ -1080,38 +958,7 @@ export class EditSession {
       filterId: prev,
     });
     this.store.depotPool.cellFilters[off] = filterId;
-  }
-
-  setAddonBeltLink(
-    addonId: number,
-    role: "monitor" | "cargo" | "proliferator",
-    beltId: number,
-  ): void {
-    this.assertOpen();
-    const addonSlot = requireSlot(this.store, addonId);
-    const beltSlot = beltId > 0 ? requireSlot(this.store, beltId) : -1;
-    const sIdx = this.store.sparseIndex[addonSlot] ?? -1;
-    if (sIdx < 0) return;
-
-    let prevBeltSlot = -1;
-    if (role === "monitor") {
-      prevBeltSlot = this.store.monitorPool.targetBeltSlot[sIdx] ?? -1;
-    } else if (role === "cargo") {
-      prevBeltSlot = this.store.sprayCoaterPool.cargoBeltSlot[sIdx] ?? -1;
-    } else {
-      prevBeltSlot = this.store.sprayCoaterPool.proliferatorBeltSlot[sIdx] ?? -1;
-    }
-    if (prevBeltSlot === beltSlot) {
-      return;
-    }
-    const prevBeltId = prevBeltSlot >= 0 ? (this.store.buildingId[prevBeltSlot] ?? 0) : 0;
-    this.undoOps.push({
-      op: "setAddonBeltLink",
-      addonId,
-      role,
-      beltId: prevBeltId,
-    });
-    setDerivedAddonBeltLink(this.store, addonSlot, role, beltSlot);
+    this.delta.onUpdate(buildingId);
   }
 
   connect(
@@ -1162,9 +1009,8 @@ export class EditSession {
     if (splitterSnapshot !== null) {
       this.undoOps.push(splitterSnapshot);
     }
-    if (res.yawChanged) {
-      this.dirtyGeometry = true;
-    }
+    this.delta.onUpdate(fromId);
+    this.delta.onUpdate(toId);
     this.dirtyTopology = true;
   }
 
@@ -1203,7 +1049,7 @@ export class EditSession {
     const toId = this.store.buildingId[toSlot] ?? 0;
 
     const splitterSnapshot = this.captureSplitterPrioritySnapshotIfPort(edgeKind, fromSlot, toSlot);
-    const yawChanged = disconnectEdgeDirect(this.store, edgeId);
+    disconnectEdgeDirect(this.store, edgeId);
 
     let preferred: number | undefined;
     if (edgeKind === EDGE_KIND.BeltToBelt || edgeKind === EDGE_KIND.SorterToBelt) {
@@ -1225,9 +1071,8 @@ export class EditSession {
       offset,
       preferredBeltEndpoint: preferred,
     });
-    if (yawChanged) {
-      this.dirtyGeometry = true;
-    }
+    this.delta.onUpdate(fromId);
+    this.delta.onUpdate(toId);
     this.dirtyTopology = true;
     return true;
   }
@@ -1293,6 +1138,7 @@ export class EditSession {
             field: "recipeId",
             value: snap.recipeId,
           });
+          this.delta.onUpdate(snap.id);
         }
         if ((this.store.flags[s] ?? 0) !== snap.flags) {
           this.undoOps.push({
@@ -1301,9 +1147,12 @@ export class EditSession {
             field: "flags",
             value: snap.flags,
           });
+          this.delta.onUpdate(snap.id);
         }
       }
     }
+    this.delta.onUpdate(topId);
+    this.delta.onUpdate(bottomId);
     this.dirtyGeometry = true;
   }
 
@@ -1320,6 +1169,8 @@ export class EditSession {
       topId,
       bottomId,
     });
+    this.delta.onUpdate(topId);
+    this.delta.onUpdate(bottomId);
     this.dirtyGeometry = true;
   }
 
@@ -1358,14 +1209,19 @@ export class EditSession {
   }
 }
 
+/** Result of a scoped edit session with return value and optional inverse patch. */
+export interface EditResult<T> {
+  readonly result: T;
+  readonly patch: FactoryPatch | undefined;
+}
+
 /**
- * Executes an atomic scoped editing session on `store`.
- * Returns `undefined` when no observable state changes occurred, or an incremental inverse {@link FactoryPatch}.
+ * Executes an atomic scoped editing session on `store`, returning the callback value and optional inverse patch.
  */
-export function runEdit(
+export function runEditWithResult<T>(
   store: FactoryStore,
-  fn: (session: EditSession) => void,
-): FactoryPatch | undefined {
+  fn: (session: EditSession) => T,
+): EditResult<T> {
   if (store.activeEdit !== null) {
     throw new FactoryError(
       FactoryErrorCode.EDIT_ACTIVE,
@@ -1385,8 +1241,9 @@ export function runEdit(
   const preGeometryRevision = store.geometryRevision;
   const preTopologyRevision = store.topologyRevision;
 
+  let result: T;
   try {
-    fn(session);
+    result = fn(session);
   } catch (error) {
     session.closed = true;
     try {
@@ -1411,7 +1268,7 @@ export function runEdit(
   store.activeEdit = null;
 
   if (session.undoOps.length === 0) {
-    return undefined;
+    return { result, patch: undefined };
   }
 
   store.revision += 1;
@@ -1434,7 +1291,19 @@ export function runEdit(
     dirtyGeometry: session.dirtyGeometry,
     dirtyTopology: session.dirtyTopology,
   });
-  return patch;
+  notifyCommit(store, patch, "edit", session.delta.toDelta());
+  return { result, patch };
+}
+
+/**
+ * Executes an atomic scoped editing session on `store`.
+ * Returns `undefined` when no observable state changes occurred, or an incremental inverse {@link FactoryPatch}.
+ */
+export function runEdit(
+  store: FactoryStore,
+  fn: (session: EditSession) => void,
+): FactoryPatch | undefined {
+  return runEditWithResult(store, fn).patch;
 }
 
 /**
@@ -1444,6 +1313,7 @@ export function applyPatch(
   store: FactoryStore,
   patch: FactoryPatch,
   removedIdsOut?: number[],
+  skipVersionCheck = false,
 ): FactoryPatch {
   if (store.activeEdit !== null) {
     throw new FactoryError(
@@ -1452,25 +1322,26 @@ export function applyPatch(
     );
   }
   if (patch === null || typeof patch !== "object") {
-    throw new FactoryError(FactoryErrorCode.INVALID_PATCH, "Invalid factory patch.");
+    throw new FactoryError(FactoryErrorCode.INVALID_STATE, "Invalid factory patch.");
   }
   const data = PATCH_DATA.get(patch);
   if (
     data === undefined ||
     data.factoryToken !== store.token ||
-    data.expectedStateVersion !== store.stateVersion
+    (!skipVersionCheck && data.expectedStateVersion !== store.stateVersion)
   ) {
     throw new FactoryError(
-      FactoryErrorCode.INVALID_PATCH,
+      FactoryErrorCode.INVALID_STATE,
       "Patch does not belong to this factory or its current state version.",
     );
   }
 
   const inverseOps: PatchOp[] = [];
+  const delta = new DeltaTracker();
   for (let i = 0; i < data.ops.length; i += 1) {
     const op = data.ops[i];
     if (op !== undefined) {
-      applyOp(store, op, inverseOps, removedIdsOut);
+      applyOp(store, op, inverseOps, removedIdsOut, delta);
     }
   }
 
@@ -1494,5 +1365,6 @@ export function applyPatch(
     dirtyGeometry: data.dirtyGeometry,
     dirtyTopology: data.dirtyTopology,
   });
+  notifyCommit(store, inversePatch, "replay", delta.toDelta());
   return inversePatch;
 }

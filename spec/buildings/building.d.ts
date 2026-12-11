@@ -1,6 +1,6 @@
+import type { BuildingItemId, ItemId } from "../catalog/items.js";
+import type { RecipeId } from "../catalog/recipes.js";
 import type { Vector3 } from "../geometry.js";
-import type { ItemId } from "../items.js";
-import type { RecipeId } from "../recipes.js";
 import type {
   AssemblingMachine,
   AssemblingMachineDraft,
@@ -150,7 +150,7 @@ export interface CanProduce {
   readonly forceAcceleration: boolean;
 }
 
-/** Mutable capability for recipe-driven production facilities inside an active {@link Factory.edit} session. */
+/** Mutable capability for recipe-driven production facilities inside an active `editFactory` session. */
 export interface CanProduceDraft extends CanProduce {
   /**
    * Active catalog recipe identifier, or `undefined` if unconfigured.
@@ -172,7 +172,7 @@ export interface CanStore {
   readonly filterIds: readonly (ItemId | undefined)[];
 }
 
-/** Mutable capability for buildings with cell-based cargo storage inside an active {@link Factory.edit} session. */
+/** Mutable capability for buildings with cell-based cargo storage inside an active `editFactory` session. */
 export interface CanStoreDraft extends CanStore {
   /** Number of trailing inventory cells blocked from automation (`0..filterIds.length`). */
   bannedCount: number;
@@ -186,13 +186,8 @@ export interface CanStoreDraft extends CanStore {
   setFilter(index: number, filterId: ItemId | undefined): void;
 }
 
-/** Read-only capability for power distribution nodes forming the factory power grid. */
-export interface CanPower {
-  /** Power nodes directly linked to this building based on connection distance. */
-  readonly connectedNodes: readonly (AnyBuilding & CanPower)[];
-  /** Power-consuming buildings whose power reception point lies within this building's coverage radius. */
-  readonly coveredBuildings: readonly AnyBuilding[];
-}
+/** Discriminated union of all power-transmitting and power-supplying node buildings. */
+export type PowerNode = TeslaTower | WirelessPowerTower | SatelliteSubstation;
 
 /** Discriminated union of all 18 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
@@ -239,39 +234,6 @@ export type AnyBuildingDraft =
   | DepotMkIDraft
   | DepotMkIIDraft
   | StorageTankDraft;
-
-/** Union of all 30 supported building item identifiers in the factory model. */
-export type BuildingItemId =
-  | typeof ItemId.ConveyorBeltMkI
-  | typeof ItemId.ConveyorBeltMkII
-  | typeof ItemId.ConveyorBeltMkIII
-  | typeof ItemId.SorterMkI
-  | typeof ItemId.SorterMkII
-  | typeof ItemId.SorterMkIII
-  | typeof ItemId.PileSorter
-  | typeof ItemId.Splitter
-  | typeof ItemId.TrafficMonitor
-  | typeof ItemId.DepotMkI
-  | typeof ItemId.DepotMkII
-  | typeof ItemId.StorageTank
-  | typeof ItemId.TeslaTower
-  | typeof ItemId.WirelessPowerTower
-  | typeof ItemId.SatelliteSubstation
-  | typeof ItemId.ArcSmelter
-  | typeof ItemId.AssemblingMachineMkI
-  | typeof ItemId.AssemblingMachineMkII
-  | typeof ItemId.AssemblingMachineMkIII
-  | typeof ItemId.OilRefinery
-  | typeof ItemId.ChemicalPlant
-  | typeof ItemId.MiniatureParticleCollider
-  | typeof ItemId.SprayCoater
-  | typeof ItemId.Fractionator
-  | typeof ItemId.PlaneSmelter
-  | typeof ItemId.QuantumChemicalPlant
-  | typeof ItemId.ReComposingAssembler
-  | typeof ItemId.NegentropySmelter
-  | typeof ItemId.MatrixLab
-  | typeof ItemId.SelfEvolutionLab;
 
 /** Discriminated union of all 18 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =

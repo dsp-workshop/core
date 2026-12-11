@@ -1,4 +1,4 @@
-import type { ItemId } from "../items.js";
+import type { ItemId } from "../catalog/items.js";
 import type {
   BuildingKind,
   CanStack,
@@ -33,7 +33,7 @@ export interface StorageTank extends UprightBuilding, HasPorts, CanStack {
   readonly stackTop: StorageTank | undefined;
 }
 
-/** Mutable {@link StorageTank} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link StorageTank} handle valid only inside an active `editFactory` session. */
 export interface StorageTankDraft extends StorageTank {
   /** Whether fluid input is enabled (defaults to `true`). */
   inputEnabled: boolean;

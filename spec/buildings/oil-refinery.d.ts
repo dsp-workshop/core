@@ -1,5 +1,5 @@
-import type { ItemId } from "../items.js";
-import type { RecipeId } from "../recipes.js";
+import type { ItemId } from "../catalog/items.js";
+import type { OilRefineryRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
   CanProduce,
@@ -8,12 +8,6 @@ import type {
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "./building.js";
-
-/** Union of oil refinery recipe identifiers. */
-export type OilRefineryRecipeId =
-  | typeof RecipeId.PlasmaRefining
-  | typeof RecipeId.XRayCracking
-  | typeof RecipeId.ReformedRefinement;
 
 /** Creation options for adding an {@link OilRefinery} via {@link FactoryDraft.add}. */
 export interface OilRefineryInitOptions extends UprightBuildingInitOptions {
@@ -31,7 +25,7 @@ export interface OilRefinery extends UprightBuilding, HasSlots, CanProduce {
   readonly recipeId: OilRefineryRecipeId | undefined;
 }
 
-/** Mutable {@link OilRefinery} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link OilRefinery} handle valid only inside an active `editFactory` session. */
 export interface OilRefineryDraft extends Omit<OilRefinery, keyof CanProduce>, CanProduceDraft {
   /**
    * Active catalog recipe identifier, or `undefined` if unconfigured.

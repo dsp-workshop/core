@@ -48,112 +48,25 @@ import type {
   WirelessPowerTower,
   WirelessPowerTowerInitOptions,
 } from "./buildings/wireless-power-tower.js";
+import type { FactoryColumns } from "./columns.js";
+import type { Vector3 } from "./geometry.js";
 
-type FactoryColumnView<T extends Float32Array | Int32Array | Uint16Array | Uint8Array> = Pick<
-  T,
-  | "length"
-  | "byteLength"
-  | "byteOffset"
-  | "buffer"
-  | "subarray"
-  | "slice"
-  | "at"
-  | "entries"
-  | "keys"
-  | "values"
-> & {
-  readonly [index: number]: number;
-  [Symbol.iterator](): ArrayIterator<number>;
-};
-
-/** Read-only view over a dense `Float32Array` SoA column sliced to `[0..count - 1]`. */
-export type FactoryFloat32Column = FactoryColumnView<Float32Array>;
-
-/** Read-only view over a dense `Int32Array` SoA column sliced to `[0..count - 1]`. */
-export type FactoryInt32Column = FactoryColumnView<Int32Array>;
-
-/** Read-only view over a dense `Uint16Array` SoA column sliced to `[0..count - 1]`. */
-export type FactoryUint16Column = FactoryColumnView<Uint16Array>;
-
-/** Read-only view over a dense `Uint8Array` SoA column sliced to `[0..count - 1]`. */
-export type FactoryUint8Column = FactoryColumnView<Uint8Array>;
-
-/**
- * Dense, read-only columnar view over all active buildings in a {@link Factory}.
- *
- * Every typed-array slice has exact length `count` covering slots `0..count - 1` without holes.
- * Downstreams (spatial BVH, instanced 3D renderers) can scan these slices linearly with zero allocation.
- */
-export interface FactoryColumns {
-  /** Number of active buildings in the factory. */
-  readonly count: number;
-  /** Monotonic revision incremented on any structural, geometric, or setting mutation. */
-  readonly revision: number;
-  /** Monotonic revision incremented when building positions, yaws, tilts, variants, or stacks change. */
-  readonly geometryRevision: number;
-  /** Monotonic revision incremented when buildings are added/removed or belt/port/slot connections change. */
-  readonly topologyRevision: number;
-  /** Dense stable building identifiers (`int32`, `>= 1`). */
-  readonly buildingId: FactoryInt32Column;
-  /** Dense native building item identifiers (`uint16`). */
-  readonly itemId: FactoryUint16Column;
-  /** Dense building variant index (`uint8`): {@link SplitterLayout} (`0`, `1`, or `2`) for splitters, `0` for all other buildings. */
-  readonly variant: FactoryUint8Column;
-  /** Dense X coordinates in grid cells (`float32`; sorter input endpoint X for sorters). */
-  readonly posX: FactoryFloat32Column;
-  /** Dense Y coordinates in grid cells (`float32`; sorter input endpoint Y for sorters). */
-  readonly posY: FactoryFloat32Column;
-  /** Dense Z elevations in height layers (`float32`; sorter input endpoint Z for sorters). */
-  readonly posZ: FactoryFloat32Column;
-  /** Dense sorter output endpoint X coordinates in grid cells (`float32`; equals `posX` for single-pose buildings). */
-  readonly endPosX: FactoryFloat32Column;
-  /** Dense sorter output endpoint Y coordinates in grid cells (`float32`; equals `posY` for single-pose buildings). */
-  readonly endPosY: FactoryFloat32Column;
-  /** Dense sorter output endpoint Z elevations in height layers (`float32`; equals `posZ` for single-pose buildings). */
-  readonly endPosZ: FactoryFloat32Column;
-  /** Dense effective yaw angles in degrees (`float32`). */
-  readonly yaw: FactoryFloat32Column;
-  /** Dense bank tilt angles in degrees (`float32`). */
-  readonly tilt: FactoryFloat32Column;
-  /** Dense assigned recipe identifiers (`uint16`, `0` when unset). */
-  readonly recipeId: FactoryUint16Column;
-  /** Dense assigned filter identifiers (`uint16`, `0` when unset). */
-  readonly filterId: FactoryUint16Column;
-  /** Dense downstream belt slot index for belts (`int32`, `-1` when none or non-belt). */
-  readonly beltOutSlot: FactoryInt32Column;
-  /** Dense primary upstream belt slot index for belts (`int32`, `-1` when none or non-belt). */
-  readonly beltMainInSlot: FactoryInt32Column;
-  /** Dense underlying stacked building slot index (`int32`, `-1` when not stacked on a lower building). */
-  readonly stackBottomSlot: FactoryInt32Column;
-  /** Dense overlying stacked building slot index (`int32`, `-1` when nothing is stacked on top). */
-  readonly stackTopSlot: FactoryInt32Column;
-
-  /**
-   * Resolves a stable {@link Building.id} to its current dense slot index in `[0..count - 1]`.
-   *
-   * @param buildingId - Stable building identifier.
-   * @returns Dense slot index, or `-1` if the building is not present or has been removed.
-   */
-  slotOf(buildingId: number): number;
+/** Rigid-body placement options for merging or diagnosing a `source` factory view onto a `target`. */
+export interface MergeOptions {
+  /** Pivot origin in `source` coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
+  readonly origin?: Vector3;
+  /** Destination anchor in `target` coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
+  readonly anchor?: Vector3;
+  /** Clockwise horizontal yaw around the vertical axis in degrees (defaults to `0`). */
+  readonly yaw?: number;
 }
 
 /**
- * Opaque non-empty incremental delta patch produced by {@link Factory.edit} and {@link Factory.apply}.
- *
- * Passing a patch returned by {@link Factory.edit} into {@link Factory.apply} reverts that edit
- * in `O(Δ)` time and returns the inverse (redo) patch.
- */
-export interface FactoryPatch {
-  /** Approximate memory footprint of this incremental patch in bytes. */
-  readonly byteLength: number;
-}
-
-/**
- * Scoped mutable editing session passed to {@link Factory.edit}.
+ * Scoped mutable editing session passed to {@link editFactory}.
  *
  * All graph operations (adding/removing buildings, connecting/disconnecting cargo edges, and
  * stacking/unstacking buildings) and per-building property edits through `*Draft` handles apply
- * atomically when the {@link Factory.edit} callback returns, or roll back completely if it throws.
+ * atomically when the {@link editFactory} callback returns, or roll back completely if it throws.
  * Mutating through a closed draft or draft handle throws {@link FactoryError} with code `"DRAFT_CLOSED"`.
  */
 export interface FactoryDraft {
@@ -211,7 +124,7 @@ export interface FactoryDraft {
    * Removes an active building from this factory.
    *
    * Throws {@link FactoryError} (`INVALID_STATE`) if the building still has explicit connections or
-   * stacking links. Derived relations (belt addons, power grid links) are cleared automatically.
+   * stacking links.
    *
    * @param building - Building handle or stable `buildingId` to remove.
    * @returns `true` if removed, or `false` if the building is already removed or not present.
@@ -272,68 +185,94 @@ export interface FactoryDraft {
    * No-op if `building` is not currently stacked on another building.
    */
   unstack(building: CanStack): void;
+
+  /**
+   * Merges all buildings, per-building settings, internal connections, and internal stacks from
+   * `source` into this draft, applying optional rigid placement.
+   *
+   * Pass a filtered ROI view from {@link filterFactory} to exclude specific buildings (such as
+   * reused seam belts) and their touching links without copying `source` first. Any cross-factory
+   * connections or stacking links can be performed freely afterward in the same `editFactory`
+   * session using the returned draft handles.
+   *
+   * @param source - Independent source factory or ROI view to copy from (never mutated).
+   * @param options - Optional rigid-body placement into this factory.
+   * @returns Ordered map from each included `source` building ID to its newly created {@link AnyBuildingDraft} handle.
+   */
+  merge(source: FactoryView, options?: MergeOptions): ReadonlyMap<number, AnyBuildingDraft>;
 }
 
 /**
- * Factory container backed by dense Structure-of-Arrays (SoA) storage with strict read/write separation.
+ * Read-only logical view over a full {@link Factory} or a zero-copy ROI subset created via
+ * {@link filterFactory}.
  *
- * All read queries and building handles exposed directly on {@link Factory} are strictly read-only.
- * Every state mutation must occur inside {@link edit} (which commits atomically and returns an
- * incremental undo {@link FactoryPatch}) or by replaying a patch via {@link apply}.
+ * Buildings outside a filtered view (along with any navigation links, connections, or stacks
+ * crossing out of the view) are treated as absent across all read, export, analysis, merge, and
+ * diagnostic operations.
  */
-export interface Factory {
-  /** Dense read-only SoA columnar view synchronized with all committed edits in this factory. */
-  readonly columns: FactoryColumns;
-  /** Active read-only building handles currently owned by this factory, in dense slot order. */
+export interface FactoryView {
+  /** Active read-only building handles visible in this view, in dense slot order. */
   readonly buildings: readonly AnyBuilding[];
 
   /**
-   * Finds an active building by its stable {@link Building.id}.
+   * Finds an active building visible in this view by its stable {@link Building.id}.
    *
    * @param id - Stable building identifier.
-   * @returns Lightweight read-only building handle, or `undefined` if absent or removed.
+   * @returns Lightweight read-only building handle scoped to this view, or `undefined` if absent or filtered out.
    */
   getBuilding(id: number): AnyBuilding | undefined;
+}
 
-  /**
-   * Executes an atomic editing session on this factory via a scoped {@link FactoryDraft}.
-   *
-   * Returning normally commits all edits, bumps affected {@link columns} revisions, closes the draft,
-   * and returns an incremental inverse {@link FactoryPatch} suitable for undo via {@link apply},
-   * or `undefined` if the edit performed no observable state changes.
-   * Throwing any error rolls back all edits in reverse LIFO order (restoring factory state, handles,
-   * and the ID allocator), closes the draft, and rethrows the error.
-   *
-   * @param fn - Synchronous editing callback receiving the mutable {@link FactoryDraft}.
-   * @returns Incremental inverse {@link FactoryPatch} reverting this edit, or `undefined` when unchanged.
-   * @throws {@link FactoryError} (`EDIT_ACTIVE`) on re-entrant nested calls.
-   */
-  edit(fn: (draft: FactoryDraft) => void): FactoryPatch | undefined;
-
-  /**
-   * Applies an incremental {@link FactoryPatch} produced by {@link edit} or a previous {@link apply} call.
-   *
-   * Applying an undo patch reverts the edit and returns the corresponding redo patch; applying the
-   * redo patch re-applies the edit and returns the undo patch.
-   *
-   * @param patch - Incremental patch matching this factory's current state revision.
-   * @returns Incremental inverse patch reversing the applied changes.
-   * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_PATCH`) if an edit is active or the patch does not match this factory's current state.
-   */
-  apply(patch: FactoryPatch): FactoryPatch;
-
-  /**
-   * Creates an independent deep copy of this factory (or a selected subset of buildings),
-   * preserving original stable IDs, allocator high-water mark, placement, settings, and internal links.
-   *
-   * When `selection` is provided, only explicit connections and adjacent stack links whose
-   * endpoints are both in `selection` are retained.
-   *
-   * @param selection - Optional subset of building handles or IDs to clone.
-   * @returns New independent {@link Factory} instance.
-   */
-  clone(selection?: readonly (Building | number)[]): Factory;
+/**
+ * Read-only factory container backed by dense Structure-of-Arrays (SoA) storage.
+ *
+ * All handles exposed directly on {@link Factory} are strictly read-only. State mutations are
+ * performed atomically through {@link editFactory}, which is tree-shakable for read-only consumers.
+ */
+export interface Factory extends FactoryView {
+  /** Dense read-only SoA columnar view synchronized with all committed edits in this factory. */
+  readonly columns: FactoryColumns;
 }
 
 /** Creates a new empty {@link Factory}. */
 export declare function createFactory(): Factory;
+
+/**
+ * Returns a zero-copy logical ROI view over `source` retaining only buildings matched by `selector`
+ * (composable with further {@link filterFactory} calls).
+ *
+ * @param source - Source factory or existing ROI view to filter.
+ * @param selector - Building handles/IDs, ID set, or predicate over stable building IDs.
+ */
+export declare function filterFactory(
+  source: FactoryView,
+  selector:
+    | readonly (Building | number)[]
+    | ReadonlySet<number>
+    | ((buildingId: number) => boolean),
+): FactoryView;
+
+/**
+ * Executes an atomic editing session on `factory` via a scoped {@link FactoryDraft}.
+ *
+ * Returning normally commits all edits, updates internal revisions, closes the draft, and returns
+ * the callback's return value. Throwing any error rolls back all edits in reverse LIFO order
+ * (restoring factory state, handles, and the ID allocator), closes the draft, and rethrows
+ * the error.
+ *
+ * @param factory - Target factory to mutate.
+ * @param fn - Synchronous editing callback receiving the mutable {@link FactoryDraft}.
+ * @returns Value returned by `fn`.
+ * @throws {@link FactoryError} (`EDIT_ACTIVE`) on re-entrant nested calls.
+ */
+export declare function editFactory<T>(factory: Factory, fn: (draft: FactoryDraft) => T): T;
+
+/**
+ * Creates an independent deep copy of `source` (either a full {@link Factory} or a filtered
+ * {@link FactoryView}), preserving original stable IDs, allocator high-water mark, placement,
+ * settings, and internal links whose endpoints are both visible in `source`.
+ *
+ * @param source - Source factory or filtered ROI view to clone.
+ * @returns New independent {@link Factory} instance.
+ */
+export declare function cloneFactory(source: FactoryView): Factory;

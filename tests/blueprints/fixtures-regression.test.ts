@@ -11,6 +11,12 @@ import {
   FactoryError,
   FactoryErrorCode,
   factoryToBlueprint,
+  resolveBeltPath,
+  resolveCargoBelt,
+  resolveConnectedPowerNodes,
+  resolvePoweredBuildings,
+  resolveProliferatorBelt,
+  resolveTargetBelt,
   type SorterEndpoint,
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
@@ -166,8 +172,8 @@ function assertFactorySemanticsMatch(
     if (b1.kind === BuildingKind.ConveyorBelt && b2.kind === BuildingKind.ConveyorBelt) {
       expect(wrappedAngleDelta(b2.tilt, b1.tilt), `${fixtureId}[${i}].tilt`).toBeLessThan(2e-3);
       expect(b2.signal, `${fixtureId}[${i}].signal`).toEqual(b1.signal);
-      expect(b2.mainInputBelt?.id ?? null, `${fixtureId}[${i}].mainInputBelt`).toBe(
-        b1.mainInputBelt?.id ?? null,
+      expect(resolveBeltPath(b2).mainInput?.id ?? null, `${fixtureId}[${i}].mainInput`).toBe(
+        resolveBeltPath(b1).mainInput?.id ?? null,
       );
       expect(b2.outputBelt?.id ?? null).toBe(b1.outputBelt?.id ?? null);
       expect(b2.inputBelts.map((x) => x.id)).toEqual(b1.inputBelts.map((x) => x.id));
@@ -204,13 +210,25 @@ function assertFactorySemanticsMatch(
       b2.kind === b1.kind
     ) {
       expect(
-        b2.connectedNodes.map((n) => n.id).sort((a, b) => a - b),
+        resolveConnectedPowerNodes(b2)
+          .map((n) => n.id)
+          .sort((a, b) => a - b),
         `${fixtureId}[${i}].connectedNodes`,
-      ).toEqual(b1.connectedNodes.map((n) => n.id).sort((a, b) => a - b));
+      ).toEqual(
+        resolveConnectedPowerNodes(b1)
+          .map((n) => n.id)
+          .sort((a, b) => a - b),
+      );
       expect(
-        b2.coveredBuildings.map((b) => b.id).sort((a, b) => a - b),
+        resolvePoweredBuildings(b2)
+          .map((b) => b.id)
+          .sort((a, b) => a - b),
         `${fixtureId}[${i}].coveredBuildings`,
-      ).toEqual(b1.coveredBuildings.map((b) => b.id).sort((a, b) => a - b));
+      ).toEqual(
+        resolvePoweredBuildings(b1)
+          .map((b) => b.id)
+          .sort((a, b) => a - b),
+      );
     } else if (b1.kind === BuildingKind.Splitter && b2.kind === BuildingKind.Splitter) {
       expect(b2.layout).toBe(b1.layout);
       expect(b2.priorityInput?.index ?? -1).toBe(b1.priorityInput?.index ?? -1);
@@ -231,7 +249,7 @@ function assertFactorySemanticsMatch(
         b1.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`),
       );
     } else if (b1.kind === BuildingKind.TrafficMonitor && b2.kind === BuildingKind.TrafficMonitor) {
-      expect(b2.targetBelt?.id ?? null).toBe(b1.targetBelt?.id ?? null);
+      expect(resolveTargetBelt(b2)?.id ?? null).toBe(resolveTargetBelt(b1)?.id ?? null);
       expect(b2.offset).toBe(b1.offset);
       expect(b2.filterId).toBe(b1.filterId);
       expect(b2.periodSeconds).toBe(b1.periodSeconds);
@@ -274,8 +292,8 @@ function assertFactorySemanticsMatch(
         b1.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`),
       );
     } else if (b1.kind === BuildingKind.SprayCoater && b2.kind === BuildingKind.SprayCoater) {
-      expect(b2.cargoBelt?.id ?? null).toBe(b1.cargoBelt?.id ?? null);
-      expect(b2.proliferatorBelt?.id ?? null).toBe(b1.proliferatorBelt?.id ?? null);
+      expect(resolveCargoBelt(b2)?.id ?? null).toBe(resolveCargoBelt(b1)?.id ?? null);
+      expect(resolveProliferatorBelt(b2)?.id ?? null).toBe(resolveProliferatorBelt(b1)?.id ?? null);
     } else if (
       (b1.kind === BuildingKind.AssemblingMachine ||
         b1.kind === BuildingKind.Smelter ||

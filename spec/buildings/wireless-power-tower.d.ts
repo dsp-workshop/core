@@ -1,10 +1,5 @@
-import type { ItemId } from "../items.js";
-import type {
-  BuildingKind,
-  CanPower,
-  UprightBuilding,
-  UprightBuildingInitOptions,
-} from "./building.js";
+import type { ItemId } from "../catalog/items.js";
+import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "./building.js";
 
 /** Creation options for adding a {@link WirelessPowerTower} via {@link FactoryDraft.add}. */
 export interface WirelessPowerTowerInitOptions extends UprightBuildingInitOptions {
@@ -13,7 +8,7 @@ export interface WirelessPowerTowerInitOptions extends UprightBuildingInitOption
 }
 
 /** Read-only wireless power tower distribution and mecha-charging node. */
-export interface WirelessPowerTower extends UprightBuilding, CanPower {
+export interface WirelessPowerTower extends UprightBuilding {
   /** Fixed building kind tag (`"WirelessPowerTower"`). */
   readonly kind: typeof BuildingKind.WirelessPowerTower;
   /** Fixed wireless power tower item identifier. */

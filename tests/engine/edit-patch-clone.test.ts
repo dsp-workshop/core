@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloneFactoryStore, cloneFactoryStoreSelection } from "../../src/engine/clone.js";
+import { cloneFactoryStore, cloneFactoryStoreView } from "../../src/engine/clone.js";
 import { createFactoryColumns } from "../../src/engine/columns-view.js";
 import { applyPatch, runEdit } from "../../src/engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../../src/engine/error.js";
@@ -7,10 +7,16 @@ import {
   BUILDING_FLAGS,
   createFactoryStore,
   EDGE_KIND,
+  type FactoryStore,
   requireSlot,
   slotOf,
 } from "../../src/engine/factory-store.js";
+import { createFilteredViewBinding, createRootViewBinding } from "../../src/engine/view.js";
 import { ItemId, RecipeId } from "../../src/generated/catalog.js";
+
+function cloneSelection(store: FactoryStore, ids: readonly number[]): FactoryStore {
+  return cloneFactoryStoreView(createFilteredViewBinding(createRootViewBinding(store), ids));
+}
 
 describe("Atomic EditSession and FactoryPatch undo/redo", () => {
   it("returns undefined for no-op edits without bumping revisions", () => {
@@ -103,7 +109,7 @@ describe("Atomic EditSession and FactoryPatch undo/redo", () => {
       lab2 = d.add({ itemId: ItemId.MatrixLab, position: { x: 10, y: 0, z: 3 } }).id;
 
       d.connect(EDGE_KIND.BeltToBelt, belt1, 0, belt2, 1);
-      d.setAddonBeltLink(monitor1, "monitor", belt1);
+      d.setMonitorField(monitor1, "offset", -4);
       d.setDepotCellFilter(depot1, 2, ItemId.IronIngot);
       d.setDenseField(lab1, "recipeId", RecipeId.ElectromagneticMatrix);
       d.stack(lab2, lab1);
@@ -154,10 +160,10 @@ describe("Atomic EditSession and FactoryPatch undo/redo", () => {
     expect(slotOf(store, createdBeforeThrow)).toBe(-1);
     expect(() => requireSlot(store, createdBeforeThrow)).toThrowError(FactoryError);
 
-    // Removed monitor resurrected at exact original slot with derived belt target intact
+    // Removed monitor resurrected at exact original slot with sparse monitor fields intact
     expect(slotOf(store, monitor1)).toBe(preMonitorSlot);
     const mIdx = store.sparseIndex[preMonitorSlot] ?? -1;
-    expect(store.monitorPool.targetBeltSlot[mIdx]).toBe(slotOf(store, belt1));
+    expect(store.monitorPool.offset[mIdx]).toBe(-4);
 
     // Connection, depot filter, and lab stack restored
     expect(cols.beltOutSlot[slotOf(store, belt1)]).toBe(slotOf(store, belt2));
@@ -206,7 +212,7 @@ describe("Atomic EditSession and FactoryPatch undo/redo", () => {
     try {
       applyPatch(storeB, p1);
     } catch (err) {
-      expect((err as FactoryError).code).toBe(FactoryErrorCode.INVALID_PATCH);
+      expect((err as FactoryError).code).toBe(FactoryErrorCode.INVALID_STATE);
     }
 
     // Reject forged patch object
@@ -223,9 +229,9 @@ describe("Atomic EditSession and FactoryPatch undo/redo", () => {
     // Old patch p1 is now stale
     try {
       applyPatch(storeA, p1);
-      expect.unreachable("Stale patch must throw INVALID_PATCH");
+      expect.unreachable("Stale patch must throw INVALID_STATE");
     } catch (err) {
-      expect((err as FactoryError).code).toBe(FactoryErrorCode.INVALID_PATCH);
+      expect((err as FactoryError).code).toBe(FactoryErrorCode.INVALID_STATE);
     }
 
     // Undo p2 -> Redo p2 -> Undo p2
@@ -323,19 +329,12 @@ describe("Direct Memory Cloning and Selection Subsetting", () => {
       d.stack(lab3, lab2);
     });
 
-    // Reject invalid selection upfront without side effects
-    expect(() => cloneFactoryStoreSelection(source, [999])).toThrowError(FactoryError);
-    expect(() => cloneFactoryStoreSelection(source, [0])).toThrowError(FactoryError);
+    // Unknown positive IDs filter out silently; non-positive IDs throw INVALID_ARGUMENT
+    expect(cloneSelection(source, [999]).count).toBe(0);
+    expect(() => cloneSelection(source, [0])).toThrowError(FactoryError);
 
     // Clone subset with duplicates: keep inBelt, splitter, outBeltKeep, lab2, lab3 (drop outBeltDrop and lab1)
-    const sub = cloneFactoryStoreSelection(source, [
-      lab3,
-      splitter,
-      inBelt,
-      splitter,
-      outBeltKeep,
-      lab2,
-    ]);
+    const sub = cloneSelection(source, [lab3, splitter, inBelt, splitter, outBeltKeep, lab2]);
     expect(sub.count).toBe(5);
     expect(sub.nextId).toBe(source.nextId);
 
@@ -370,7 +369,7 @@ describe("Direct Memory Cloning and Selection Subsetting", () => {
     expect(sub.filterId[sSplit]).toBe(ItemId.TitaniumIngot);
 
     // Non-adjacent stack selection [lab1, lab3] detaches both
-    const nonAdj = cloneFactoryStoreSelection(source, [lab1, lab3]);
+    const nonAdj = cloneSelection(source, [lab1, lab3]);
     expect(nonAdj.stackTopSlot[slotOf(nonAdj, lab1)]).toBe(-1);
     expect(nonAdj.stackBottomSlot[slotOf(nonAdj, lab3)]).toBe(-1);
   });
@@ -438,7 +437,7 @@ describe("Direct Memory Cloning and Selection Subsetting", () => {
     expect(highId).toBe(600);
 
     // Selection clone starts with small idToSlot (length 128), putting id 600 in overflowIdToSlot
-    const sub = cloneFactoryStoreSelection(source, [highId]);
+    const sub = cloneSelection(source, [highId]);
     expect(sub.overflowIdToSlot?.has(highId)).toBe(true);
     expect(slotOf(sub, highId)).toBe(0);
 
@@ -508,7 +507,7 @@ describe("Direct Memory Cloning and Selection Subsetting", () => {
     });
 
     // Clone only the splitter + extraOutBelt (port 1 becomes preset while port 0 preset already exists)
-    const sub = cloneFactoryStoreSelection(source, [splitter, extraOutBelt]);
+    const sub = cloneSelection(source, [splitter, extraOutBelt]);
     const sSlot = slotOf(sub, splitter);
     const spIdx = sub.sparseIndex[sSlot] ?? -1;
     expect(sub.splitterPool.priorityPresets[spIdx]).toBe((1 << 0) | (1 << 1));
@@ -553,33 +552,5 @@ describe("Direct Memory Cloning and Selection Subsetting", () => {
     expect(sub.filterId[sSlot]).toBe(ItemId.IronIngot);
     expect(sub.splitterPool.priorityPresets[spIdx]).toBe(0);
     expect(sub.splitterPool.priorityFilterPresetId[spIdx]).toBe(0);
-  });
-
-  it("reattaches TrafficMonitor and SprayCoater to surviving fallback belts in subset clone", () => {
-    const source = createFactoryStore();
-    let nearBelt = 0;
-    let fallbackBelt = 0;
-    let mon = 0;
-    let coater = 0;
-
-    runEdit(source, (d) => {
-      nearBelt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } }).id;
-      fallbackBelt = d.add({
-        itemId: ItemId.ConveyorBeltMkII,
-        position: { x: 0, y: 0.1, z: 0 },
-      }).id;
-      mon = d.add({ itemId: ItemId.TrafficMonitor, position: { x: 0, y: 0, z: 0 } }).id;
-      coater = d.add({ itemId: ItemId.SprayCoater, position: { x: 0, y: 0, z: 0 } }).id;
-      d.setAddonBeltLink(mon, "monitor", nearBelt);
-      d.setAddonBeltLink(coater, "cargo", nearBelt);
-    });
-
-    // Drop nearBelt, keep fallbackBelt + mon + coater -> both must reattach to fallbackBelt
-    const sub = cloneFactoryStoreSelection(source, [fallbackBelt, mon, coater]);
-    const fbSlot = slotOf(sub, fallbackBelt);
-    const monIdx = sub.sparseIndex[slotOf(sub, mon)] ?? -1;
-    const scIdx = sub.sparseIndex[slotOf(sub, coater)] ?? -1;
-    expect(sub.monitorPool.targetBeltSlot[monIdx]).toBe(fbSlot);
-    expect(sub.sprayCoaterPool.cargoBeltSlot[scIdx]).toBe(fbSlot);
   });
 });

@@ -1,4 +1,17 @@
 export {
+  type BeltPath,
+  resolveBeltPath,
+  resolveCargoBelt,
+  resolveCargoSprayCoaters,
+  resolveConnectedPowerNodes,
+  resolvePoweredBuildings,
+  resolvePowerNodes,
+  resolveProliferatorBelt,
+  resolveProliferatorSprayCoaters,
+  resolveTargetBelt,
+  resolveTrafficMonitors,
+} from "./analysis.js";
+export {
   type BlueprintExportOptions,
   blueprintToFactory,
   factoryToBlueprint,
@@ -7,17 +20,13 @@ export type {
   AssemblingMachine,
   AssemblingMachineDraft,
   AssemblingMachineInitOptions,
-  AssemblingMachineItemId,
-  AssemblingMachineRecipeId,
 } from "./buildings/assembling-machine.js";
 export {
   type AnyBuilding,
   type AnyBuildingDraft,
   type Building,
   type BuildingInitOptions,
-  type BuildingItemId,
   BuildingKind,
-  type CanPower,
   type CanProduce,
   type CanProduceDraft,
   type CanStack,
@@ -26,6 +35,7 @@ export {
   type HasPorts,
   type HasSlots,
   type Port,
+  type PowerNode,
   type Slot,
   type UprightBuilding,
   type UprightBuildingInitOptions,
@@ -34,56 +44,37 @@ export type {
   ChemicalPlant,
   ChemicalPlantDraft,
   ChemicalPlantInitOptions,
-  ChemicalPlantItemId,
-  ChemicalPlantRecipeId,
 } from "./buildings/chemical-plant.js";
 export type {
   ConveyorBelt,
   ConveyorBeltDraft,
   ConveyorBeltInitOptions,
-  ConveyorBeltItemId,
-  ConveyorBeltPath,
   ConveyorBeltSignal,
 } from "./buildings/conveyor-belt.js";
 export type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
 export type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
 export type { Fractionator, FractionatorInitOptions } from "./buildings/fractionator.js";
-export type {
-  Lab,
-  LabDraft,
-  LabInitOptions,
-  LabItemId,
-  LabRecipeId,
-} from "./buildings/lab.js";
+export type { Lab, LabDraft, LabInitOptions } from "./buildings/lab.js";
 export type {
   MiniatureParticleCollider,
   MiniatureParticleColliderDraft,
   MiniatureParticleColliderInitOptions,
-  MiniatureParticleColliderRecipeId,
 } from "./buildings/miniature-particle-collider.js";
 export type {
   OilRefinery,
   OilRefineryDraft,
   OilRefineryInitOptions,
-  OilRefineryRecipeId,
 } from "./buildings/oil-refinery.js";
 export type {
   SatelliteSubstation,
   SatelliteSubstationInitOptions,
 } from "./buildings/satellite-substation.js";
-export type {
-  Smelter,
-  SmelterDraft,
-  SmelterInitOptions,
-  SmelterItemId,
-  SmelterRecipeId,
-} from "./buildings/smelter.js";
+export type { Smelter, SmelterDraft, SmelterInitOptions } from "./buildings/smelter.js";
 export type {
   Sorter,
   SorterDraft,
   SorterEndpoint,
   SorterInitOptions,
-  SorterItemId,
 } from "./buildings/sorter.js";
 export {
   type Splitter,
@@ -111,21 +102,56 @@ export type {
   WirelessPowerTower,
   WirelessPowerTowerInitOptions,
 } from "./buildings/wireless-power-tower.js";
+export {
+  type AssemblingMachineItemId,
+  type AssemblingMachineRecipeId,
+  type BuildingItemId,
+  type ChemicalPlantItemId,
+  type ChemicalPlantRecipeId,
+  type ConveyorBeltItemId,
+  ItemId,
+  type LabItemId,
+  type LabRecipeId,
+  type MiniatureParticleColliderRecipeId,
+  type OilRefineryRecipeId,
+  RecipeId,
+  SignalIconId,
+  type SmelterItemId,
+  type SmelterRecipeId,
+  type SorterItemId,
+  ToneId,
+} from "./catalog/index.js";
 export { decodeFactory, encodeFactory } from "./codec.js";
+export type {
+  FactoryColumns,
+  FactoryFloat32Column,
+  FactoryInt32Column,
+  FactoryUint8Column,
+  FactoryUint16Column,
+} from "./columns.js";
+export {
+  type Diagnostic,
+  DiagnosticCode,
+  type DiagnosticRef,
+  diagnoseFactory,
+  diagnoseMerge,
+  type MergeDiagnostic,
+} from "./diagnostics.js";
 export { FactoryError, FactoryErrorCode } from "./error.js";
 export {
+  cloneFactory,
   createFactory,
+  editFactory,
   type Factory,
-  type FactoryColumns,
   type FactoryDraft,
-  type FactoryFloat32Column,
-  type FactoryInt32Column,
-  type FactoryPatch,
-  type FactoryUint8Column,
-  type FactoryUint16Column,
+  type FactoryView,
+  filterFactory,
+  type MergeOptions,
 } from "./factory.js";
-export type { Box3, CubicBezier3, Pose, Quaternion, Vector3 } from "./geometry.js";
-export { ItemId } from "./items.js";
-export { RecipeId } from "./recipes.js";
-export { SignalIconId } from "./signal-icons.js";
-export { ToneId } from "./tones.js";
+export type { CubicBezier3, Pose, Quaternion, Vector3 } from "./geometry.js";
+export {
+  createHistory,
+  type FactoryHistory,
+  type HistoryOptions,
+  type HistoryStep,
+} from "./history.js";

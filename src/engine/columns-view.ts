@@ -53,7 +53,6 @@ export interface FactoryColumns {
   readonly recipeId: FactoryUint16Column;
   readonly filterId: FactoryUint16Column;
   readonly beltOutSlot: FactoryInt32Column;
-  readonly beltMainInSlot: FactoryInt32Column;
   readonly stackBottomSlot: FactoryInt32Column;
   readonly stackTopSlot: FactoryInt32Column;
   slotOf(buildingId: number): number;
@@ -118,9 +117,6 @@ export function createFactoryColumns(store: FactoryStore): FactoryColumns {
     },
     get beltOutSlot(): FactoryInt32Column {
       return store.beltOutSlot.subarray(0, store.count);
-    },
-    get beltMainInSlot(): FactoryInt32Column {
-      return store.beltMainInSlot.subarray(0, store.count);
     },
     get stackBottomSlot(): FactoryInt32Column {
       return store.stackBottomSlot.subarray(0, store.count);

@@ -1,25 +1,27 @@
-import type { Blueprint } from "@dspws/blueprint";
-import type { BlueprintExportOptions } from "./blueprint/projection.js";
-import type { Factory } from "./contracts.js";
-import {
-  createFactory as createFactoryImpl,
-  decodeFactorySnapshot,
-  encodeFactorySnapshot,
-  projectBlueprintToFactory,
-  projectFactoryToBlueprint,
-} from "./facade.js";
-
+export {
+  resolveCargoBelt,
+  resolveCargoSprayCoaters,
+  resolveProliferatorBelt,
+  resolveProliferatorSprayCoaters,
+  resolveTargetBelt,
+  resolveTrafficMonitors,
+} from "./analysis/addons.js";
+export { resolveBeltPath } from "./analysis/belt-path.js";
+export {
+  resolveConnectedPowerNodes,
+  resolvePoweredBuildings,
+  resolvePowerNodes,
+} from "./analysis/power.js";
 export type { BlueprintExportOptions } from "./blueprint/projection.js";
-export type { ConveyorBeltPath } from "./buildings/belt-path.js";
 export {
   type AnyBuilding,
   type AnyBuildingDraft,
   type AssemblingMachine,
   type AssemblingMachineDraft,
   type AssemblingMachineInitOptions,
+  type BeltPath,
   type Building,
   type BuildingInitOptions,
-  type CanPower,
   type CanProduce,
   type CanProduceDraft,
   type CanStack,
@@ -38,15 +40,24 @@ export {
   type DepotMkIIDraft,
   type DepotMkIIInitOptions,
   type DepotMkIInitOptions,
+  type Diagnostic,
+  DiagnosticCode,
+  type DiagnosticRef,
   type Factory,
   type FactoryDraft,
+  type FactoryHistory,
+  type FactoryView,
   type Fractionator,
   type FractionatorInitOptions,
   type HasPorts,
   type HasSlots,
+  type HistoryOptions,
+  type HistoryStep,
   type Lab,
   type LabDraft,
   type LabInitOptions,
+  type MergeDiagnostic,
+  type MergeOptions,
   type MiniatureParticleCollider,
   type MiniatureParticleColliderDraft,
   type MiniatureParticleColliderInitOptions,
@@ -54,6 +65,7 @@ export {
   type OilRefineryDraft,
   type OilRefineryInitOptions,
   type Port,
+  type PowerNode,
   type SatelliteSubstation,
   type SatelliteSubstationInitOptions,
   type Slot,
@@ -87,6 +99,7 @@ export {
   type WirelessPowerTower,
   type WirelessPowerTowerInitOptions,
 } from "./contracts.js";
+export { diagnoseFactory, diagnoseMerge } from "./diagnostics/index.js";
 export type {
   FactoryColumns,
   FactoryFloat32Column,
@@ -94,9 +107,18 @@ export type {
   FactoryUint8Column,
   FactoryUint16Column,
 } from "./engine/columns-view.js";
-export type { FactoryPatch } from "./engine/edit-patch.js";
 export { FactoryError, FactoryErrorCode } from "./engine/error.js";
 export { BuildingKind } from "./engine/factory-store.js";
+export {
+  cloneFactory,
+  createFactory,
+  decodeFactorySnapshot as decodeFactory,
+  editFactory,
+  encodeFactorySnapshot as encodeFactory,
+  filterFactory,
+  projectBlueprintToFactory as blueprintToFactory,
+  projectFactoryToBlueprint as factoryToBlueprint,
+} from "./facade.js";
 export {
   type AssemblingMachineItemId,
   type AssemblingMachineRecipeId,
@@ -116,51 +138,5 @@ export {
   type SorterItemId,
   ToneId,
 } from "./generated/catalog.js";
-export type { Box3, CubicBezier3, Pose, Quaternion, Vector3 } from "./math/vec3.js";
-
-/** Creates a new empty {@link Factory}. */
-export function createFactory(): Factory {
-  return createFactoryImpl();
-}
-
-/**
- * Encodes an entire {@link Factory} into an uncompressed v1 binary format (`"DSPW"` + CRC32).
- *
- * @param factory - Source factory to encode.
- * @returns Self-contained binary bytes.
- */
-export function encodeFactory(factory: Factory): Uint8Array {
-  return encodeFactorySnapshot(factory);
-}
-
-/**
- * Decodes an independent {@link Factory} from uncompressed v1 binary bytes produced by {@link encodeFactory}.
- *
- * @param bytes - Raw v1 binary bytes.
- * @returns Restored {@link Factory} instance.
- * @throws {@link FactoryError} (`INVALID_BYTES`) if header, version, counts, references, or CRC32 are invalid.
- */
-export function decodeFactory(bytes: Uint8Array): Factory {
-  return decodeFactorySnapshot(bytes);
-}
-
-/**
- * Projects a {@link Factory} into a native DSP {@link Blueprint} structure.
- *
- * @param factory - Source factory to project.
- * @param options - Optional blueprint header metadata overrides.
- * @returns Validated {@link Blueprint} object.
- */
-export function factoryToBlueprint(factory: Factory, options?: BlueprintExportOptions): Blueprint {
-  return projectFactoryToBlueprint(factory, options);
-}
-
-/**
- * Projects a decoded native DSP {@link Blueprint} into a new {@link Factory}.
- *
- * @param blueprint - Decoded native blueprint structure.
- * @returns New {@link Factory} populated with all projected buildings, connections, stacks, and settings.
- */
-export function blueprintToFactory(blueprint: Blueprint): Factory {
-  return projectBlueprintToFactory(blueprint);
-}
+export { createHistory } from "./history/index.js";
+export type { CubicBezier3, Pose, Quaternion, Vector3 } from "./math/vec3.js";

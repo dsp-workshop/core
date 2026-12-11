@@ -1,4 +1,4 @@
-import type { ItemId } from "../items.js";
+import type { ItemId } from "../catalog/items.js";
 import type {
   BuildingKind,
   CanStack,
@@ -29,5 +29,5 @@ export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanStore
   readonly stackTop: DepotMkII | undefined;
 }
 
-/** Mutable {@link DepotMkII} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link DepotMkII} handle valid only inside an active `editFactory` session. */
 export interface DepotMkIIDraft extends Omit<DepotMkII, keyof CanStore>, CanStoreDraft {}

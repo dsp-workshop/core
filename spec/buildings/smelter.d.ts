@@ -1,5 +1,5 @@
-import type { ItemId } from "../items.js";
-import type { RecipeId } from "../recipes.js";
+import type { SmelterItemId } from "../catalog/items.js";
+import type { SmelterRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
   CanProduce,
@@ -8,29 +8,6 @@ import type {
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "./building.js";
-
-/** Smelter item identifiers supporting in-place model upgrades. */
-export type SmelterItemId =
-  | typeof ItemId.ArcSmelter
-  | typeof ItemId.PlaneSmelter
-  | typeof ItemId.NegentropySmelter;
-
-/** Union of smelter recipe identifiers. */
-export type SmelterRecipeId =
-  | typeof RecipeId.IronIngot
-  | typeof RecipeId.Magnet
-  | typeof RecipeId.CopperIngot
-  | typeof RecipeId.StoneBrick
-  | typeof RecipeId.EnergeticGraphite
-  | typeof RecipeId.SiliconOre
-  | typeof RecipeId.CrystalSilicon
-  | typeof RecipeId.Glass
-  | typeof RecipeId.HighPuritySilicon
-  | typeof RecipeId.Diamond
-  | typeof RecipeId.DiamondAdvanced
-  | typeof RecipeId.Steel
-  | typeof RecipeId.TitaniumIngot
-  | typeof RecipeId.TitaniumAlloy;
 
 /** Creation options for adding a {@link Smelter} via {@link FactoryDraft.add}. */
 export interface SmelterInitOptions extends UprightBuildingInitOptions {
@@ -48,7 +25,7 @@ export interface Smelter extends UprightBuilding, HasSlots, CanProduce {
   readonly recipeId: SmelterRecipeId | undefined;
 }
 
-/** Mutable {@link Smelter} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link Smelter} handle valid only inside an active `editFactory` session. */
 export interface SmelterDraft extends Omit<Smelter, keyof CanProduce>, CanProduceDraft {
   /** Active smelter tier. Assigning upgrades or downgrades the facility in place. */
   itemId: SmelterItemId;

@@ -1,0 +1,42 @@
+[
+  {
+    "name": "identity and selected indices",
+    "query": [0, 0, 0, 1, 1, 1, 0, 0, 0, 1],
+    "obstacles": [10, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1],
+    "hits": [1]
+  },
+  {
+    "name": "touching boundary and separated",
+    "query": [0, 0, 0, 1, 1, 1, 0, 0, 0, 1],
+    "obstacles": [2, 0, 0, 1, 1, 1, 0, 0, 0, 1, 2.001, 0, 0, 1, 1, 1, 0, 0, 0, 1],
+    "hits": [0]
+  },
+  {
+    "name": "out of XY plane",
+    "query": [0, 0, 0, 1, 1, 0.1, 0, 0, 0, 1],
+    "obstacles": [0, 0, 0.201, 1, 1, 0.1, 0, 0, 0, 1, 0, 0, 0.19, 1, 1, 0.1, 0, 0, 0, 1],
+    "hits": [1]
+  },
+  {
+    "name": "rotated long box intersects outside unrotated width",
+    "query": [0.7, 0.7, 0, 0.1, 0.1, 0.1, 0, 0, 0, 1],
+    "obstacles": [
+      0, 0, 0, 1.2, 0.1, 0.1, 0, 0, 0.38268343, 0.9238795, 0, 0, 0, 1.2, 0.1, 0.1, 0, 0, 0, 1
+    ],
+    "hits": [0]
+  },
+  {
+    "name": "rotation out of plane",
+    "query": [0, 0, 0.8, 0.1, 0.1, 0.1, 0, 0, 0, 1],
+    "obstacles": [
+      0, 0, 0, 1.2, 0.1, 0.1, 0, 0.70710677, 0, 0.70710677, 0, 0, 0, 1.2, 0.1, 0.1, 0, 0, 0, 1
+    ],
+    "hits": [0]
+  },
+  {
+    "name": "empty selected obstacles",
+    "query": [0, 0, 0, 1, 1, 1, 0, 0, 0, 1],
+    "obstacles": [],
+    "hits": []
+  }
+]

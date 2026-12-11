@@ -7,7 +7,6 @@ export declare const FactoryErrorCode: {
   readonly UNSUPPORTED_BUILDING: "UNSUPPORTED_BUILDING";
   readonly INVALID_BLUEPRINT: "INVALID_BLUEPRINT";
   readonly INVALID_BYTES: "INVALID_BYTES";
-  readonly INVALID_PATCH: "INVALID_PATCH";
   readonly EDIT_ACTIVE: "EDIT_ACTIVE";
   readonly DRAFT_CLOSED: "DRAFT_CLOSED";
 };

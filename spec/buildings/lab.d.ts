@@ -1,5 +1,5 @@
-import type { ItemId } from "../items.js";
-import type { RecipeId } from "../recipes.js";
+import type { LabItemId } from "../catalog/items.js";
+import type { LabRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
   CanProduce,
@@ -9,18 +9,6 @@ import type {
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "./building.js";
-
-/** Matrix lab item identifiers supporting in-place model upgrades. */
-export type LabItemId = typeof ItemId.MatrixLab | typeof ItemId.SelfEvolutionLab;
-
-/** Union of matrix lab recipe identifiers. */
-export type LabRecipeId =
-  | typeof RecipeId.ElectromagneticMatrix
-  | typeof RecipeId.EnergyMatrix
-  | typeof RecipeId.StructureMatrix
-  | typeof RecipeId.InformationMatrix
-  | typeof RecipeId.UniverseMatrix
-  | typeof RecipeId.GravityMatrix;
 
 /** Creation options for adding a {@link Lab} via {@link FactoryDraft.add}. */
 export interface LabInitOptions extends UprightBuildingInitOptions {
@@ -49,7 +37,7 @@ export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce {
   readonly stackTop: Lab | undefined;
 }
 
-/** Mutable {@link Lab} handle valid only inside an active {@link Factory.edit} session. */
+/** Mutable {@link Lab} handle valid only inside an active `editFactory` session. */
 export interface LabDraft extends Omit<Lab, keyof CanProduce>, CanProduceDraft {
   /** Active lab tier. Assigning upgrades or downgrades this layer in place. */
   itemId: LabItemId;

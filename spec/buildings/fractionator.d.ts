@@ -1,4 +1,4 @@
-import type { ItemId } from "../items.js";
+import type { ItemId } from "../catalog/items.js";
 import type {
   BuildingKind,
   HasPorts,

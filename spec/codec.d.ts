@@ -1,12 +1,12 @@
-import type { Factory } from "./factory.js";
+import type { Factory, FactoryView } from "./factory.js";
 
 /**
- * Encodes an entire {@link Factory} into an uncompressed v1 binary format (`"DSPW"` + CRC32).
+ * Encodes a {@link Factory} or filtered {@link FactoryView} into an uncompressed v1 binary format (`"DSPW"` + CRC32).
  *
- * @param factory - Source factory to encode.
+ * @param factory - Source factory or filtered ROI view to encode.
  * @returns Self-contained binary bytes.
  */
-export declare function encodeFactory(factory: Factory): Uint8Array;
+export declare function encodeFactory(factory: FactoryView): Uint8Array;
 
 /**
  * Decodes an independent {@link Factory} from uncompressed v1 binary bytes produced by {@link encodeFactory}.

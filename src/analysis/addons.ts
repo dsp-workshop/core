@@ -1,0 +1,571 @@
+import type { ConveyorBelt, SprayCoater, TrafficMonitor } from "../contracts.js";
+import type { EditSession } from "../engine/edit-patch.js";
+import { BuildingKind, type FactoryStore, KIND_CODE, slotOf } from "../engine/factory-store.js";
+import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
+import {
+  toWorld,
+  transformVec3ByQuat,
+  type Vector3,
+  vec3Add,
+  vec3Cross,
+  vec3DistanceSq,
+  vec3Dot,
+  vec3LengthSq,
+  vec3Normalize,
+  vec3Scale,
+  vec3Sub,
+  yawQuaternion,
+} from "../math/vec3.js";
+
+const ADDON_CELL_METRES = 4;
+const MAX_ADDON_LATERAL_SQ = Math.fround(Math.fround(0.3) * Math.fround(0.3));
+const SPRAY_CARGO_HALF_LEN = Math.fround(Math.fround(2.4) * Math.fround(1.5));
+const DEFAULT_ADDON_HALF_LEN = Math.fround(Math.fround(0.7) * Math.fround(1.5));
+const SPRAY_PROLIF_POS: Vector3 = { x: 0, y: Math.fround(1.3333), z: Math.fround(-1.25) };
+const SPRAY_CARGO_COL: Vector3 = { x: 0, y: 0, z: Math.fround(-0.25) };
+const UNIT_X: Vector3 = { x: 1, y: 0, z: 0 };
+const UNIT_Y: Vector3 = { x: 0, y: 1, z: 0 };
+const UNIT_Z: Vector3 = { x: 0, y: 0, z: 1 };
+const ZERO_VEC: Vector3 = { x: 0, y: 0, z: 0 };
+
+const ADDON_AXIS_MIN = -0x10000;
+const ADDON_AXIS_MAX = 0xffff;
+const ADDON_AXIS_BIAS = 0x10000;
+const ADDON_AXIS_STRIDE = 0x20000;
+
+type BucketKey = number | string;
+
+export interface AddonProbe {
+  readonly position: Vector3;
+  readonly collisionCenter: Vector3;
+  readonly axis: Vector3;
+  readonly halfLength: number;
+}
+
+interface AddonSpatialCache {
+  readonly geometryRevision: number;
+  readonly editRef: unknown;
+  readonly editOpCount: number;
+  beltCells: Map<BucketKey, number[]> | null;
+  monitorCells: Map<BucketKey, number[]> | null;
+  sprayCargoCells: Map<BucketKey, number[]> | null;
+  sprayProlifCells: Map<BucketKey, number[]> | null;
+}
+
+const ADDON_CACHE_MAP = new WeakMap<FactoryStore, AddonSpatialCache>();
+const EMPTY_MONITORS: readonly TrafficMonitor[] = Object.freeze([]);
+const EMPTY_SPRAY_COATERS: readonly SprayCoater[] = Object.freeze([]);
+
+function packAddonCoords(cx: number, cy: number, cz: number): BucketKey {
+  if (
+    cx >= ADDON_AXIS_MIN &&
+    cx <= ADDON_AXIS_MAX &&
+    cy >= ADDON_AXIS_MIN &&
+    cy <= ADDON_AXIS_MAX &&
+    cz >= ADDON_AXIS_MIN &&
+    cz <= ADDON_AXIS_MAX
+  ) {
+    return (
+      ((cx + ADDON_AXIS_BIAS) * ADDON_AXIS_STRIDE + (cy + ADDON_AXIS_BIAS)) * ADDON_AXIS_STRIDE +
+      (cz + ADDON_AXIS_BIAS)
+    );
+  }
+  return `${cx},${cy},${cz}`;
+}
+
+function addonBucketKey(worldPos: Vector3): BucketKey {
+  return packAddonCoords(
+    Math.floor(worldPos.x / ADDON_CELL_METRES),
+    Math.floor(worldPos.y / ADDON_CELL_METRES),
+    Math.floor(worldPos.z / ADDON_CELL_METRES),
+  );
+}
+
+/** Computes the native DSP laser probe position and lateral collision axis for a TrafficMonitor or SprayCoater. */
+export function probeAddonPose(
+  pos: Vector3,
+  yaw: number,
+  kindCode: number,
+  role: 0 | 1,
+): AddonProbe {
+  const isAgent = kindCode === KIND_CODE.SprayCoater && role === 1;
+  const localPos = isAgent ? SPRAY_PROLIF_POS : ZERO_VEC;
+  const localCollision = isAgent
+    ? SPRAY_PROLIF_POS
+    : kindCode === KIND_CODE.SprayCoater
+      ? SPRAY_CARGO_COL
+      : ZERO_VEC;
+  const localAxis = isAgent ? UNIT_X : UNIT_Z;
+
+  const center = toWorld(pos);
+  const up = vec3Normalize(center);
+  const eastRaw = vec3Cross(up, UNIT_Y);
+  const east = vec3LengthSq(eastRaw) > 1e-10 ? vec3Normalize(eastRaw) : UNIT_X;
+  const north = vec3Cross(east, up);
+  const yawQuat = yawQuaternion(yaw);
+
+  const transformLocal = (v: Vector3): Vector3 => {
+    const r = transformVec3ByQuat(v, yawQuat);
+    return vec3Add(vec3Add(vec3Scale(east, r.x), vec3Scale(up, r.y)), vec3Scale(north, r.z));
+  };
+
+  return {
+    position: vec3Add(center, transformLocal(localPos)),
+    collisionCenter: vec3Add(center, transformLocal(localCollision)),
+    axis: transformLocal(localAxis),
+    halfLength:
+      kindCode === KIND_CODE.SprayCoater && !isAgent
+        ? SPRAY_CARGO_HALF_LEN
+        : DEFAULT_ADDON_HALF_LEN,
+  };
+}
+
+/** Computes the native DSP laser probe position and lateral collision axis at `slot`. */
+export function probeAddonAtSlot(store: FactoryStore, slot: number, role: 0 | 1): AddonProbe {
+  return probeAddonPose(
+    {
+      x: store.posX[slot] ?? 0,
+      y: store.posY[slot] ?? 0,
+      z: store.posZ[slot] ?? 0,
+    },
+    store.yaw[slot] ?? 0,
+    store.kind[slot] ?? 0,
+    role,
+  );
+}
+
+function withinTubeSq(
+  point: Vector3,
+  center: Vector3,
+  axis: Vector3,
+  halfLength: number,
+  squaredRadius: number,
+): boolean {
+  const delta = vec3Sub(point, center);
+  const along = Math.max(-halfLength, Math.min(halfLength, vec3Dot(delta, axis)));
+  const lateral = vec3Sub(delta, vec3Scale(axis, along));
+  return vec3LengthSq(lateral) < squaredRadius;
+}
+
+/** Returns `true` if a conveyor belt at `beltWorldPos` satisfies attachment bounds for `probe`. */
+export function canAttachProbe(beltWorldPos: Vector3, probe: AddonProbe): boolean {
+  if (vec3DistanceSq(beltWorldPos, probe.position) >= 1.0) {
+    return false;
+  }
+  return withinTubeSq(
+    beltWorldPos,
+    probe.collisionCenter,
+    probe.axis,
+    probe.halfLength,
+    MAX_ADDON_LATERAL_SQ,
+  );
+}
+
+/**
+ * Exact native DSP `AddonPass` check: verifies proximity/tube around `addon` and alignment with `belt`'s outgoing direction.
+ */
+export function addonPassesBeltPose(
+  addonPos: Vector3,
+  addonYaw: number,
+  addonKindCode: number,
+  beltPos: Vector3,
+  beltOutPos: Vector3 | null,
+  role?: 0 | 1,
+): boolean {
+  if (addonKindCode !== KIND_CODE.TrafficMonitor && addonKindCode !== KIND_CODE.SprayCoater) {
+    return false;
+  }
+  if (role === undefined) {
+    return (
+      addonPassesBeltPose(addonPos, addonYaw, addonKindCode, beltPos, beltOutPos, 0) ||
+      (addonKindCode === KIND_CODE.SprayCoater &&
+        addonPassesBeltPose(addonPos, addonYaw, addonKindCode, beltPos, beltOutPos, 1))
+    );
+  }
+  const probe = probeAddonPose(addonPos, addonYaw, addonKindCode, role);
+  const beltWorld = toWorld(beltPos);
+  if (
+    vec3DistanceSq(beltWorld, probe.position) >= 0.05 &&
+    !withinTubeSq(
+      beltWorld,
+      probe.collisionCenter,
+      probe.axis,
+      probe.halfLength * 2,
+      MAX_ADDON_LATERAL_SQ,
+    )
+  ) {
+    return false;
+  }
+  if (beltOutPos === null) {
+    return true;
+  }
+  const dir = vec3Sub(toWorld(beltOutPos), beltWorld);
+  const lenSq = vec3LengthSq(dir);
+  if (lenSq <= 1e-8) {
+    return false;
+  }
+  return Math.abs(vec3Dot(vec3Normalize(dir), probe.axis)) > 0.95;
+}
+
+/** Returns `true` if the belt at `beltSlot` passes cleanly through the addon at `addonSlot`. */
+export function addonPassesBeltWorld(
+  store: FactoryStore,
+  addonSlot: number,
+  beltSlot: number,
+  role?: 0 | 1,
+  includesSlot?: (slot: number) => boolean,
+): boolean {
+  const beltPos: Vector3 = {
+    x: store.posX[beltSlot] ?? 0,
+    y: store.posY[beltSlot] ?? 0,
+    z: store.posZ[beltSlot] ?? 0,
+  };
+  const rawOut = store.beltOutSlot[beltSlot] ?? -1;
+  const outSlot = rawOut >= 0 && (includesSlot === undefined || includesSlot(rawOut)) ? rawOut : -1;
+  const beltOutPos: Vector3 | null =
+    outSlot >= 0
+      ? {
+          x: store.posX[outSlot] ?? 0,
+          y: store.posY[outSlot] ?? 0,
+          z: store.posZ[outSlot] ?? 0,
+        }
+      : null;
+
+  return addonPassesBeltPose(
+    {
+      x: store.posX[addonSlot] ?? 0,
+      y: store.posY[addonSlot] ?? 0,
+      z: store.posZ[addonSlot] ?? 0,
+    },
+    store.yaw[addonSlot] ?? 0,
+    store.kind[addonSlot] ?? 0,
+    beltPos,
+    beltOutPos,
+    role,
+  );
+}
+
+function getOrCreateAddonCache(store: FactoryStore): AddonSpatialCache {
+  const activeEdit = store.activeEdit as EditSession | null;
+  const editOpCount = activeEdit !== null ? activeEdit.undoOps.length : -1;
+  const existing = ADDON_CACHE_MAP.get(store);
+
+  if (existing !== undefined) {
+    if (activeEdit === null) {
+      if (existing.editRef === null && existing.geometryRevision === store.geometryRevision) {
+        return existing;
+      }
+    } else if (existing.editRef === activeEdit && existing.editOpCount === editOpCount) {
+      return existing;
+    }
+  }
+
+  const fresh: AddonSpatialCache = {
+    geometryRevision: store.geometryRevision,
+    editRef: activeEdit,
+    editOpCount,
+    beltCells: null,
+    monitorCells: null,
+    sprayCargoCells: null,
+    sprayProlifCells: null,
+  };
+  ADDON_CACHE_MAP.set(store, fresh);
+  return fresh;
+}
+
+function pushBucket(map: Map<BucketKey, number[]>, key: BucketKey, slot: number): void {
+  let list = map.get(key);
+  if (list === undefined) {
+    list = [slot];
+    map.set(key, list);
+  } else {
+    list.push(slot);
+  }
+}
+
+function ensureBeltCells(store: FactoryStore, cache: AddonSpatialCache): Map<BucketKey, number[]> {
+  if (cache.beltCells !== null) {
+    return cache.beltCells;
+  }
+  const map = new Map<BucketKey, number[]>();
+  for (let slot = 0; slot < store.count; slot += 1) {
+    if ((store.kind[slot] ?? 0) !== KIND_CODE.ConveyorBelt) continue;
+    const worldPos = toWorld({
+      x: store.posX[slot] ?? 0,
+      y: store.posY[slot] ?? 0,
+      z: store.posZ[slot] ?? 0,
+    });
+    pushBucket(map, addonBucketKey(worldPos), slot);
+  }
+  cache.beltCells = map;
+  return map;
+}
+
+function ensureMonitorCells(
+  store: FactoryStore,
+  cache: AddonSpatialCache,
+): Map<BucketKey, number[]> {
+  if (cache.monitorCells !== null) {
+    return cache.monitorCells;
+  }
+  const map = new Map<BucketKey, number[]>();
+  for (let slot = 0; slot < store.count; slot += 1) {
+    if ((store.kind[slot] ?? 0) !== KIND_CODE.TrafficMonitor) continue;
+    pushBucket(map, addonBucketKey(probeAddonAtSlot(store, slot, 0).position), slot);
+  }
+  cache.monitorCells = map;
+  return map;
+}
+
+function ensureSprayCells(
+  store: FactoryStore,
+  cache: AddonSpatialCache,
+  role: 0 | 1,
+): Map<BucketKey, number[]> {
+  if (role === 0 && cache.sprayCargoCells !== null) return cache.sprayCargoCells;
+  if (role === 1 && cache.sprayProlifCells !== null) return cache.sprayProlifCells;
+
+  const cargoMap = new Map<BucketKey, number[]>();
+  const prolifMap = new Map<BucketKey, number[]>();
+  for (let slot = 0; slot < store.count; slot += 1) {
+    if ((store.kind[slot] ?? 0) !== KIND_CODE.SprayCoater) continue;
+    pushBucket(cargoMap, addonBucketKey(probeAddonAtSlot(store, slot, 0).position), slot);
+    pushBucket(prolifMap, addonBucketKey(probeAddonAtSlot(store, slot, 1).position), slot);
+  }
+  cache.sprayCargoCells = cargoMap;
+  cache.sprayProlifCells = prolifMap;
+  return role === 0 ? cargoMap : prolifMap;
+}
+
+function findNearestBeltSlot(
+  store: FactoryStore,
+  beltCells: Map<BucketKey, number[]>,
+  addonSlot: number,
+  role: 0 | 1,
+  includesSlot?: (slot: number) => boolean,
+): number {
+  const probe = probeAddonAtSlot(store, addonSlot, role);
+  const cx = Math.floor(probe.position.x / ADDON_CELL_METRES);
+  const cy = Math.floor(probe.position.y / ADDON_CELL_METRES);
+  const cz = Math.floor(probe.position.z / ADDON_CELL_METRES);
+  let nearestSlot = -1;
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  let secondDistSq = Number.POSITIVE_INFINITY;
+
+  for (let dx = -1; dx <= 1; dx += 1) {
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dz = -1; dz <= 1; dz += 1) {
+        const bucket = beltCells.get(packAddonCoords(cx + dx, cy + dy, cz + dz));
+        if (bucket === undefined) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const beltSlot = bucket[i]!;
+          if (includesSlot !== undefined && !includesSlot(beltSlot)) {
+            continue;
+          }
+          const beltWorld = toWorld({
+            x: store.posX[beltSlot] ?? 0,
+            y: store.posY[beltSlot] ?? 0,
+            z: store.posZ[beltSlot] ?? 0,
+          });
+          const distSq = vec3DistanceSq(beltWorld, probe.position);
+          if (
+            distSq >= 1.0 ||
+            !canAttachProbe(beltWorld, probe) ||
+            !addonPassesBeltWorld(store, addonSlot, beltSlot, role, includesSlot)
+          ) {
+            continue;
+          }
+          if (distSq < bestDistSq) {
+            secondDistSq = bestDistSq;
+            bestDistSq = distSq;
+            nearestSlot = beltSlot;
+          } else if (distSq < secondDistSq) {
+            secondDistSq = distSq;
+          }
+        }
+      }
+    }
+  }
+
+  if (nearestSlot < 0 || Math.abs(bestDistSq - secondDistSq) < 1e-6) {
+    return -1;
+  }
+  return nearestSlot;
+}
+
+function findAddonsForBelt(
+  store: FactoryStore,
+  beltSlot: number,
+  addonCells: Map<BucketKey, number[]>,
+  beltCells: Map<BucketKey, number[]>,
+  role: 0 | 1,
+  includesSlot?: (slot: number) => boolean,
+): number[] {
+  const beltWorld = toWorld({
+    x: store.posX[beltSlot] ?? 0,
+    y: store.posY[beltSlot] ?? 0,
+    z: store.posZ[beltSlot] ?? 0,
+  });
+  const cx = Math.floor(beltWorld.x / ADDON_CELL_METRES);
+  const cy = Math.floor(beltWorld.y / ADDON_CELL_METRES);
+  const cz = Math.floor(beltWorld.z / ADDON_CELL_METRES);
+
+  const matchedSlots: number[] = [];
+  for (let dx = -1; dx <= 1; dx += 1) {
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dz = -1; dz <= 1; dz += 1) {
+        const bucket = addonCells.get(packAddonCoords(cx + dx, cy + dy, cz + dz));
+        if (bucket === undefined) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const addonSlot = bucket[i]!;
+          if (includesSlot !== undefined && !includesSlot(addonSlot)) {
+            continue;
+          }
+          // Confirm belt is the addon's nearest matched target (matching DSP one-belt-per-probe rule)
+          const nearest = findNearestBeltSlot(store, beltCells, addonSlot, role, includesSlot);
+          if (nearest === beltSlot) {
+            matchedSlots.push(addonSlot);
+          }
+        }
+      }
+    }
+  }
+  if (matchedSlots.length > 1) {
+    matchedSlots.sort((a, b) => a - b);
+    // Deduplicate if two probes shared a cell (SprayCoater has separate role cells, so safe)
+    let write = 1;
+    for (let read = 1; read < matchedSlots.length; read += 1) {
+      if (matchedSlots[read] !== matchedSlots[write - 1]) {
+        matchedSlots[write++] = matchedSlots[read]!;
+      }
+    }
+    matchedSlots.length = write;
+  }
+  return matchedSlots;
+}
+
+/** Resolves the conveyor belt monitored by `monitor` within its owning factory or {@link FactoryView}. */
+export function resolveTargetBelt(monitor: TrafficMonitor): ConveyorBelt | undefined {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(
+    monitor,
+    [BuildingKind.TrafficMonitor],
+    "traffic monitor",
+  );
+  if (store.count === 0) return undefined;
+  const cache = getOrCreateAddonCache(store);
+  const beltCells = ensureBeltCells(store, cache);
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+  const beltSlot = findNearestBeltSlot(store, beltCells, slot, 0, includesFn);
+  return beltSlot >= 0
+    ? (getBuildingHandleBySlot(viewBinding, beltSlot) as ConveyorBelt)
+    : undefined;
+}
+
+/** Resolves all traffic monitors attached to `belt` within its owning factory or {@link FactoryView}. */
+export function resolveTrafficMonitors(belt: ConveyorBelt): readonly TrafficMonitor[] {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(
+    belt,
+    [BuildingKind.ConveyorBelt],
+    "conveyor belt",
+  );
+  if (store.monitorPool.count === 0) return EMPTY_MONITORS;
+  const cache = getOrCreateAddonCache(store);
+  const monitorCells = ensureMonitorCells(store, cache);
+  const beltCells = ensureBeltCells(store, cache);
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+  const slots = findAddonsForBelt(store, slot, monitorCells, beltCells, 0, includesFn);
+  if (slots.length === 0) return EMPTY_MONITORS;
+  const out = new Array<TrafficMonitor>(slots.length);
+  for (let i = 0; i < slots.length; i += 1) {
+    out[i] = getBuildingHandleBySlot(viewBinding, slots[i]!) as TrafficMonitor;
+  }
+  return Object.freeze(out);
+}
+
+/** Resolves the lower cargo belt sprayed by `sprayCoater` within its owning factory or {@link FactoryView}. */
+export function resolveCargoBelt(sprayCoater: SprayCoater): ConveyorBelt | undefined {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(
+    sprayCoater,
+    [BuildingKind.SprayCoater],
+    "spray coater",
+  );
+  const cache = getOrCreateAddonCache(store);
+  const beltCells = ensureBeltCells(store, cache);
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+  const beltSlot = findNearestBeltSlot(store, beltCells, slot, 0, includesFn);
+  return beltSlot >= 0
+    ? (getBuildingHandleBySlot(viewBinding, beltSlot) as ConveyorBelt)
+    : undefined;
+}
+
+/** Resolves the upper proliferator supply belt feeding `sprayCoater` within its owning factory or {@link FactoryView}. */
+export function resolveProliferatorBelt(sprayCoater: SprayCoater): ConveyorBelt | undefined {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(
+    sprayCoater,
+    [BuildingKind.SprayCoater],
+    "spray coater",
+  );
+  const cache = getOrCreateAddonCache(store);
+  const beltCells = ensureBeltCells(store, cache);
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+  const beltSlot = findNearestBeltSlot(store, beltCells, slot, 1, includesFn);
+  return beltSlot >= 0
+    ? (getBuildingHandleBySlot(viewBinding, beltSlot) as ConveyorBelt)
+    : undefined;
+}
+
+/** Resolves all spray coaters spraying cargo on `belt` within its owning factory or {@link FactoryView}. */
+export function resolveCargoSprayCoaters(belt: ConveyorBelt): readonly SprayCoater[] {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(
+    belt,
+    [BuildingKind.ConveyorBelt],
+    "conveyor belt",
+  );
+  if (store.sprayCoaterPool.count === 0) return EMPTY_SPRAY_COATERS;
+  const cache = getOrCreateAddonCache(store);
+  const sprayCells = ensureSprayCells(store, cache, 0);
+  const beltCells = ensureBeltCells(store, cache);
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+  const slots = findAddonsForBelt(store, slot, sprayCells, beltCells, 0, includesFn);
+  if (slots.length === 0) return EMPTY_SPRAY_COATERS;
+  const out = new Array<SprayCoater>(slots.length);
+  for (let i = 0; i < slots.length; i += 1) {
+    out[i] = getBuildingHandleBySlot(viewBinding, slots[i]!) as SprayCoater;
+  }
+  return Object.freeze(out);
+}
+
+/** Resolves all spray coaters drawing proliferator from `belt` within its owning factory or {@link FactoryView}. */
+export function resolveProliferatorSprayCoaters(belt: ConveyorBelt): readonly SprayCoater[] {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(
+    belt,
+    [BuildingKind.ConveyorBelt],
+    "conveyor belt",
+  );
+  if (store.sprayCoaterPool.count === 0) return EMPTY_SPRAY_COATERS;
+  const cache = getOrCreateAddonCache(store);
+  const sprayCells = ensureSprayCells(store, cache, 1);
+  const beltCells = ensureBeltCells(store, cache);
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+  const slots = findAddonsForBelt(store, slot, sprayCells, beltCells, 1, includesFn);
+  if (slots.length === 0) return EMPTY_SPRAY_COATERS;
+  const out = new Array<SprayCoater>(slots.length);
+  for (let i = 0; i < slots.length; i += 1) {
+    out[i] = getBuildingHandleBySlot(viewBinding, slots[i]!) as SprayCoater;
+  }
+  return Object.freeze(out);
+}
+
+export { slotOf };

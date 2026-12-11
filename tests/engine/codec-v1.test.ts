@@ -128,15 +128,12 @@ describe("DSPW v1 binary codec", () => {
       d.connect(EDGE_KIND.SorterToSlot, sorter, 0, asm, 3);
 
       const mon = d.add({ itemId: ItemId.TrafficMonitor, position: { x: 0, y: 0, z: 0 } }).id;
-      d.setAddonBeltLink(mon, "monitor", b1);
       d.setDenseField(mon, "filterId", ItemId.IronOre);
       d.setMonitorField(mon, "offset", -3);
       d.setMonitorField(mon, "toneId", ToneId.Piano2);
       d.setMonitorField(mon, "volume", 55);
 
-      const spray = d.add({ itemId: ItemId.SprayCoater, position: { x: 1, y: 0, z: 0 } }).id;
-      d.setAddonBeltLink(spray, "cargo", b2);
-      d.setAddonBeltLink(spray, "proliferator", b3);
+      d.add({ itemId: ItemId.SprayCoater, position: { x: 1, y: 0, z: 0 } });
 
       d.add({ itemId: ItemId.TeslaTower, position: { x: 70, y: 0, z: 0 } });
       d.add({ itemId: ItemId.WirelessPowerTower, position: { x: 75, y: 0, z: 0 } });
@@ -163,7 +160,6 @@ describe("DSPW v1 binary codec", () => {
     expect(Array.from(dstCols.stackBottomSlot)).toEqual(Array.from(srcCols.stackBottomSlot));
     expect(Array.from(dstCols.stackTopSlot)).toEqual(Array.from(srcCols.stackTopSlot));
     expect(Array.from(dstCols.beltOutSlot)).toEqual(Array.from(srcCols.beltOutSlot));
-    expect(Array.from(dstCols.beltMainInSlot)).toEqual(Array.from(srcCols.beltMainInSlot));
 
     // Re-encoding produces byte-identical buffer
     const reEncoded = encodeFactoryStoreV1(decoded);

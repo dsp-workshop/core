@@ -1,5 +1,3 @@
-import { rebuildAddonLinks } from "../buildings/spatial-indexes.js";
-import { FactoryError, FactoryErrorCode } from "./error.js";
 import {
   type BeltAux,
   captureBuildingSnapshot,
@@ -10,10 +8,9 @@ import {
   type EdgeKind,
   type FactoryStore,
   KIND_CODE,
-  recomputeBeltDerivedState,
   restoreBuildingSnapshotAtSlot,
-  slotOf,
 } from "./factory-store.js";
+import type { FactoryViewBinding } from "./view.js";
 
 function cloneBeltAux(aux: BeltAux | undefined): BeltAux | undefined {
   if (aux === undefined) {
@@ -22,10 +19,6 @@ function cloneBeltAux(aux: BeltAux | undefined): BeltAux | undefined {
   return {
     inputSorterSlots: aux.inputSorterSlots.slice(),
     outputSorterSlots: aux.outputSorterSlots.slice(),
-    trafficMonitorSlots: aux.trafficMonitorSlots.slice(),
-    cargoSprayCoaterSlots: aux.cargoSprayCoaterSlots.slice(),
-    proliferatorSprayCoaterSlots: aux.proliferatorSprayCoaterSlots.slice(),
-    pathCache: undefined,
   };
 }
 
@@ -63,11 +56,9 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
     dst.recipeId.set(source.recipeId.subarray(0, count));
     dst.filterId.set(source.filterId.subarray(0, count));
     dst.beltOutSlot.set(source.beltOutSlot.subarray(0, count));
-    dst.beltMainInSlot.set(source.beltMainInSlot.subarray(0, count));
     dst.stackBottomSlot.set(source.stackBottomSlot.subarray(0, count));
     dst.stackTopSlot.set(source.stackTopSlot.subarray(0, count));
     dst.sparseIndex.set(source.sparseIndex.subarray(0, count));
-    dst.beltExplicitYaw.set(source.beltExplicitYaw.subarray(0, count));
   }
 
   if (edgeCount > 0) {
@@ -299,7 +290,6 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
       count: smp.count,
       capacity: cap,
       ownerSlot: new Int32Array(cap).fill(-1),
-      targetBeltSlot: new Int32Array(cap).fill(-1),
       offset: new Int8Array(cap),
       targetCargoBytes: new Int32Array(cap),
       periodTicks: new Uint16Array(cap),
@@ -321,7 +311,6 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
     };
     const dmp = dst.monitorPool;
     dmp.ownerSlot.set(smp.ownerSlot.subarray(0, smp.count));
-    dmp.targetBeltSlot.set(smp.targetBeltSlot.subarray(0, smp.count));
     dmp.offset.set(smp.offset.subarray(0, smp.count));
     dmp.targetCargoBytes.set(smp.targetCargoBytes.subarray(0, smp.count));
     dmp.periodTicks.set(smp.periodTicks.subarray(0, smp.count));
@@ -349,58 +338,25 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
       count: ssc.count,
       capacity: cap,
       ownerSlot: new Int32Array(cap).fill(-1),
-      cargoBeltSlot: new Int32Array(cap).fill(-1),
-      proliferatorBeltSlot: new Int32Array(cap).fill(-1),
     };
     dst.sprayCoaterPool.ownerSlot.set(ssc.ownerSlot.subarray(0, ssc.count));
-    dst.sprayCoaterPool.cargoBeltSlot.set(ssc.cargoBeltSlot.subarray(0, ssc.count));
-    dst.sprayCoaterPool.proliferatorBeltSlot.set(ssc.proliferatorBeltSlot.subarray(0, ssc.count));
   }
 
   return dst;
 }
 
 /**
- * Clones a selected subset of buildings from `source`, validating all IDs upfront with zero side effects.
+ * Clones either a full {@link FactoryStore} or a filtered {@link FactoryViewBinding} subset.
  * Preserves original `buildingId`s and `source.nextId`, retains only internal edges and adjacent
- * stack links whose both endpoints are in selection, and converts disconnected Splitter priorities
+ * stack links whose both endpoints are in view, and converts disconnected Splitter priorities
  * into preserved priority presets.
  */
-export function cloneFactoryStoreSelection(
-  source: FactoryStore,
-  buildingIds: readonly number[],
-): FactoryStore {
-  if (!Array.isArray(buildingIds)) {
-    throw new FactoryError(
-      FactoryErrorCode.INVALID_ARGUMENT,
-      "Selection must be an array of building IDs.",
-    );
+export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore {
+  if (!binding.isFiltered) {
+    return cloneFactoryStore(binding.store);
   }
-
-  const seenMask = new Uint8Array(source.count);
-  const selectedSrcSlots: number[] = [];
-
-  for (let i = 0; i < buildingIds.length; i += 1) {
-    const id = buildingIds[i];
-    if (typeof id !== "number" || !Number.isInteger(id) || id < 1) {
-      throw new FactoryError(
-        FactoryErrorCode.INVALID_ARGUMENT,
-        `Invalid building ID in selection: ${String(id)}.`,
-      );
-    }
-    const srcSlot = slotOf(source, id);
-    if (srcSlot < 0) {
-      throw new FactoryError(
-        FactoryErrorCode.BUILDING_REMOVED,
-        `Selected building ${id} is not present or has been removed.`,
-      );
-    }
-    if (seenMask[srcSlot] === 0) {
-      seenMask[srcSlot] = 1;
-      selectedSrcSlots.push(srcSlot);
-    }
-  }
-
+  const source = binding.store;
+  const selectedSrcSlots = binding.collectSlots();
   selectedSrcSlots.sort((a, b) => a - b);
 
   const dst = createFactoryStore(Math.max(64, selectedSrcSlots.length));
@@ -498,7 +454,7 @@ export function cloneFactoryStoreSelection(
     } else if (kind === EDGE_KIND.BeltToSorter) {
       preferred = fromIndex;
     }
-    connectEdgeDirect(dst, kind, dstFrom, fromIndex, dstTo, toIndex, offset, preferred, true);
+    connectEdgeDirect(dst, kind, dstFrom, fromIndex, dstTo, toIndex, offset, preferred);
   }
 
   for (const s of savedSplitterStates) {
@@ -509,16 +465,6 @@ export function cloneFactoryStoreSelection(
     dst.filterId[s.dstSlot] = s.priorityFilterId;
     dst.splitterPool.priorityPresets[dstSIdx] = s.priorityPresets;
     dst.splitterPool.priorityFilterPresetId[dstSIdx] = s.priorityFilterPresetId;
-  }
-
-  for (let dstSlot = 0; dstSlot < dst.count; dstSlot += 1) {
-    if ((dst.kind[dstSlot] ?? 0) === KIND_CODE.ConveyorBelt) {
-      recomputeBeltDerivedState(dst, dstSlot);
-    }
-  }
-
-  if (dst.monitorPool.count > 0 || dst.sprayCoaterPool.count > 0) {
-    rebuildAddonLinks(dst);
   }
 
   return dst;

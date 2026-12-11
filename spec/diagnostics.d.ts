@@ -1,0 +1,99 @@
+import type { FactoryView, MergeOptions } from "./factory.js";
+
+/** Machine-readable diagnostic codes emitted by DSP blueprint-paste rule diagnostics. */
+export declare const DiagnosticCode: {
+  /** Building build volume overlaps another building under native DSP blueprint-paste collision rules. */
+  readonly COLLIDE: "COLLIDE";
+  /** Same-tier conveyor belt nodes fall into the same native blueprint deduplication bucket. */
+  readonly BELT_OVERLAP: "BELT_OVERLAP";
+  /** Elevated building lacks valid ground or stacked support beneath it. */
+  readonly NEED_GROUND: "NEED_GROUND";
+  /** Vertical stack exceeds the maximum supported stack height for this building family. */
+  readonly STACK_LIMIT: "STACK_LIMIT";
+  /** Building elevation lies outside the supported planetary build height range. */
+  readonly OUT_OF_HEIGHT: "OUT_OF_HEIGHT";
+  /** Target building conveyor port aligned with a candidate belt is already occupied. */
+  readonly PORT_OCCUPIED: "PORT_OCCUPIED";
+  /** Conveyor belt endpoint conflicts with an adjacent building port mouth or approach corridor. */
+  readonly PORT_CONFLICT: "PORT_CONFLICT";
+  /** Target facility sorter slot aligned with a candidate sorter endpoint is already occupied. */
+  readonly SLOT_OCCUPIED: "SLOT_OCCUPIED";
+  /** Sorter endpoints are closer than the minimum allowed span. */
+  readonly SORTER_TOO_CLOSE: "SORTER_TOO_CLOSE";
+  /** Sorter endpoints exceed the maximum allowed span. */
+  readonly SORTER_TOO_FAR: "SORTER_TOO_FAR";
+  /** Sorter endpoint alignment exceeds the maximum allowed skew angle. */
+  readonly SORTER_TOO_SKEW: "SORTER_TOO_SKEW";
+  /** Sorter endpoint lies too far from its target conveyor belt centerline. */
+  readonly SORTER_BELT_TOO_FAR: "SORTER_BELT_TOO_FAR";
+};
+
+/** Discriminated string literal union of all {@link DiagnosticCode} values. */
+export type DiagnosticCode = (typeof DiagnosticCode)[keyof typeof DiagnosticCode];
+
+/** Structured reference to a building, port, or slot involved in a diagnostic. */
+export type DiagnosticRef =
+  | {
+      readonly kind: "building";
+      readonly buildingId: number;
+    }
+  | {
+      readonly kind: "port";
+      readonly buildingId: number;
+      /** Zero-based native port index. */
+      readonly portIndex: number;
+    }
+  | {
+      readonly kind: "slot";
+      readonly buildingId: number;
+      /** Zero-based native slot index. */
+      readonly slotIndex: number;
+    };
+
+/** Structured diagnostic issue reported by {@link diagnoseFactory}. */
+export interface Diagnostic {
+  /** Machine-readable classification of the issue. */
+  readonly code: DiagnosticCode;
+  /** Buildings, ports, or slots involved in this issue (empty if purely geometric). */
+  readonly refs: readonly DiagnosticRef[];
+}
+
+/** Structured two-factory diagnostic issue reported by {@link diagnoseMerge}. */
+export interface MergeDiagnostic {
+  /** Machine-readable classification of the issue. */
+  readonly code: DiagnosticCode;
+  /** Involved buildings, ports, or slots in the incoming `source` view. */
+  readonly source: readonly DiagnosticRef[];
+  /** Involved buildings, ports, or slots in the existing `target` view (empty for self-conflicts or geometric issues). */
+  readonly target: readonly DiagnosticRef[];
+}
+
+/**
+ * Diagnoses a {@link Factory} or filtered {@link FactoryView} against native DSP blueprint-paste
+ * collision, belt deduplication bucket overlap, ground/stack support, elevation, and sorter rules.
+ *
+ * Buildings outside a filtered {@link FactoryView} are ignored.
+ *
+ * @param factory - Full factory or filtered ROI view to diagnose.
+ * @returns Structured diagnostics (empty when clean).
+ */
+export declare function diagnoseFactory(factory: FactoryView): readonly Diagnostic[];
+
+/**
+ * Diagnoses merging `source` into `target` against native DSP blueprint-paste collision,
+ * belt deduplication, support/stack, port-conflict, and sorter rules without mutating either factory.
+ *
+ * Checks both `source`-against-`target` and internal `source`-against-`source` conflicts (such as
+ * overlapping tiled copies). Pass filtered ROI views from `filterFactory` to exclude replaced
+ * target buildings or reused source seam belts in `O(1)`.
+ *
+ * @param target - Existing destination factory or filtered ROI view.
+ * @param source - Incoming source factory or filtered ROI view.
+ * @param options - Optional rigid-body placement (shared with {@link FactoryDraft.merge}).
+ * @returns Structured two-sided diagnostics (empty when clean to merge).
+ */
+export declare function diagnoseMerge(
+  target: FactoryView,
+  source: FactoryView,
+  options?: MergeOptions,
+): readonly MergeDiagnostic[];
