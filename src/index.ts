@@ -6,12 +6,13 @@ export {
   resolveTargetBelt,
   resolveTrafficMonitors,
 } from "./analysis/addons.js";
-export { resolveBeltPath } from "./analysis/belt-path.js";
+export { resolveBeltPath, resolveMainInputBelt } from "./analysis/belt-path.js";
 export {
   resolveConnectedPowerNodes,
   resolvePoweredBuildings,
   resolvePowerNodes,
 } from "./analysis/power.js";
+export { resolveSorterSpeed } from "./analysis/sorter.js";
 export type { BlueprintExportOptions } from "./blueprint/projection.js";
 export {
   type AnyBuilding,
@@ -40,6 +41,8 @@ export {
   type DepotMkIIDraft,
   type DepotMkIIInitOptions,
   type DepotMkIInitOptions,
+  type DiagnoseMergeOptions,
+  type DiagnoseOptions,
   type Diagnostic,
   DiagnosticCode,
   type DiagnosticRef,
@@ -76,6 +79,7 @@ export {
   type SorterDraft,
   type SorterEndpoint,
   type SorterInitOptions,
+  type SorterSpeed,
   type Splitter,
   type SplitterDraft,
   type SplitterInitOptions,

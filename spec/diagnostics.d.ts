@@ -12,6 +12,8 @@ export declare const DiagnosticCode: {
   readonly STACK_LIMIT: "STACK_LIMIT";
   /** Building elevation lies outside the supported planetary build height range. */
   readonly OUT_OF_HEIGHT: "OUT_OF_HEIGHT";
+  /** Factory north-south span exceeds the selected target planetary latitude zone capacity. */
+  readonly OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS";
   /** Target building conveyor port aligned with a candidate belt is already occupied. */
   readonly PORT_OCCUPIED: "PORT_OCCUPIED";
   /** Conveyor belt endpoint conflicts with an adjacent building port mouth or approach corridor. */
@@ -68,20 +70,35 @@ export interface MergeDiagnostic {
   readonly target: readonly DiagnosticRef[];
 }
 
+/** Optional planetary latitude evaluation settings for {@link diagnoseFactory}. */
+export interface DiagnoseOptions {
+  /** Maximum target planetary latitude in degrees (`0` to `88.2`). */
+  readonly maxLatitude?: number;
+}
+
+/** Combined placement and latitude diagnostic options for {@link diagnoseMerge}. */
+export interface DiagnoseMergeOptions extends MergeOptions, DiagnoseOptions {}
+
 /**
  * Diagnoses a {@link Factory} or filtered {@link FactoryView} against native DSP blueprint-paste
- * collision, belt deduplication bucket overlap, ground/stack support, elevation, and sorter rules.
+ * collision, belt deduplication bucket overlap, ground/stack support, elevation, sorter, and
+ * optional planetary latitude-zone rules.
  *
  * Buildings outside a filtered {@link FactoryView} are ignored.
  *
  * @param factory - Full factory or filtered ROI view to diagnose.
+ * @param options - Optional planetary latitude evaluation settings.
  * @returns Structured diagnostics (empty when clean).
  */
-export declare function diagnoseFactory(factory: FactoryView): readonly Diagnostic[];
+export declare function diagnoseFactory(
+  factory: FactoryView,
+  options?: DiagnoseOptions,
+): readonly Diagnostic[];
 
 /**
  * Diagnoses merging `source` into `target` against native DSP blueprint-paste collision,
- * belt deduplication, support/stack, port-conflict, and sorter rules without mutating either factory.
+ * belt deduplication, support/stack, port-conflict, sorter, and optional planetary latitude rules
+ * without mutating either factory.
  *
  * Checks both `source`-against-`target` and internal `source`-against-`source` conflicts (such as
  * overlapping tiled copies). Pass filtered ROI views from `filterFactory` to exclude replaced
@@ -89,11 +106,11 @@ export declare function diagnoseFactory(factory: FactoryView): readonly Diagnost
  *
  * @param target - Existing destination factory or filtered ROI view.
  * @param source - Incoming source factory or filtered ROI view.
- * @param options - Optional rigid-body placement (shared with {@link FactoryDraft.merge}).
+ * @param options - Optional rigid-body placement and planetary latitude evaluation settings.
  * @returns Structured two-sided diagnostics (empty when clean to merge).
  */
 export declare function diagnoseMerge(
   target: FactoryView,
   source: FactoryView,
-  options?: MergeOptions,
+  options?: DiagnoseMergeOptions,
 ): readonly MergeDiagnostic[];

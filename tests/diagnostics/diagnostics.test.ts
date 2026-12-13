@@ -400,4 +400,142 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
 
     history.dispose();
   });
+
+  it("evaluates planetary latitude compression, dynamic edge-push, non-blocking bounds, and upright-only orientation", () => {
+    // 1. Two parallel North-South sorters separated by 0.5 grid cells along East-West (X):
+    // clean at equator (0.629m > 0.52m) and 28.8°, COLLIDE at 82.8° (0.517m < 0.52m)
+    const parallelSorters = createFactory();
+    const rotNorth = eulerYawPitchTiltToQuat(0, 0, 0);
+    editFactory(parallelSorters, (d) => {
+      const b1 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 0, z: 0 } });
+      const b2 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 2, z: 0 } });
+      const b3 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 1, y: 0, z: 0 } });
+      const b4 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 1, y: 2, z: 0 } });
+      d.connect(b1, b3);
+      d.connect(b2, b4);
+
+      const s1 = d.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: { x: 0, y: 0, z: 0 }, rotation: rotNorth },
+        output: { position: { x: 0, y: 2, z: 0 }, rotation: rotNorth },
+      });
+      const s2 = d.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: { x: 0.5, y: 0, z: 0 }, rotation: rotNorth },
+        output: { position: { x: 0.5, y: 2, z: 0 }, rotation: rotNorth },
+      });
+      d.connect(b1, s1);
+      d.connect(s1, b2);
+      d.connect(b1, s2);
+      d.connect(s2, b2);
+    });
+
+    expect(diagnoseFactory(parallelSorters, { maxLatitude: 0 })).toEqual([]);
+    expect(diagnoseFactory(parallelSorters, { maxLatitude: 28.8 })).toEqual([]);
+    const highLatDiags = diagnoseFactory(parallelSorters, { maxLatitude: 82.8 });
+    expect(highLatDiags.some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(true);
+
+    // Same check works live in diagnoseMerge preview
+    const mergeTarget = createFactory();
+    const mergeSource = createFactory();
+    editFactory(mergeTarget, (d) => {
+      d.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: { x: 0, y: 0, z: 0 }, rotation: rotNorth },
+        output: { position: { x: 0, y: 2, z: 0 }, rotation: rotNorth },
+      });
+    });
+    editFactory(mergeSource, (d) => {
+      d.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: { x: 0.5, y: 0, z: 0 }, rotation: rotNorth },
+        output: { position: { x: 0.5, y: 2, z: 0 }, rotation: rotNorth },
+      });
+    });
+    expect(diagnoseMerge(mergeTarget, mergeSource, { maxLatitude: 0 })).toEqual([]);
+    expect(
+      diagnoseMerge(mergeTarget, mergeSource, { maxLatitude: 82.8 }).some(
+        (d) => d.code === DiagnosticCode.COLLIDE,
+      ),
+    ).toBe(true);
+
+    // 2. Upright-only check (no R 90° rotation): two East-West sorters separated by 0.5 along Y do NOT collide
+    const ewSorters = createFactory();
+    const rotEast = eulerYawPitchTiltToQuat(90, 0, 0);
+    editFactory(ewSorters, (d) => {
+      d.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: { x: 0, y: 0, z: 0 }, rotation: rotEast },
+        output: { position: { x: 2, y: 0, z: 0 }, rotation: rotEast },
+      });
+      d.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: { x: 0, y: 0.5, z: 0 }, rotation: rotEast },
+        output: { position: { x: 2, y: 0.5, z: 0 }, rotation: rotEast },
+      });
+    });
+    expect(diagnoseFactory(ewSorters, { maxLatitude: 82.8 })).toEqual([]);
+
+    // 3. Capacity overflow emits OUT_OF_LATITUDE_BOUNDS and pins overflow belt pairs cleanly at worstRow
+    const tallFactory = createFactory();
+    let northTowerId = 0;
+    let southTowerId = 0;
+    editFactory(tallFactory, (d) => {
+      southTowerId = d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } }).id;
+      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 6, z: 0 } });
+      northTowerId = d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 12, z: 0 } }).id;
+      // Splitter opposing port belts at y = 20 (northern side of overflowing tall factory) must NOT
+      // collapse toward 90° pole and falsely emit BELT_OVERLAP at 82.8°.
+      const sp = d.add({
+        itemId: ItemId.Splitter,
+        layout: SplitterLayout.A,
+        position: { x: 10, y: 20, z: 0 },
+        yaw: 0,
+      });
+      const p1 = portWorldPos(ItemId.Splitter, { x: 10, y: 20, z: 0 }, 0, 1);
+      const p3 = portWorldPos(ItemId.Splitter, { x: 10, y: 20, z: 0 }, 0, 3);
+      const b1 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: p1 });
+      const b3 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: p3 });
+      d.connect(sp.ports[1]!, b1);
+      d.connect(b3, sp.ports[3]!);
+    });
+    const overflowDiags = diagnoseFactory(tallFactory, { maxLatitude: 82.8 });
+    expect(overflowDiags.some((d) => d.code === DiagnosticCode.BELT_OVERLAP)).toBe(false);
+    expect(overflowDiags.some((d) => d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS)).toBe(true);
+    expect(
+      overflowDiags
+        .find((d) => d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS)
+        ?.refs.some((r) => r.buildingId === southTowerId),
+    ).toBe(true);
+    expect(northTowerId).toBeGreaterThan(0);
+
+    // 4. Exterior 90° elbow right outside a Fractionator port does NOT falsely emit PORT_CONFLICT
+    const fracTarget = createFactory();
+    const fracPos = { x: 5, y: -26, z: 0 };
+    editFactory(fracTarget, (d) => {
+      d.add({ itemId: ItemId.Fractionator, position: fracPos, yaw: 0 });
+    });
+    const fracBeltSource = createFactory();
+    const fracPortPos = portWorldPos(ItemId.Fractionator, fracPos, 0, 2);
+    editFactory(fracBeltSource, (d) => {
+      const b0 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: fracPortPos, yaw: 0 });
+      const b1 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: fracPortPos.x, y: Math.ceil(fracPortPos.y), z: 0 },
+        yaw: 0,
+      });
+      const b2 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: fracPortPos.x + 1, y: Math.ceil(fracPortPos.y), z: 0 },
+        yaw: 90,
+      });
+      d.connect(b0, b1);
+      d.connect(b1, b2);
+    });
+    expect(
+      diagnoseMerge(fracTarget, fracBeltSource).some(
+        (d) => d.code === DiagnosticCode.PORT_CONFLICT,
+      ),
+    ).toBe(false);
+  });
 });

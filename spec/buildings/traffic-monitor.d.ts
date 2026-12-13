@@ -45,10 +45,10 @@ export type TrafficMonitorSandboxMode =
 
 /** Inner and outer distances in metres over which {@link TrafficMonitor} speaker audio attenuates. */
 export interface TrafficMonitorSoundFalloff {
-  /** Inner full-volume distance in metres (`0 <= innerMeters <= outerMeters`). */
-  readonly innerMeters: number;
-  /** Outer silence distance in metres (`innerMeters <= outerMeters <= 400`). */
-  readonly outerMeters: number;
+  /** Inner full-volume distance in metres (`0 <= inner <= outer`). */
+  readonly inner: number;
+  /** Outer silence distance in metres (`inner <= outer <= 400`). */
+  readonly outer: number;
 }
 
 /** Creation options for adding a {@link TrafficMonitor} via {@link FactoryDraft.add}. */
@@ -68,9 +68,9 @@ export interface TrafficMonitor extends UprightBuilding {
   /** Monitored item filter identifier, or `undefined` to monitor all items. */
   readonly filterId: ItemId | undefined;
   /** Target flow rate in items per minute (`>= 0`). */
-  readonly targetItemsPerMinute: number;
+  readonly targetRate: number;
   /** Sampling period in seconds within `1..60` (defaults to `6`). */
-  readonly periodSeconds: number;
+  readonly period: number;
   /** Flow comparison operator (defaults to {@link TrafficMonitorComparison.LessThan}). */
   readonly comparison: TrafficMonitorComparison;
   /** Warning alarm trigger condition (defaults to {@link TrafficMonitorTrigger.Disabled}). */
@@ -90,10 +90,10 @@ export interface TrafficMonitor extends UprightBuilding {
   /** Whether speaker playback repeats while triggered (defaults to `true`). */
   readonly repeatSound: boolean;
   /** Duration of a single speaker playback in seconds (defaults to `4.0`). */
-  readonly soundLengthSeconds: number;
+  readonly soundLength: number;
   /** Warning icon identifier, or `undefined` if cleared (defaults to `402`). */
   readonly warningIconId: SignalIconId | undefined;
-  /** Speaker audio falloff distances in metres (defaults to `{ innerMeters: 24, outerMeters: 72 }`). */
+  /** Speaker audio falloff distances in metres (defaults to `{ inner: 24, outer: 72 }`). */
   readonly soundFalloff: TrafficMonitorSoundFalloff;
   /** Sandbox item generation/consumption mode (defaults to {@link TrafficMonitorSandboxMode.Disabled}). */
   readonly sandboxMode: TrafficMonitorSandboxMode;
@@ -108,9 +108,9 @@ export interface TrafficMonitorDraft extends TrafficMonitor {
   /** Monitored item filter identifier, or `undefined` to monitor all items. */
   filterId: ItemId | undefined;
   /** Target flow rate in items per minute (`>= 0`). */
-  targetItemsPerMinute: number;
+  targetRate: number;
   /** Sampling period in seconds within `1..60` (defaults to `6`). */
-  periodSeconds: number;
+  period: number;
   /** Flow comparison operator (defaults to {@link TrafficMonitorComparison.LessThan}). */
   comparison: TrafficMonitorComparison;
   /** Warning alarm trigger condition (defaults to {@link TrafficMonitorTrigger.Disabled}). */
@@ -130,10 +130,10 @@ export interface TrafficMonitorDraft extends TrafficMonitor {
   /** Whether speaker playback repeats while triggered (defaults to `true`). */
   repeatSound: boolean;
   /** Duration of a single speaker playback in seconds (defaults to `4.0`). */
-  soundLengthSeconds: number;
+  soundLength: number;
   /** Warning icon identifier, or `undefined` if cleared (defaults to `402`). */
   warningIconId: SignalIconId | undefined;
-  /** Speaker audio falloff distances in metres (defaults to `{ innerMeters: 24, outerMeters: 72 }`). */
+  /** Speaker audio falloff distances in metres (defaults to `{ inner: 24, outer: 72 }`). */
   soundFalloff: TrafficMonitorSoundFalloff;
   /** Sandbox item generation/consumption mode (defaults to {@link TrafficMonitorSandboxMode.Disabled}). */
   sandboxMode: TrafficMonitorSandboxMode;

@@ -1,12 +1,13 @@
 import { addonPassesBeltPose, addonPassesBeltWorld } from "../analysis/addons.js";
 import { resolveMainInputSlot } from "../analysis/belt-inputs.js";
 import {
+  type DiagnoseMergeOptions,
+  type DiagnoseOptions,
   type Diagnostic,
   DiagnosticCode,
   type DiagnosticRef,
   type FactoryView,
   type MergeDiagnostic,
-  type MergeOptions,
 } from "../contracts.js";
 import {
   type FactoryStore,
@@ -27,7 +28,15 @@ import {
 } from "../engine/merge.js";
 import { type FactoryViewBinding, requireFactoryViewBinding } from "../engine/view.js";
 import { BUILDING_SPECS, type BuildingItemId, LAYER_METRES } from "../generated/catalog.js";
-import { toMetres, type Vector3, vec3DistanceSq, vec3LengthSq, vec3Sub } from "../math/vec3.js";
+import {
+  GRID_METRES,
+  type Quaternion,
+  toMetres,
+  type Vector3,
+  vec3DistanceSq,
+  vec3LengthSq,
+  vec3Sub,
+} from "../math/vec3.js";
 import {
   type BeltRecord,
   collectOverlapRecords,
@@ -42,10 +51,17 @@ import {
   getSyncedFactoryBvh,
 } from "./bvh.js";
 import {
+  createLatitudeEvaluationContext,
+  LATITUDE_ZONE_TICKS,
+  type LatitudeEvaluationContext,
+  type LatitudeZoneTick,
+} from "./latitude.js";
+import {
   type Aabb3,
   BELT_COLLIDER_OFFSET_Y,
   BELT_COLLIDER_RADIUS,
   buildBuildingObbs,
+  buildBuildingObbsForSlot,
   checkSorterGeometry,
   getPortPosesWorld,
   getSlotPosesWorld,
@@ -217,17 +233,78 @@ function pushMergeDiag(
   );
 }
 
+const MAX_FACILITY_HALF_X_M = 6.0;
+const MAX_SORTER_HALF_X_M = 3.5;
+
+function expandAabbXForScale(box: Aabb3, scaleX: number, maxOtherHalfX: number): Aabb3 {
+  if (scaleX >= 1 - 1e-6) return box;
+  const rx = (box.maxX - box.minX) * 0.5;
+  const factor = 1 / scaleX - 1;
+  const pad = (rx + maxOtherHalfX) * factor + 0.05;
+  return {
+    minX: box.minX - pad,
+    minY: box.minY,
+    minZ: box.minZ,
+    maxX: box.maxX + pad,
+    maxY: box.maxY,
+    maxZ: box.maxZ,
+  };
+}
+
+function measureStoreYBounds(
+  store: FactoryStore,
+  slots: readonly number[],
+): { readonly minY: number; readonly maxY: number } {
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < slots.length; i += 1) {
+    const slot = slots[i]!;
+    const y = store.posY[slot] ?? 0;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if ((store.kind[slot] ?? 0) === KIND_CODE.Sorter) {
+      const ey = store.endPosY[slot] ?? 0;
+      if (ey < minY) minY = ey;
+      if (ey > maxY) maxY = ey;
+    }
+  }
+  return { minY, maxY };
+}
+
+function getSlotScaleX(
+  store: FactoryStore,
+  slot: number,
+  latCtx: LatitudeEvaluationContext,
+): number {
+  if (!latCtx.active) return 1;
+  const s1 = latCtx.scaleXAtY(store.posY[slot] ?? 0);
+  if ((store.kind[slot] ?? 0) === KIND_CODE.Sorter) {
+    const s2 = latCtx.scaleXAtY(store.endPosY[slot] ?? 0);
+    return s1 < s2 ? s1 : s2;
+  }
+  return s1;
+}
+
 interface SelfDiagCacheEntry {
   readonly stateVersion: number;
+  readonly maxLatKey: number;
   readonly diagnostics: readonly Diagnostic[];
 }
 
 const SOURCE_SELF_DIAG_CACHE = new WeakMap<FactoryStore, SelfDiagCacheEntry>();
 
-function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnostic[] {
+function runSingleViewDiagnostics(
+  binding: FactoryViewBinding,
+  maxLatitude?: number,
+): readonly Diagnostic[] {
   const store = binding.store;
+  const maxLatKey = maxLatitude === undefined ? -1 : maxLatitude;
   const cached = !binding.isFiltered ? SOURCE_SELF_DIAG_CACHE.get(store) : undefined;
-  if (cached !== undefined && cached.stateVersion === store.stateVersion) {
+  if (
+    cached !== undefined &&
+    cached.stateVersion === store.stateVersion &&
+    cached.maxLatKey === maxLatKey
+  ) {
     return cached.diagnostics;
   }
 
@@ -235,10 +312,21 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
   if (slots.length === 0) {
     const empty: readonly Diagnostic[] = Object.freeze([]);
     if (!binding.isFiltered) {
-      SOURCE_SELF_DIAG_CACHE.set(store, { stateVersion: store.stateVersion, diagnostics: empty });
+      SOURCE_SELF_DIAG_CACHE.set(store, {
+        stateVersion: store.stateVersion,
+        maxLatKey,
+        diagnostics: empty,
+      });
     }
     return empty;
   }
+
+  const boundsY =
+    maxLatitude !== undefined && maxLatitude > 0
+      ? measureStoreYBounds(store, slots)
+      : { minY: 0, maxY: 0 };
+  const latCtx = createLatitudeEvaluationContext(boundsY.minY, boundsY.maxY, maxLatitude);
+  const outOfLatRefs: DiagnosticRef[] = [];
 
   const includesFn = binding.isFiltered ? (s: number) => binding.includesSlot(s) : undefined;
   const diagnostics: Diagnostic[] = [];
@@ -252,6 +340,17 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
     const id = store.buildingId[slot] ?? 0;
     const kindCode = store.kind[slot] ?? 0;
     const posZ = store.posZ[slot] ?? 0;
+    const slotScaleX = getSlotScaleX(store, slot, latCtx);
+
+    if (latCtx.isOverflow) {
+      const posY = store.posY[slot] ?? 0;
+      const outY =
+        latCtx.isOutOfBoundsY(posY) ||
+        (kindCode === KIND_CODE.Sorter && latCtx.isOutOfBoundsY(store.endPosY[slot] ?? 0));
+      if (outY) {
+        outOfLatRefs.push(buildingRef(id));
+      }
+    }
 
     // 1. OUT_OF_HEIGHT
     if (posZ < MIN_BUILD_HEIGHT || posZ > MAX_BUILD_HEIGHT) {
@@ -335,6 +434,7 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
           inKind === SORTER_TARGET_KIND.Slot,
           outKind === SORTER_TARGET_KIND.Belt,
           outKind === SORTER_TARGET_KIND.Slot,
+          slotScaleX,
         );
         for (let k = 0; k < issues.length; k += 1) {
           pushDiag(diagnostics, issues[k]!, [buildingRef(id)]);
@@ -371,22 +471,26 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
 
     // 4. COLLIDE via FactoryBvh
     if (kindCode === KIND_CODE.ConveyorBelt) {
+      const bx = store.posX[slot] ?? 0;
       const m = toMetres({
-        x: store.posX[slot] ?? 0,
+        x: bx,
         y: store.posY[slot] ?? 0,
         z: store.posZ[slot] ?? 0,
       });
       const sy = m.y + BELT_COLLIDER_OFFSET_Y;
       const r = BELT_COLLIDER_RADIUS;
+      const baseQuery: Aabb3 = {
+        minX: m.x - r,
+        minY: sy - r,
+        minZ: m.z - r,
+        maxX: m.x + r,
+        maxY: sy + r,
+        maxZ: m.z + r,
+      };
       bvh.queryAabb(
-        {
-          minX: m.x - r,
-          minY: sy - r,
-          minZ: m.z - r,
-          maxX: m.x + r,
-          maxY: sy + r,
-          maxZ: m.z + r,
-        },
+        latCtx.active
+          ? expandAabbXForScale(baseQuery, slotScaleX, MAX_FACILITY_HALF_X_M)
+          : baseQuery,
         BVH_MASK_FACILITY,
         queryScratch,
       );
@@ -401,9 +505,16 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
 
         const facId = store.buildingId[facSlot] ?? 0;
         const facObbs = bvh.getObbs(facId, facSlot);
+        const pairScaleX = latCtx.active
+          ? Math.min(slotScaleX, getSlotScaleX(store, facSlot, latCtx))
+          : 1;
+        const deltaSx =
+          pairScaleX === 1
+            ? 0
+            : -(bx - (store.posX[facSlot] ?? 0)) * GRID_METRES * (1 - pairScaleX);
         let hit = false;
         for (let oi = 0; oi < facObbs.length; oi += 1) {
-          if (sphereIntersectsObb(m.x, sy, m.z, r, facObbs[oi]!)) {
+          if (sphereIntersectsObb(m.x, sy, m.z, r, facObbs[oi]!, deltaSx)) {
             hit = true;
             break;
           }
@@ -420,7 +531,11 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
         for (let oi = 1; oi < obbs.length; oi += 1) {
           aabb = unionAabb(aabb, obbToAabb(obbs[oi]!));
         }
-        bvh.queryAabb(aabb, BVH_MASK_SORTER, queryScratch);
+        bvh.queryAabb(
+          latCtx.active ? expandAabbXForScale(aabb, slotScaleX, MAX_SORTER_HALF_X_M) : aabb,
+          BVH_MASK_SORTER,
+          queryScratch,
+        );
         for (let q = 0; q < queryScratch.length; q += 1) {
           const otherSlot = queryScratch[q]!;
           if (otherSlot === slot) continue;
@@ -431,11 +546,18 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
           if (seenCollidePairs.has(pairKey)) continue;
 
           const otherId = store.buildingId[otherSlot] ?? 0;
-          const otherObbs = bvh.getObbs(otherId, otherSlot);
+          const pairScaleX = latCtx.active
+            ? Math.min(slotScaleX, getSlotScaleX(store, otherSlot, latCtx))
+            : 1;
+          const obbsA = pairScaleX === 1 ? obbs : buildBuildingObbsForSlot(store, slot, pairScaleX);
+          const otherObbs =
+            pairScaleX === 1
+              ? bvh.getObbs(otherId, otherSlot)
+              : buildBuildingObbsForSlot(store, otherSlot, pairScaleX);
           let hit = false;
-          for (let oi = 0; oi < obbs.length && !hit; oi += 1) {
+          for (let oi = 0; oi < obbsA.length && !hit; oi += 1) {
             for (let oj = 0; oj < otherObbs.length; oj += 1) {
-              if (obbIntersectsObb(obbs[oi]!, otherObbs[oj]!)) {
+              if (obbIntersectsObb(obbsA[oi]!, otherObbs[oj]!)) {
                 hit = true;
                 break;
               }
@@ -454,7 +576,12 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
         for (let oi = 1; oi < obbs.length; oi += 1) {
           aabb = unionAabb(aabb, obbToAabb(obbs[oi]!));
         }
-        bvh.queryAabb(aabb, BVH_MASK_FACILITY | BVH_MASK_BELT, queryScratch);
+        bvh.queryAabb(
+          latCtx.active ? expandAabbXForScale(aabb, slotScaleX, MAX_FACILITY_HALF_X_M) : aabb,
+          BVH_MASK_FACILITY | BVH_MASK_BELT,
+          queryScratch,
+        );
+        const facX = store.posX[slot] ?? 0;
         for (let q = 0; q < queryScratch.length; q += 1) {
           const otherSlot = queryScratch[q]!;
           if (otherSlot === slot) continue;
@@ -466,18 +593,24 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
 
           const otherKind = store.kind[otherSlot] ?? 0;
           const otherId = store.buildingId[otherSlot] ?? 0;
+          const pairScaleX = latCtx.active
+            ? Math.min(slotScaleX, getSlotScaleX(store, otherSlot, latCtx))
+            : 1;
 
           if (otherKind === KIND_CODE.ConveyorBelt) {
             if (isBeltFacilityExempt(store, otherSlot, slot, includesFn)) continue;
+            const otherX = store.posX[otherSlot] ?? 0;
             const bm = toMetres({
-              x: store.posX[otherSlot] ?? 0,
+              x: otherX,
               y: store.posY[otherSlot] ?? 0,
               z: store.posZ[otherSlot] ?? 0,
             });
             const sy = bm.y + BELT_COLLIDER_OFFSET_Y;
+            const deltaSx =
+              pairScaleX === 1 ? 0 : -(otherX - facX) * GRID_METRES * (1 - pairScaleX);
             let hit = false;
             for (let oi = 0; oi < obbs.length; oi += 1) {
-              if (sphereIntersectsObb(bm.x, sy, bm.z, BELT_COLLIDER_RADIUS, obbs[oi]!)) {
+              if (sphereIntersectsObb(bm.x, sy, bm.z, BELT_COLLIDER_RADIUS, obbs[oi]!, deltaSx)) {
                 hit = true;
                 break;
               }
@@ -498,10 +631,14 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
           }
 
           const otherObbs = bvh.getObbs(otherId, otherSlot);
+          const deltaCx =
+            pairScaleX === 1
+              ? 0
+              : -((store.posX[otherSlot] ?? 0) - facX) * GRID_METRES * (1 - pairScaleX);
           let hit = false;
           for (let oi = 0; oi < obbs.length && !hit; oi += 1) {
             for (let oj = 0; oj < otherObbs.length; oj += 1) {
-              if (obbIntersectsObb(obbs[oi]!, otherObbs[oj]!)) {
+              if (obbIntersectsObb(obbs[oi]!, otherObbs[oj]!, deltaCx)) {
                 hit = true;
                 break;
               }
@@ -518,7 +655,7 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
 
   // 5. BELT_OVERLAP
   const overlapRecords = collectOverlapRecords(binding, "target");
-  const beltPairs = findBeltOverlapPairs(overlapRecords, false);
+  const beltPairs = findBeltOverlapPairs(overlapRecords, false, maxLatitude);
   for (let i = 0; i < beltPairs.length; i += 1) {
     const pair = beltPairs[i]!;
     pushDiag(diagnostics, DiagnosticCode.BELT_OVERLAP, [
@@ -527,9 +664,18 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
     ]);
   }
 
+  // 6. OUT_OF_LATITUDE_BOUNDS (non-blocking capacity warning)
+  if (outOfLatRefs.length > 0) {
+    pushDiag(diagnostics, DiagnosticCode.OUT_OF_LATITUDE_BOUNDS, outOfLatRefs);
+  }
+
   const frozen = Object.freeze(diagnostics);
   if (!binding.isFiltered) {
-    SOURCE_SELF_DIAG_CACHE.set(store, { stateVersion: store.stateVersion, diagnostics: frozen });
+    SOURCE_SELF_DIAG_CACHE.set(store, {
+      stateVersion: store.stateVersion,
+      maxLatKey,
+      diagnostics: frozen,
+    });
   }
   return frozen;
 }
@@ -537,9 +683,12 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
 /**
  * Diagnoses a {@link Factory} or filtered {@link FactoryView} against native DSP blueprint-paste rules.
  */
-export function diagnoseFactory(factory: FactoryView): readonly Diagnostic[] {
+export function diagnoseFactory(
+  factory: FactoryView,
+  options?: DiagnoseOptions,
+): readonly Diagnostic[] {
   const binding = requireFactoryViewBinding(factory, "factory");
-  return runSingleViewDiagnostics(binding);
+  return runSingleViewDiagnostics(binding, options?.maxLatitude);
 }
 
 interface TransformedSourceItem {
@@ -551,6 +700,10 @@ interface TransformedSourceItem {
   readonly pos: Vector3;
   readonly endPos: Vector3;
   readonly yaw: number;
+  readonly inIsSlot: boolean;
+  readonly outIsSlot: boolean;
+  readonly inRot: Quaternion | undefined;
+  readonly outRot: Quaternion | undefined;
   readonly obbs: readonly ObbBox[];
   readonly aabb: Aabb3 | null;
 }
@@ -650,6 +803,10 @@ function buildSourceDeltaItems(
 
     let obbs: readonly ObbBox[];
     let aabb: Aabb3 | null = null;
+    let inIsSlot = false;
+    let outIsSlot = false;
+    let inRot: Quaternion | undefined;
+    let outRot: Quaternion | undefined;
     if (kindCode === KIND_CODE.ConveyorBelt) {
       obbs = [];
       const m = toMetres(pos);
@@ -664,8 +821,6 @@ function buildSourceDeltaItems(
         maxZ: m.z + r,
       };
     } else {
-      let inIsSlot = false;
-      let outIsSlot = false;
       if (kindCode === KIND_CODE.Sorter) {
         const sIdx = source.sparseIndex[srcSlot] ?? -1;
         if (sIdx >= 0) {
@@ -680,9 +835,38 @@ function buildSourceDeltaItems(
             (sp.outTargetKind[sIdx] ?? 0) === SORTER_TARGET_KIND.Slot &&
             outSlot >= 0 &&
             (srcIncludes === undefined || srcIncludes(outSlot));
+          inRot = transformLocalQuat(
+            {
+              x: sp.inRotX[sIdx] ?? 0,
+              y: sp.inRotY[sIdx] ?? 0,
+              z: sp.inRotZ[sIdx] ?? 0,
+              w: sp.inRotW[sIdx] ?? 1,
+            },
+            transform,
+          );
+          outRot = transformLocalQuat(
+            {
+              x: sp.outRotX[sIdx] ?? 0,
+              y: sp.outRotY[sIdx] ?? 0,
+              z: sp.outRotZ[sIdx] ?? 0,
+              w: sp.outRotW[sIdx] ?? 1,
+            },
+            transform,
+          );
         }
       }
-      obbs = buildBuildingObbs(itemId, kindCode, variant, pos, endPos, yaw, inIsSlot, outIsSlot);
+      obbs = buildBuildingObbs(
+        itemId,
+        kindCode,
+        variant,
+        pos,
+        endPos,
+        yaw,
+        inIsSlot,
+        outIsSlot,
+        inRot,
+        outRot,
+      );
       if (obbs.length > 0) {
         let box = obbToAabb(obbs[0]!);
         for (let oi = 1; oi < obbs.length; oi += 1) {
@@ -692,7 +876,22 @@ function buildSourceDeltaItems(
       }
     }
 
-    items[i] = { srcSlot, srcId, itemId, kindCode, variant, pos, endPos, yaw, obbs, aabb };
+    items[i] = {
+      srcSlot,
+      srcId,
+      itemId,
+      kindCode,
+      variant,
+      pos,
+      endPos,
+      yaw,
+      inIsSlot,
+      outIsSlot,
+      inRot,
+      outRot,
+      obbs,
+      aabb,
+    };
   }
 
   return items;
@@ -704,11 +903,12 @@ function buildSourceDeltaItems(
 export function diagnoseMerge(
   target: FactoryView,
   source: FactoryView,
-  options?: MergeOptions,
+  options?: DiagnoseMergeOptions,
 ): readonly MergeDiagnostic[] {
   const targetBinding = requireFactoryViewBinding(target, "target");
   const sourceBinding = requireFactoryViewBinding(source, "source");
   const transform = resolveMergeTransform(options);
+  const maxLatitude = options?.maxLatitude;
 
   const targetStore = targetBinding.store;
   const sourceStore = sourceBinding.store;
@@ -723,11 +923,15 @@ export function diagnoseMerge(
 
   // 1. Source self-diagnostics (reuse rigid-invariant cached diagnostics when z-offset == 0)
   const zShift = Math.fround(transform.anchor.z - transform.origin.z);
-  const selfDiags = runSingleViewDiagnostics(sourceBinding);
+  const selfDiags = runSingleViewDiagnostics(sourceBinding, maxLatitude);
   for (let i = 0; i < selfDiags.length; i += 1) {
     const d = selfDiags[i]!;
     // OUT_OF_HEIGHT and NEED_GROUND depend on world Z / target stack support, re-checked below if z shifted or target supports
-    if (d.code === DiagnosticCode.OUT_OF_HEIGHT || d.code === DiagnosticCode.NEED_GROUND) {
+    if (
+      d.code === DiagnosticCode.OUT_OF_HEIGHT ||
+      d.code === DiagnosticCode.NEED_GROUND ||
+      d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS
+    ) {
       continue;
     }
     if (d.code === DiagnosticCode.BELT_OVERLAP) {
@@ -743,8 +947,36 @@ export function diagnoseMerge(
     return Object.freeze([]);
   }
 
+  // Combined Y-bounds for planetary latitude compression context (when maxLatitude > 0)
+  let latCtx: LatitudeEvaluationContext;
+  if (maxLatitude !== undefined && maxLatitude > 0) {
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    const tSlots = targetBinding.collectSlots();
+    if (tSlots.length > 0) {
+      const tb = measureStoreYBounds(targetStore, tSlots);
+      minY = tb.minY;
+      maxY = tb.maxY;
+    }
+    for (let i = 0; i < srcItems.length; i += 1) {
+      const si = srcItems[i]!;
+      if (si.pos.y < minY) minY = si.pos.y;
+      if (si.pos.y > maxY) maxY = si.pos.y;
+      if (si.kindCode === KIND_CODE.Sorter) {
+        if (si.endPos.y < minY) minY = si.endPos.y;
+        if (si.endPos.y > maxY) maxY = si.endPos.y;
+      }
+    }
+    latCtx = createLatitudeEvaluationContext(minY, maxY, maxLatitude);
+  } else {
+    latCtx = createLatitudeEvaluationContext(0, 0, undefined);
+  }
+
   const targetBvh = getSyncedFactoryBvh(targetStore);
   const queryScratch: number[] = [];
+  type DeltaItem = (typeof srcItems)[number];
+  let srcItemBySlot: Map<number, DeltaItem> | null = null;
+  const rootSupportCache = new Map<number, ReturnType<typeof findMergeStackSupport>>();
 
   // 3. Per-item height, stack/ground, cross-collision, port & slot checks against target
   for (let i = 0; i < srcItems.length; i += 1) {
@@ -776,11 +1008,30 @@ export function diagnoseMerge(
         curSrc === item.srcSlot
           ? item.pos.z
           : Math.fround((sourceStore.posZ[curSrc] ?? 0) + zShift);
-      if (curSrc === item.srcSlot && item.pos.z > GROUND_HEIGHT_EPS) {
-        const support = findMergeStackSupport(targetStore, targetBvh, item, targetIncludes);
+      if (curPosZ > GROUND_HEIGHT_EPS) {
+        let rootItem: DeltaItem | undefined = item;
+        if (curSrc !== item.srcSlot) {
+          if (srcItemBySlot === null) {
+            srcItemBySlot = new Map();
+            for (let k = 0; k < srcItems.length; k += 1) {
+              const si = srcItems[k]!;
+              srcItemBySlot.set(si.srcSlot, si);
+            }
+          }
+          rootItem = srcItemBySlot.get(curSrc);
+        }
+        let support: ReturnType<typeof findMergeStackSupport> = null;
+        if (rootItem !== undefined) {
+          if (rootSupportCache.has(rootItem.srcSlot)) {
+            support = rootSupportCache.get(rootItem.srcSlot) ?? null;
+          } else {
+            support = findMergeStackSupport(targetStore, targetBvh, rootItem, targetIncludes);
+            rootSupportCache.set(rootItem.srcSlot, support);
+          }
+        }
         if (support === null) {
           pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.srcId)], []);
-        } else if (support.combinedDepth + 1 > maxStack) {
+        } else if (support.combinedDepth + srcDepth > maxStack) {
           pushMergeDiag(
             out,
             DiagnosticCode.STACK_LIMIT,
@@ -788,8 +1039,6 @@ export function diagnoseMerge(
             [buildingRef(targetStore.buildingId[support.targetSlot] ?? 0)],
           );
         }
-      } else if (curPosZ > GROUND_HEIGHT_EPS) {
-        pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.srcId)], []);
       }
     } else if (!isGroundOptionalKind(item.kindCode) && item.pos.z > GROUND_HEIGHT_EPS) {
       pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.srcId)], []);
@@ -797,11 +1046,23 @@ export function diagnoseMerge(
 
     if (item.aabb === null) continue;
 
+    const itemScaleX = latCtx.active
+      ? item.kindCode === KIND_CODE.Sorter
+        ? Math.min(latCtx.scaleXAtY(item.pos.y), latCtx.scaleXAtY(item.endPos.y))
+        : latCtx.scaleXAtY(item.pos.y)
+      : 1;
+
     // Cross-factory BVH collision & port/slot checks
     if (item.kindCode === KIND_CODE.ConveyorBelt) {
       const bm = toMetres(item.pos);
       const sy = bm.y + BELT_COLLIDER_OFFSET_Y;
-      targetBvh.queryAabb(item.aabb, BVH_MASK_FACILITY, queryScratch);
+      targetBvh.queryAabb(
+        latCtx.active
+          ? expandAabbXForScale(item.aabb, itemScaleX, MAX_FACILITY_HALF_X_M)
+          : item.aabb,
+        BVH_MASK_FACILITY,
+        queryScratch,
+      );
 
       let beltOutPos: Vector3 | null = null;
       const rawOut = sourceStore.beltOutSlot[item.srcSlot] ?? -1;
@@ -810,6 +1071,16 @@ export function diagnoseMerge(
           sourceStore.posX[rawOut] ?? 0,
           sourceStore.posY[rawOut] ?? 0,
           sourceStore.posZ[rawOut] ?? 0,
+          transform,
+        );
+      }
+      let beltInPos: Vector3 | null = null;
+      const rawIn = resolveMainInputSlot(sourceStore, item.srcSlot, srcIncludes);
+      if (rawIn >= 0) {
+        beltInPos = transformGridPoint(
+          sourceStore.posX[rawIn] ?? 0,
+          sourceStore.posY[rawIn] ?? 0,
+          sourceStore.posZ[rawIn] ?? 0,
           transform,
         );
       }
@@ -846,6 +1117,12 @@ export function diagnoseMerge(
             const len = Math.hypot(d.x, d.y, d.z);
             if (len > 1e-6) beltDirWorld = { x: d.x / len, y: d.y / len, z: d.z / len };
           }
+          let beltInDirWorld: Vector3 | null = null;
+          if (beltInPos !== null) {
+            const d = vec3Sub(toMetres(item.pos), toMetres(beltInPos));
+            const len = Math.hypot(d.x, d.y, d.z);
+            if (len > 1e-6) beltInDirWorld = { x: d.x / len, y: d.y / len, z: d.z / len };
+          }
           const portMatch = matchBeltToFacilityPort(
             tItemId,
             tKind,
@@ -854,6 +1131,7 @@ export function diagnoseMerge(
             tYaw,
             item.pos,
             beltDirWorld,
+            beltInDirWorld,
           );
           if (portMatch !== null && tPIdx >= 0) {
             const off = tPIdx * portPool.stride + portMatch.portIndex;
@@ -884,9 +1162,14 @@ export function diagnoseMerge(
         }
 
         const tObbs = targetBvh.getObbs(tId, tSlot);
+        const pairScaleX = latCtx.active
+          ? Math.min(itemScaleX, getSlotScaleX(targetStore, tSlot, latCtx))
+          : 1;
+        const deltaSx =
+          pairScaleX === 1 ? 0 : -(item.pos.x - tPos.x) * GRID_METRES * (1 - pairScaleX);
         let hit = false;
         for (let oi = 0; oi < tObbs.length; oi += 1) {
-          if (sphereIntersectsObb(bm.x, sy, bm.z, BELT_COLLIDER_RADIUS, tObbs[oi]!)) {
+          if (sphereIntersectsObb(bm.x, sy, bm.z, BELT_COLLIDER_RADIUS, tObbs[oi]!, deltaSx)) {
             hit = true;
             break;
           }
@@ -900,16 +1183,42 @@ export function diagnoseMerge(
 
     if (item.kindCode === KIND_CODE.Sorter) {
       // Cross sorter-vs-sorter collisions
-      targetBvh.queryAabb(item.aabb, BVH_MASK_SORTER, queryScratch);
+      targetBvh.queryAabb(
+        latCtx.active ? expandAabbXForScale(item.aabb, itemScaleX, MAX_SORTER_HALF_X_M) : item.aabb,
+        BVH_MASK_SORTER,
+        queryScratch,
+      );
       for (let q = 0; q < queryScratch.length; q += 1) {
         const tSlot = queryScratch[q]!;
         if (targetIncludes !== undefined && !targetIncludes(tSlot)) continue;
         const tId = targetStore.buildingId[tSlot] ?? 0;
-        const tObbs = targetBvh.getObbs(tId, tSlot);
+        const pairScaleX = latCtx.active
+          ? Math.min(itemScaleX, getSlotScaleX(targetStore, tSlot, latCtx))
+          : 1;
+        const srcObbs =
+          pairScaleX === 1
+            ? item.obbs
+            : buildBuildingObbs(
+                item.itemId,
+                item.kindCode,
+                item.variant,
+                item.pos,
+                item.endPos,
+                item.yaw,
+                item.inIsSlot,
+                item.outIsSlot,
+                item.inRot,
+                item.outRot,
+                pairScaleX,
+              );
+        const tObbs =
+          pairScaleX === 1
+            ? targetBvh.getObbs(tId, tSlot)
+            : buildBuildingObbsForSlot(targetStore, tSlot, pairScaleX);
         let hit = false;
-        for (let oi = 0; oi < item.obbs.length && !hit; oi += 1) {
+        for (let oi = 0; oi < srcObbs.length && !hit; oi += 1) {
           for (let oj = 0; oj < tObbs.length; oj += 1) {
-            if (obbIntersectsObb(item.obbs[oi]!, tObbs[oj]!)) {
+            if (obbIntersectsObb(srcObbs[oi]!, tObbs[oj]!)) {
               hit = true;
               break;
             }
@@ -1002,7 +1311,11 @@ export function diagnoseMerge(
     }
 
     // Source Facility vs Target Facilities & Belts
-    targetBvh.queryAabb(item.aabb, BVH_MASK_FACILITY | BVH_MASK_BELT, queryScratch);
+    targetBvh.queryAabb(
+      latCtx.active ? expandAabbXForScale(item.aabb, itemScaleX, MAX_FACILITY_HALF_X_M) : item.aabb,
+      BVH_MASK_FACILITY | BVH_MASK_BELT,
+      queryScratch,
+    );
     const support =
       maxStack > 0 && item.pos.z > GROUND_HEIGHT_EPS
         ? findMergeStackSupport(targetStore, targetBvh, item, targetIncludes)
@@ -1047,6 +1360,18 @@ export function diagnoseMerge(
             const len = Math.hypot(d.x, d.y, d.z);
             if (len > 1e-6) beltDirWorld = { x: d.x / len, y: d.y / len, z: d.z / len };
           }
+          let beltInDirWorld: Vector3 | null = null;
+          const tMainIn = resolveMainInputSlot(targetStore, tSlot, targetIncludes);
+          if (tMainIn >= 0) {
+            const tInPos: Vector3 = {
+              x: targetStore.posX[tMainIn] ?? 0,
+              y: targetStore.posY[tMainIn] ?? 0,
+              z: targetStore.posZ[tMainIn] ?? 0,
+            };
+            const d = vec3Sub(toMetres(tBeltPos), toMetres(tInPos));
+            const len = Math.hypot(d.x, d.y, d.z);
+            if (len > 1e-6) beltInDirWorld = { x: d.x / len, y: d.y / len, z: d.z / len };
+          }
           const portMatch = matchBeltToFacilityPort(
             item.itemId,
             item.kindCode,
@@ -1055,6 +1380,7 @@ export function diagnoseMerge(
             item.yaw,
             tBeltPos,
             beltDirWorld,
+            beltInDirWorld,
           );
           if (portMatch !== null) {
             const sPIdx = sourceStore.sparseIndex[item.srcSlot] ?? -1;
@@ -1088,9 +1414,16 @@ export function diagnoseMerge(
 
         const tbm = toMetres(tBeltPos);
         const sy = tbm.y + BELT_COLLIDER_OFFSET_Y;
+        const pairScaleX = latCtx.active
+          ? Math.min(itemScaleX, getSlotScaleX(targetStore, tSlot, latCtx))
+          : 1;
+        const deltaSx =
+          pairScaleX === 1 ? 0 : -(tBeltPos.x - item.pos.x) * GRID_METRES * (1 - pairScaleX);
         let hit = false;
         for (let oi = 0; oi < item.obbs.length; oi += 1) {
-          if (sphereIntersectsObb(tbm.x, sy, tbm.z, BELT_COLLIDER_RADIUS, item.obbs[oi]!)) {
+          if (
+            sphereIntersectsObb(tbm.x, sy, tbm.z, BELT_COLLIDER_RADIUS, item.obbs[oi]!, deltaSx)
+          ) {
             hit = true;
             break;
           }
@@ -1112,10 +1445,17 @@ export function diagnoseMerge(
       }
 
       const tObbs = targetBvh.getObbs(tId, tSlot);
+      const pairScaleX = latCtx.active
+        ? Math.min(itemScaleX, getSlotScaleX(targetStore, tSlot, latCtx))
+        : 1;
+      const deltaCx =
+        pairScaleX === 1
+          ? 0
+          : -((targetStore.posX[tSlot] ?? 0) - item.pos.x) * GRID_METRES * (1 - pairScaleX);
       let hit = false;
       for (let oi = 0; oi < item.obbs.length && !hit; oi += 1) {
         for (let oj = 0; oj < tObbs.length; oj += 1) {
-          if (obbIntersectsObb(item.obbs[oi]!, tObbs[oj]!)) {
+          if (obbIntersectsObb(item.obbs[oi]!, tObbs[oj]!, deltaCx)) {
             hit = true;
             break;
           }
@@ -1172,7 +1512,7 @@ export function diagnoseMerge(
       Array.from(candidateTargetSlots),
     );
     const allRecords: BeltRecord[] = targetRecords.concat(sourceRecords);
-    const overlapPairs = findBeltOverlapPairs(allRecords, true);
+    const overlapPairs = findBeltOverlapPairs(allRecords, true, maxLatitude);
     for (let i = 0; i < overlapPairs.length; i += 1) {
       const pair = overlapPairs[i]!;
       const sRefs: DiagnosticRef[] = [];

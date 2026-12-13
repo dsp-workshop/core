@@ -9,10 +9,14 @@ function computeVerticalOffset(
   height: number,
 ): { readonly x: number; readonly y: number } {
   const radians = (yawDeg * Math.PI) / 180;
+  const rawSin = Math.sin(radians);
+  const rawCos = Math.cos(radians);
+  const sin = Math.abs(rawSin) < 1e-12 ? 0 : rawSin;
+  const cos = Math.abs(rawCos) < 1e-12 ? 0 : rawCos;
   const magnitude = Math.atan(1e-5 * Math.abs(height)) / GRID_RADIANS;
   return {
-    x: Math.fround(-Math.sin(radians) * magnitude),
-    y: Math.fround(-Math.cos(radians) * magnitude),
+    x: Math.fround(-sin * magnitude),
+    y: Math.fround(-cos * magnitude),
   };
 }
 

@@ -1,5 +1,6 @@
 import type { AnyBuilding, PowerNode } from "./buildings/building.js";
 import type { ConveyorBelt } from "./buildings/conveyor-belt.js";
+import type { Sorter } from "./buildings/sorter.js";
 import type { SprayCoater } from "./buildings/spray-coater.js";
 import type { TrafficMonitor } from "./buildings/traffic-monitor.js";
 import type { CubicBezier3, Pose } from "./geometry.js";
@@ -8,12 +9,10 @@ import type { CubicBezier3, Pose } from "./geometry.js";
  * Derived centerline geometry and discrete cargo step layout for a single {@link ConveyorBelt}
  * segment.
  *
- * Reading `mainInput`, `curves`, `pivotIndex`, or `stepCount` does not materialize per-step poses;
- * `steps` is computed lazily on first access.
+ * Reading `curves`, `pivotIndex`, or `stepCount` does not materialize per-step poses; `steps` is
+ * computed lazily on first access.
  */
 export interface BeltPath {
-  /** Primary upstream input belt selected by DSP routing rules, or `undefined` if none. */
-  readonly mainInput: ConveyorBelt | undefined;
   /** Centerline cubic Bezier curves ordered along cargo flow in factory coordinates. */
   readonly curves: readonly CubicBezier3[];
   /** Zero-based index into `steps` serving as the handoff reference step. */
@@ -25,14 +24,24 @@ export interface BeltPath {
 }
 
 /**
- * Resolves and caches the derived DSP centerline curves, main input belt, and cargo steps for
- * `belt` within its owning factory or {@link FactoryView}.
+ * Resolves and caches the derived DSP centerline curves and cargo steps for `belt` within its
+ * owning factory or {@link FactoryView}.
  *
  * @param belt - Active conveyor belt handle.
  * @returns Derived {@link BeltPath}.
  * @throws {@link FactoryError} (`BUILDING_REMOVED`) if `belt` has been removed.
  */
 export declare function resolveBeltPath(belt: ConveyorBelt): BeltPath;
+
+/**
+ * Resolves the primary upstream input belt selected by DSP routing rules for `belt` within its
+ * owning factory or {@link FactoryView}.
+ *
+ * @param belt - Active conveyor belt handle.
+ * @returns Primary upstream {@link ConveyorBelt}, or `undefined` if none.
+ * @throws {@link FactoryError} (`BUILDING_REMOVED`) if `belt` has been removed.
+ */
+export declare function resolveMainInputBelt(belt: ConveyorBelt): ConveyorBelt | undefined;
 
 /**
  * Resolves the conveyor belt monitored by `monitor` using native DSP coordinate-matching rules
@@ -123,3 +132,27 @@ export declare function resolvePoweredBuildings(node: PowerNode): readonly AnyBu
  * @throws {@link FactoryError} (`BUILDING_REMOVED`) if `building` has been removed.
  */
 export declare function resolvePowerNodes(building: AnyBuilding): readonly PowerNode[];
+
+/** Derived transfer speed of a {@link Sorter} computed from its tier and grid span. */
+export type SorterSpeed =
+  | {
+      /** Standard sorter operating in discrete round trips per second. */
+      readonly mode: "roundTrip";
+      /** Round trips per second (`300000 / (inserterSTT * span)`). */
+      readonly rate: number;
+    }
+  | {
+      /** Pile sorter operating in bidirectional continuous item throughput. */
+      readonly mode: "item";
+      /** Items transferred per second (`120`). */
+      readonly rate: number;
+    };
+
+/**
+ * Resolves the native DSP transfer speed of `sorter` from its tier and grid span.
+ *
+ * @param sorter - Active sorter handle.
+ * @returns Derived {@link SorterSpeed}.
+ * @throws {@link FactoryError} (`BUILDING_REMOVED`) if `sorter` has been removed.
+ */
+export declare function resolveSorterSpeed(sorter: Sorter): SorterSpeed;

@@ -14,6 +14,7 @@ import {
   resolveBeltPath,
   resolveCargoBelt,
   resolveConnectedPowerNodes,
+  resolveMainInputBelt,
   resolvePoweredBuildings,
   resolveProliferatorBelt,
   resolveTargetBelt,
@@ -172,8 +173,8 @@ function assertFactorySemanticsMatch(
     if (b1.kind === BuildingKind.ConveyorBelt && b2.kind === BuildingKind.ConveyorBelt) {
       expect(wrappedAngleDelta(b2.tilt, b1.tilt), `${fixtureId}[${i}].tilt`).toBeLessThan(2e-3);
       expect(b2.signal, `${fixtureId}[${i}].signal`).toEqual(b1.signal);
-      expect(resolveBeltPath(b2).mainInput?.id ?? null, `${fixtureId}[${i}].mainInput`).toBe(
-        resolveBeltPath(b1).mainInput?.id ?? null,
+      expect(resolveMainInputBelt(b2)?.id ?? null, `${fixtureId}[${i}].mainInput`).toBe(
+        resolveMainInputBelt(b1)?.id ?? null,
       );
       expect(b2.outputBelt?.id ?? null).toBe(b1.outputBelt?.id ?? null);
       expect(b2.inputBelts.map((x) => x.id)).toEqual(b1.inputBelts.map((x) => x.id));
@@ -252,8 +253,8 @@ function assertFactorySemanticsMatch(
       expect(resolveTargetBelt(b2)?.id ?? null).toBe(resolveTargetBelt(b1)?.id ?? null);
       expect(b2.offset).toBe(b1.offset);
       expect(b2.filterId).toBe(b1.filterId);
-      expect(b2.periodSeconds).toBe(b1.periodSeconds);
-      expect(b2.targetItemsPerMinute).toBe(b1.targetItemsPerMinute);
+      expect(b2.period).toBe(b1.period);
+      expect(b2.targetRate).toBe(b1.targetRate);
       expect(b2.comparison).toBe(b1.comparison);
       expect(b2.warningTrigger).toBe(b1.warningTrigger);
       expect(b2.speakerTrigger).toBe(b1.speakerTrigger);
@@ -263,7 +264,7 @@ function assertFactorySemanticsMatch(
       expect(b2.volume).toBe(b1.volume);
       expect(b2.soundPitch).toBe(b1.soundPitch);
       expect(b2.repeatSound).toBe(b1.repeatSound);
-      expect(b2.soundLengthSeconds).toBe(b1.soundLengthSeconds);
+      expect(b2.soundLength).toBe(b1.soundLength);
       expect(b2.warningIconId).toBe(b1.warningIconId);
       expect(b2.soundFalloff).toEqual(b1.soundFalloff);
       expect(b2.sandboxMode).toBe(b1.sandboxMode);

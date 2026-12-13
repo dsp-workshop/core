@@ -1,5 +1,5 @@
 import type { BeltPath, ConveyorBelt } from "../contracts.js";
-import { BuildingKind, type FactoryStore, KIND_CODE, slotOf } from "../engine/factory-store.js";
+import { BuildingKind, type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
 import type { FactoryViewBinding } from "../engine/view.js";
 import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
 import {
@@ -446,7 +446,9 @@ function projectSample(
   localUp = vec3Cross(forward, right);
   const rotation = rotationMatrixToQuat(right, localUp, forward);
   const roll = offset < arc.length ? arcRoll(arc, offset) : arc.endTilt;
-  const rollQuat = quatFromAxisAngle(0, 0, 1, Math.fround(roll / DEGREES_PER_RADIAN_F32));
+  // In local right-handed (East, North, Up), col0 (`right`) points left of forward; negating roll
+  // rotates localUp (+Y) toward left (+col0) for positive tilt, matching DSP BuildTool_Path._tiltBeltsLeft.
+  const rollQuat = quatFromAxisAngle(0, 0, 1, Math.fround(-roll / DEGREES_PER_RADIAN_F32));
   return Object.freeze({
     position: Object.freeze(local),
     rotation: Object.freeze(quatNormalize(quatMultiply(rotation, rollQuat))),
@@ -611,7 +613,6 @@ function buildBeltPath(
   const yaw = shape.yaw;
   const totalSteps = arc.length + (extension !== null ? extension.length : 0);
   const endTangent = extension !== null ? extension.tangentTarget : arc.end;
-  const mainInputId = shape.inSlot >= 0 ? (store.buildingId[shape.inSlot] ?? 0) : 0;
   const curves =
     extension === null
       ? Object.freeze([toCurve(arc, refLon)])
@@ -623,15 +624,6 @@ function buildBeltPath(
   let stepsCache: readonly Pose[] | undefined;
 
   return Object.freeze({
-    get mainInput(): ConveyorBelt | undefined {
-      if (mainInputId <= 0 || !viewBinding.includesId(mainInputId)) {
-        return undefined;
-      }
-      const liveSlot = slotOf(store, mainInputId);
-      return liveSlot >= 0
-        ? (getBuildingHandleBySlot(viewBinding, liveSlot) as ConveyorBelt)
-        : undefined;
-    },
     curves,
     pivotIndex: arc.before,
     stepCount: totalSteps,
@@ -656,8 +648,32 @@ function buildBeltPath(
 }
 
 /**
- * Resolves and caches the derived DSP centerline curves, main input belt, and cargo steps
- * for `belt` within its owning factory or {@link FactoryView}.
+ * Resolves the primary upstream input belt selected by DSP routing rules for `belt` within its
+ * owning factory or {@link FactoryView}.
+ */
+export function resolveMainInputBelt(belt: ConveyorBelt): ConveyorBelt | undefined {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(
+    belt,
+    [BuildingKind.ConveyorBelt],
+    "conveyor belt",
+  );
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.ConveyorBelt) {
+    throw new Error("Unexpected kind mismatch for conveyor belt.");
+  }
+  const inSlot = resolveMainInputSlot(
+    store,
+    slot,
+    viewBinding.isFiltered ? (s) => viewBinding.includesSlot(s) : undefined,
+  );
+  if (inSlot < 0) {
+    return undefined;
+  }
+  return getBuildingHandleBySlot(viewBinding, inSlot) as ConveyorBelt;
+}
+
+/**
+ * Resolves and caches the derived DSP centerline curves and cargo steps for `belt` within its
+ * owning factory or {@link FactoryView}.
  */
 export function resolveBeltPath(belt: ConveyorBelt): BeltPath {
   const { viewBinding, store, slot, id } = requireLiveHandleInfo(

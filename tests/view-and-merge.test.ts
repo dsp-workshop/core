@@ -16,6 +16,7 @@ import {
   resolveCargoBelt,
   resolveCargoSprayCoaters,
   resolveConnectedPowerNodes,
+  resolveMainInputBelt,
   resolvePoweredBuildings,
   resolvePowerNodes,
   resolveTargetBelt,
@@ -172,7 +173,7 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
     expect(resolveTargetBelt(roMon)).toBeUndefined(); // b2 is outside view
     expect(resolveCargoBelt(roCoater)?.id).toBe(b3Id);
     expect(resolveCargoSprayCoaters(roB3).map((c) => c.id)).toEqual([coaterId]);
-    expect(resolveBeltPath(vB2).mainInput).toBeUndefined(); // b1 & bSide outside
+    expect(resolveMainInputBelt(vB2)).toBeUndefined(); // b1 & bSide outside
 
     const powerSub = filterFactory(factory, [t1Id, asmId]);
     const roT1 = powerSub.getBuilding(t1Id);

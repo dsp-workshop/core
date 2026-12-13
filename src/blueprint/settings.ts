@@ -1,4 +1,5 @@
 import type { BlueprintBuilding } from "@dspws/blueprint";
+import { computeSorterReach } from "../analysis/sorter.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
   addBuildingDirect,
@@ -22,14 +23,9 @@ import {
 } from "../generated/catalog.js";
 import {
   eulerYawPitchTiltToQuat,
-  GRID_ANGLE,
   quatToEulerYawPitchTilt,
   toMetres,
-  toWorld,
   type Vector3,
-  vec3Length,
-  vec3Normalize,
-  vec3Sub,
 } from "../math/vec3.js";
 
 const MONITOR_PARAMETER_COUNT = 128;
@@ -755,26 +751,6 @@ function tryEncodeBeltSignalNumber(num: number, index: number): number {
   throw invalidBlueprint(
     `Factory building ${index}: belt signal number ${num} is outside the native integer range.`,
   );
-}
-
-function computeSorterReach(store: FactoryStore, slot: number): number {
-  const sIdx = store.sparseIndex[slot] ?? -1;
-  if (sIdx >= 0 && (store.sorterPool.nativeSpan[sIdx] ?? 0) > 0) {
-    return store.sorterPool.nativeSpan[sIdx] ?? 1;
-  }
-  const from = vec3Normalize(toWorld({ x: store.posX[slot] ?? 0, y: store.posY[slot] ?? 0, z: 0 }));
-  const to = vec3Normalize(
-    toWorld({ x: store.endPosX[slot] ?? 0, y: store.endPosY[slot] ?? 0, z: 0 }),
-  );
-  let grids = Math.fround(vec3Length(vec3Sub(from, to)) / GRID_ANGLE);
-  if (
-    sIdx >= 0 &&
-    store.sorterPool.inTargetKind[sIdx] === SORTER_TARGET_KIND.Slot &&
-    store.sorterPool.outTargetKind[sIdx] === SORTER_TARGET_KIND.Slot
-  ) {
-    grids = Math.fround(grids - 0.3);
-  }
-  return Math.round(Math.max(1, Math.min(4, grids)));
 }
 
 /** Projects a single factory building at `slot` into a native {@link BlueprintBuilding} record. */

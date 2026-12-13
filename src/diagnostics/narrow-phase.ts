@@ -70,26 +70,119 @@ function getBuildCollidersForSlot(
   return BUILDING_SPECS[itemId as BuildingItemId].buildColliders;
 }
 
-function quatFromUnitVectorsZ(dx: number, dy: number, dz: number): Quaternion {
-  // u = (0, 0, 1), v = (dx, dy, dz) unit vector
-  const dot = dz;
-  if (dot < -0.999999) {
-    return { x: 1, y: 0, z: 0, w: 0 };
+const IDENTITY_QUAT: Quaternion = { x: 0, y: 0, z: 0, w: 1 };
+
+/**
+ * Unity-compatible `Quaternion.LookRotation(forward, up)` in Y-up prefab metre coordinates.
+ * Guarantees `+Y` remains upright (even for southward `(0, 0, -1)` sorters) and preserves sorter roll.
+ */
+function quatLookRotation(
+  fx: number,
+  fy: number,
+  fz: number,
+  ux: number,
+  uy: number,
+  uz: number,
+): Quaternion {
+  const fLen = Math.hypot(fx, fy, fz);
+  if (fLen <= 1e-6) {
+    return IDENTITY_QUAT;
   }
-  if (dot > 0.999999) {
-    return { x: 0, y: 0, z: 0, w: 1 };
+  const zx = fx / fLen;
+  const zy = fy / fLen;
+  const zz = fz / fLen;
+
+  // xAxis = normalize(cross(up, zAxis))
+  let xx = uy * zz - uz * zy;
+  let xy = uz * zx - ux * zz;
+  let xz = ux * zy - uy * zx;
+  let xLen = Math.hypot(xx, xy, xz);
+  if (xLen <= 1e-6) {
+    // Forward is collinear with up; choose a deterministic orthogonal fallback up axis
+    const fallbackUx = Math.abs(zx) < 0.9 ? 1 : 0;
+    const fallbackUz = Math.abs(zx) < 0.9 ? 0 : 1;
+    xx = -fallbackUz * zy;
+    xy = fallbackUz * zx - fallbackUx * zz;
+    xz = fallbackUx * zy;
+    xLen = Math.hypot(xx, xy, xz);
+    if (xLen <= 1e-6) {
+      return IDENTITY_QUAT;
+    }
   }
-  // cross((0,0,1), v) = (-v.y, v.x, 0)
-  return quatNormalize({
-    x: -dy,
-    y: dx,
-    z: 0,
-    w: 1 + dot,
-  });
+  xx /= xLen;
+  xy /= xLen;
+  xz /= xLen;
+
+  // yAxis = cross(zAxis, xAxis)
+  const yx = zy * xz - zz * xy;
+  const yy = zz * xx - zx * xz;
+  const yz = zx * xy - zy * xx;
+
+  // Orthonormal rotation matrix M = [X | Y | Z] -> unit quaternion
+  const m00 = xx;
+  const m10 = xy;
+  const m20 = xz;
+  const m01 = yx;
+  const m11 = yy;
+  const m21 = yz;
+  const m02 = zx;
+  const m12 = zy;
+  const m22 = zz;
+
+  const trace = m00 + m11 + m22;
+  let qx: number;
+  let qy: number;
+  let qz: number;
+  let qw: number;
+  if (trace > 0) {
+    const s = Math.sqrt(trace + 1) * 2;
+    qw = 0.25 * s;
+    qx = (m21 - m12) / s;
+    qy = (m02 - m20) / s;
+    qz = (m10 - m01) / s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    qw = (m21 - m12) / s;
+    qx = 0.25 * s;
+    qy = (m01 + m10) / s;
+    qz = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    qw = (m02 - m20) / s;
+    qx = (m01 + m10) / s;
+    qy = 0.25 * s;
+    qz = (m12 + m21) / s;
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+    qw = (m10 - m01) / s;
+    qx = (m02 + m20) / s;
+    qy = (m12 + m21) / s;
+    qz = 0.25 * s;
+  }
+  return quatNormalize({ x: qx, y: qy, z: qz, w: qw });
+}
+
+function resolveSorterUpVector(inRot?: Quaternion, outRot?: Quaternion): Vector3 {
+  if (inRot === undefined && outRot === undefined) {
+    return { x: 0, y: 1, z: 0 };
+  }
+  const a = inRot !== undefined ? exchangeRotation(inRot) : IDENTITY_QUAT;
+  const b = outRot !== undefined ? exchangeRotation(outRot) : a;
+  const upA = transformVec3ByQuat({ x: 0, y: 1, z: 0 }, a);
+  const upB = transformVec3ByQuat({ x: 0, y: 1, z: 0 }, b);
+  const ux = upA.x + upB.x;
+  const uy = upA.y + upB.y;
+  const uz = upA.z + upB.z;
+  const len = Math.hypot(ux, uy, uz);
+  if (len <= 1e-6) {
+    return { x: 0, y: 1, z: 0 };
+  }
+  return { x: ux / len, y: uy / len, z: uz / len };
 }
 
 /**
- * Extracts world-metre OBBs for a building given explicit pose and sorter endpoint slot flags.
+ * Extracts world-metre OBBs for a building given explicit pose, sorter endpoint slot flags,
+ * optional sorter endpoint rotations (factory frame), and optional East-West compression `scaleX`.
  */
 export function buildBuildingObbs(
   itemId: number,
@@ -100,14 +193,20 @@ export function buildBuildingObbs(
   yaw: number,
   inIsSlot: boolean,
   outIsSlot: boolean,
+  inRot?: Quaternion,
+  outRot?: Quaternion,
+  scaleX = 1,
 ): readonly ObbBox[] {
   if (kindCode === KIND_CODE.ConveyorBelt) {
     return [];
   }
 
   if (kindCode === KIND_CODE.Sorter) {
-    const start = toMetres(pos);
-    const end = toMetres(endPos);
+    const rawStart = toMetres(pos);
+    const rawEnd = toMetres(endPos);
+    const start: Vector3 =
+      scaleX === 1 ? rawStart : { x: rawStart.x * scaleX, y: rawStart.y, z: rawStart.z };
+    const end: Vector3 = scaleX === 1 ? rawEnd : { x: rawEnd.x * scaleX, y: rawEnd.y, z: rawEnd.z };
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const dz = end.z - start.z;
@@ -115,20 +214,31 @@ export function buildBuildingObbs(
     if (span <= 1e-6) {
       return [];
     }
-    const invSpan = 1 / span;
     const origin: Vector3 = {
       x: start.x + dx * 0.5,
       y: start.y + dy * 0.5,
       z: start.z + dz * 0.5,
     };
-    const rot = quatFromUnitVectorsZ(dx * invSpan, dy * invSpan, dz * invSpan);
+    const up = resolveSorterUpVector(inRot, outRot);
+    const rot = quatLookRotation(dx, dy, dz, up.x, up.y, up.z);
     const specs = BUILDING_SPECS[itemId as BuildingItemId].buildColliders;
     const out: ObbBox[] = [];
     for (let i = 0; i < specs.length; i += 1) {
       const c = specs[i]!;
-      const ez = c.ext.z + span * 0.5 - 0.5;
-      if (ez <= 0) continue;
-      const rotatedOffset = transformVec3ByQuat(c.pos, rot);
+      let pz = c.pos.z;
+      let ez = c.ext.z + span * 0.5 - 0.5;
+      if (!inIsSlot) {
+        pz -= 0.35;
+        ez += 0.35;
+      }
+      if (!outIsSlot) {
+        pz += 0.35;
+        ez += 0.35;
+      }
+      if (ez < 0.1) {
+        ez = 0.1;
+      }
+      const rotatedOffset = transformVec3ByQuat({ x: c.pos.x, y: c.pos.y, z: pz }, rot);
       const q = quatNormalize(quatMultiply(rot, c.q));
       out.push({
         cx: origin.x + rotatedOffset.x,
@@ -146,7 +256,9 @@ export function buildBuildingObbs(
     return out;
   }
 
-  const origin = toMetres(pos);
+  const rawOrigin = toMetres(pos);
+  const origin: Vector3 =
+    scaleX === 1 ? rawOrigin : { x: rawOrigin.x * scaleX, y: rawOrigin.y, z: rawOrigin.z };
   const rot = yawQuaternion(yaw);
   const colliders = getBuildCollidersForSlot(itemId, kindCode, variant);
   const out: ObbBox[] = new Array(colliders.length);
@@ -170,16 +282,35 @@ export function buildBuildingObbs(
   return out;
 }
 
-/** Extracts world-metre OBBs for an existing slot in `store`. */
-export function buildBuildingObbsForSlot(store: FactoryStore, slot: number): readonly ObbBox[] {
+/** Extracts world-metre OBBs for an existing slot in `store`, optionally compressed in East-West X. */
+export function buildBuildingObbsForSlot(
+  store: FactoryStore,
+  slot: number,
+  scaleX = 1,
+): readonly ObbBox[] {
   const kindCode = store.kind[slot] ?? 0;
   let inIsSlot = true;
   let outIsSlot = true;
+  let inRot: Quaternion | undefined;
+  let outRot: Quaternion | undefined;
   if (kindCode === KIND_CODE.Sorter) {
     const sIdx = store.sparseIndex[slot] ?? -1;
     if (sIdx >= 0) {
-      inIsSlot = (store.sorterPool.inTargetKind[sIdx] ?? 0) === 2;
-      outIsSlot = (store.sorterPool.outTargetKind[sIdx] ?? 0) === 2;
+      const sp = store.sorterPool;
+      inIsSlot = (sp.inTargetKind[sIdx] ?? 0) === 2;
+      outIsSlot = (sp.outTargetKind[sIdx] ?? 0) === 2;
+      inRot = {
+        x: sp.inRotX[sIdx] ?? 0,
+        y: sp.inRotY[sIdx] ?? 0,
+        z: sp.inRotZ[sIdx] ?? 0,
+        w: sp.inRotW[sIdx] ?? 1,
+      };
+      outRot = {
+        x: sp.outRotX[sIdx] ?? 0,
+        y: sp.outRotY[sIdx] ?? 0,
+        z: sp.outRotZ[sIdx] ?? 0,
+        w: sp.outRotW[sIdx] ?? 1,
+      };
     } else {
       inIsSlot = false;
       outIsSlot = false;
@@ -194,6 +325,9 @@ export function buildBuildingObbsForSlot(store: FactoryStore, slot: number): rea
     store.yaw[slot] ?? 0,
     inIsSlot,
     outIsSlot,
+    inRot,
+    outRot,
+    scaleX,
   );
 }
 
@@ -250,8 +384,9 @@ export function unionAabb(a: Aabb3, b: Aabb3): Aabb3 {
 
 /**
  * Exact 15-axis SAT OBB-vs-OBB overlap test matching PhysX closed-set touching boundary semantics (`|t| > ra + rb`).
+ * Optional `deltaCx` shifts `b.cx - a.cx` along world X without allocating new OBBs (used for East-West latitude compression).
  */
-export function obbIntersectsObb(a: ObbBox, b: ObbBox): boolean {
+export function obbIntersectsObb(a: ObbBox, b: ObbBox, deltaCx = 0): boolean {
   // Basis A
   const ax2 = a.qx + a.qx;
   const ay2 = a.qy + a.qy;
@@ -322,7 +457,7 @@ export function obbIntersectsObb(a: ObbBox, b: ObbBox): boolean {
   const ar22 = Math.abs(r22) + SAT_EPS;
 
   // Translation in A's local frame
-  const dx = b.cx - a.cx;
+  const dx = b.cx - a.cx + deltaCx;
   const dy = b.cy - a.cy;
   const dz = b.cz - a.cz;
   const tx = dx * a00 + dy * a01 + dz * a02;
@@ -400,13 +535,17 @@ export function obbIntersectsObb(a: ObbBox, b: ObbBox): boolean {
   return true;
 }
 
-/** Exact closed-set sphere-vs-OBB intersection test in metres. */
+/**
+ * Exact closed-set sphere-vs-OBB intersection test in metres.
+ * Optional `deltaSx` shifts `sx - obb.cx` along world X (used for East-West latitude compression).
+ */
 export function sphereIntersectsObb(
   sx: number,
   sy: number,
   sz: number,
   radius: number,
   obb: ObbBox,
+  deltaSx = 0,
 ): boolean {
   const x2 = obb.qx + obb.qx;
   const y2 = obb.qy + obb.qy;
@@ -431,7 +570,7 @@ export function sphereIntersectsObb(
   const az1 = yz - wx;
   const az2 = 1 - xx - yy;
 
-  const dx = sx - obb.cx;
+  const dx = sx - obb.cx + deltaSx;
   const dy = sy - obb.cy;
   const dz = sz - obb.cz;
 
@@ -553,6 +692,7 @@ export function matchBeltToFacilityPort(
   hostYaw: number,
   beltPos: Vector3,
   beltDirWorld: Vector3 | null,
+  beltInDirWorld: Vector3 | null = null,
 ): { readonly portIndex: number; readonly directionConflict: boolean } | null {
   const ports = getPortPosesWorld(hostItemId, hostKindCode, hostVariant, hostPos, hostYaw);
   if (ports.length === 0) return null;
@@ -572,17 +712,24 @@ export function matchBeltToFacilityPort(
     const lz = oz - fz * along;
     const latSq = lx * lx + ly * ly + lz * lz;
     if (along >= -0.02 && along <= 1.25 && latSq <= 0.01 * GRID_METRES * GRID_METRES) {
-      const directionConflict =
-        beltDirWorld !== null &&
-        Math.abs(beltDirWorld.x * fx + beltDirWorld.y * fy + beltDirWorld.z * fz) <
+      const outAligned =
+        beltDirWorld === null ||
+        Math.abs(beltDirWorld.x * fx + beltDirWorld.y * fy + beltDirWorld.z * fz) >=
           PORT_APPROACH_MIN_FORWARD;
+      const inAligned =
+        beltInDirWorld !== null &&
+        Math.abs(beltInDirWorld.x * fx + beltInDirWorld.y * fy + beltInDirWorld.z * fz) >=
+          PORT_APPROACH_MIN_FORWARD;
+      // An exterior elbow node outside the port mouth (`along > 0.35m`) whose incoming segment
+      // exits straight along the port axis is a valid 90-degree turn after the port.
+      const directionConflict = !outAligned && !(along > 0.35 && inAligned);
       return { portIndex: i, directionConflict };
     }
   }
   return null;
 }
 
-/** Validates DSP sorter length, span, and skew constraints. Returns error codes. */
+/** Validates DSP sorter length, span, and skew constraints (with optional East-West `scaleX`). Returns error codes. */
 export function checkSorterGeometry(
   fromPos: Vector3,
   toPos: Vector3,
@@ -592,6 +739,7 @@ export function checkSorterGeometry(
   inIsSlot: boolean,
   outIsBelt: boolean,
   outIsSlot: boolean,
+  scaleX = 1,
 ): readonly (
   | typeof DiagnosticCode.SORTER_TOO_CLOSE
   | typeof DiagnosticCode.SORTER_TOO_FAR
@@ -630,7 +778,9 @@ export function checkSorterGeometry(
   const dx = toPos.x - fromPos.x;
   const dy = toPos.y - fromPos.y;
   const dz = toPos.z - fromPos.z;
-  const phys = toMetres({ x: dx, y: dy, z: dz });
+  const rawPhys = toMetres({ x: dx, y: dy, z: dz });
+  const phys: Vector3 =
+    scaleX === 1 ? rawPhys : { x: rawPhys.x * scaleX, y: rawPhys.y, z: rawPhys.z };
   const dist = Math.hypot(phys.x, phys.y, phys.z);
   const span = Math.hypot(dx, dy);
   const levels = Math.abs(phys.y) / 0.2;

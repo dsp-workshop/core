@@ -171,8 +171,8 @@ function buildAll18KindsFactory(): Factory {
     });
     monitor.offset = -3;
     monitor.filterId = ItemId.CopperOre;
-    monitor.periodSeconds = 6.02;
-    monitor.targetItemsPerMinute = 3330;
+    monitor.period = 6.02;
+    monitor.targetRate = 3330;
     monitor.comparison = TrafficMonitorComparison.GreaterThanOrEqual;
     monitor.passColor = 19;
     monitor.failColor = 14;
@@ -182,9 +182,9 @@ function buildAll18KindsFactory(): Factory {
     monitor.warningTrigger = TrafficMonitorTrigger.Fail;
     monitor.repeatSound = false;
     monitor.speakerTrigger = TrafficMonitorTrigger.Pass;
-    monitor.soundLengthSeconds = 1.25;
+    monitor.soundLength = 1.25;
     monitor.warningIconId = SignalIconId.Signal404;
-    monitor.soundFalloff = { innerMeters: 3.1, outerMeters: 9.1 };
+    monitor.soundFalloff = { inner: 3.1, outer: 9.1 };
     monitor.sandboxMode = TrafficMonitorSandboxMode.Recycle;
     monitor.digitalSignalChannel = 49;
 

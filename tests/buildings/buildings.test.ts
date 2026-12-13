@@ -18,10 +18,12 @@ import {
   resolveCargoBelt,
   resolveCargoSprayCoaters,
   resolveConnectedPowerNodes,
+  resolveMainInputBelt,
   resolvePoweredBuildings,
   resolvePowerNodes,
   resolveProliferatorBelt,
   resolveProliferatorSprayCoaters,
+  resolveSorterSpeed,
   resolveTargetBelt,
   resolveTrafficMonitors,
   SignalIconId,
@@ -289,7 +291,7 @@ describe("ConveyorBelt path resolution, routing, explicit yaw, and signals", () 
     const mainPath = resolveBeltPath(center);
     const sidePath = resolveBeltPath(left);
     expect(center.inputBelts.length).toBe(3);
-    expect(mainPath.mainInput?.id).toBe(backId);
+    expect(resolveMainInputBelt(center)?.id).toBe(backId);
     expect(center.outputBelt?.id).toBe(outId);
     expect(center.yaw).toBeCloseTo(0, 3);
     expect(left.yaw).toBeCloseTo(90, 3);
@@ -656,9 +658,9 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       mon.offset = 99;
       expect(mon.offset).toBe(5);
       mon.filterId = ItemId.Hydrogen;
-      mon.targetItemsPerMinute = 3600;
-      mon.periodSeconds = 10;
-      expect(mon.targetItemsPerMinute).toBeCloseTo(3600, 1);
+      mon.targetRate = 3600;
+      mon.period = 10;
+      expect(mon.targetRate).toBeCloseTo(3600, 1);
       mon.comparison = TrafficMonitorComparison.GreaterThanOrEqual;
       mon.warningTrigger = TrafficMonitorTrigger.OccupiedAndFail;
       mon.speakerTrigger = TrafficMonitorTrigger.Fail;
@@ -668,14 +670,14 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       mon.volume = 60;
       mon.soundPitch = 70;
       mon.repeatSound = false;
-      mon.soundLengthSeconds = 2.5;
+      mon.soundLength = 2.5;
       mon.warningIconId = SignalIconId.Signal501;
-      mon.soundFalloff = { innerMeters: 15, outerMeters: 150 };
+      mon.soundFalloff = { inner: 15, outer: 150 };
       mon.sandboxMode = TrafficMonitorSandboxMode.Supply;
       mon.digitalSignalChannel = 123;
 
       expectFactoryError(() => {
-        mon.soundFalloff = { innerMeters: 50, outerMeters: 10 };
+        mon.soundFalloff = { inner: 50, outer: 10 };
       }, FactoryErrorCode.OUT_OF_RANGE);
       expectFactoryError(() => {
         mon.soundPitch = 110;
@@ -724,7 +726,7 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     const monAfterRemove = factory.getBuilding(monId);
     if (monAfterRemove?.kind === BuildingKind.TrafficMonitor) {
       expect(resolveTargetBelt(monAfterRemove)?.id).toBe(belt2Id);
-      expect(monAfterRemove.soundFalloff).toEqual({ innerMeters: 15, outerMeters: 150 });
+      expect(monAfterRemove.soundFalloff).toEqual({ inner: 15, outer: 150 });
     }
 
     expect(history.undo()).toBe(true);
@@ -1037,5 +1039,85 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       expect(b3.outputPort).toBeUndefined();
       expect(sp.ports[0]?.inputBelt).toBeUndefined();
     });
+  });
+
+  it("resolves sorter speed across tiers/spans and applies left-hand roll tilt sign in resolveBeltPath", () => {
+    const factory = createFactory();
+    const rot = { x: 0, y: 0, z: 0, w: 1 };
+    let mk1Id = 0;
+    let mk2Id = 0;
+    let mk3Id = 0;
+    let pileId = 0;
+    let midBeltId = 0;
+
+    editFactory(factory, (d) => {
+      const s1 = d.add({
+        itemId: ItemId.SorterMkI,
+        input: { position: { x: 0, y: 0, z: 0 }, rotation: rot },
+        output: { position: { x: 0, y: 1, z: 0 }, rotation: rot },
+      });
+      const s2 = d.add({
+        itemId: ItemId.SorterMkII,
+        input: { position: { x: 2, y: 0, z: 0 }, rotation: rot },
+        output: { position: { x: 2, y: 2, z: 0 }, rotation: rot },
+      });
+      const s3 = d.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: { x: 4, y: 0, z: 0 }, rotation: rot },
+        output: { position: { x: 4, y: 3, z: 0 }, rotation: rot },
+      });
+      const s4 = d.add({
+        itemId: ItemId.PileSorter,
+        input: { position: { x: 6, y: 0, z: 0 }, rotation: rot },
+        output: { position: { x: 6, y: 3, z: 0 }, rotation: rot },
+      });
+      mk1Id = s1.id;
+      mk2Id = s2.id;
+      mk3Id = s3.id;
+      pileId = s4.id;
+
+      const b0 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 10, y: 0, z: 0 },
+        yaw: 0,
+        tilt: 90,
+      });
+      const b1 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 10, y: 1, z: 0 },
+        yaw: 0,
+        tilt: 90,
+      });
+      const b2 = d.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 10, y: 2, z: 0 },
+        yaw: 0,
+        tilt: 90,
+      });
+      d.connect(b0, b1);
+      d.connect(b1, b2);
+      midBeltId = b1.id;
+    });
+
+    const getSorter = (id: number) => {
+      const b = factory.getBuilding(id);
+      if (b?.kind !== BuildingKind.Sorter) throw new Error("Expected sorter");
+      return b;
+    };
+    expect(resolveSorterSpeed(getSorter(mk1Id))).toEqual({ mode: "roundTrip", rate: 1.5 });
+    expect(resolveSorterSpeed(getSorter(mk2Id))).toEqual({ mode: "roundTrip", rate: 1.5 });
+    expect(resolveSorterSpeed(getSorter(mk3Id))).toEqual({ mode: "roundTrip", rate: 2 });
+    expect(resolveSorterSpeed(getSorter(pileId))).toEqual({ mode: "item", rate: 120 });
+
+    // Positive +90° belt tilt rolls a North-going belt's top normal toward West (-X, left of travel)
+    const midBelt = factory.getBuilding(midBeltId);
+    if (midBelt?.kind !== BuildingKind.ConveyorBelt) throw new Error("Expected belt");
+    const path = resolveBeltPath(midBelt);
+    const q = path.steps[path.pivotIndex]!.rotation;
+    const x2 = q.x * 2;
+    const y2 = q.y * 2;
+    const z2 = q.z * 2;
+    const topX = q.x * y2 - q.w * z2;
+    expect(topX).toBeCloseTo(-1, 3);
   });
 });

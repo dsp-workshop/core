@@ -79,8 +79,8 @@ export type TrafficMonitorSandboxMode =
 
 /** Inner and outer distances in metres over which {@link TrafficMonitor} speaker audio attenuates. */
 export interface TrafficMonitorSoundFalloff {
-  readonly innerMeters: number;
-  readonly outerMeters: number;
+  readonly inner: number;
+  readonly outer: number;
 }
 
 /**
@@ -259,8 +259,8 @@ export interface TrafficMonitor extends UprightBuilding {
   readonly itemId: typeof ItemId.TrafficMonitor;
   readonly offset: number;
   readonly filterId: ItemId | undefined;
-  readonly targetItemsPerMinute: number;
-  readonly periodSeconds: number;
+  readonly targetRate: number;
+  readonly period: number;
   readonly comparison: TrafficMonitorComparison;
   readonly warningTrigger: TrafficMonitorTrigger;
   readonly speakerTrigger: TrafficMonitorTrigger;
@@ -270,7 +270,7 @@ export interface TrafficMonitor extends UprightBuilding {
   readonly volume: number;
   readonly soundPitch: number;
   readonly repeatSound: boolean;
-  readonly soundLengthSeconds: number;
+  readonly soundLength: number;
   readonly warningIconId: SignalIconId | undefined;
   readonly soundFalloff: TrafficMonitorSoundFalloff;
   readonly sandboxMode: TrafficMonitorSandboxMode;
@@ -281,8 +281,8 @@ export interface TrafficMonitor extends UprightBuilding {
 export interface TrafficMonitorDraft extends TrafficMonitor {
   offset: number;
   filterId: ItemId | undefined;
-  targetItemsPerMinute: number;
-  periodSeconds: number;
+  targetRate: number;
+  period: number;
   comparison: TrafficMonitorComparison;
   warningTrigger: TrafficMonitorTrigger;
   speakerTrigger: TrafficMonitorTrigger;
@@ -292,7 +292,7 @@ export interface TrafficMonitorDraft extends TrafficMonitor {
   volume: number;
   soundPitch: number;
   repeatSound: boolean;
-  soundLengthSeconds: number;
+  soundLength: number;
   warningIconId: SignalIconId | undefined;
   soundFalloff: TrafficMonitorSoundFalloff;
   sandboxMode: TrafficMonitorSandboxMode;
@@ -656,12 +656,22 @@ export interface Factory extends FactoryView {
 
 /** Derived centerline geometry and discrete cargo step layout for a single {@link ConveyorBelt} segment. */
 export interface BeltPath {
-  readonly mainInput: ConveyorBelt | undefined;
   readonly curves: readonly CubicBezier3[];
   readonly pivotIndex: number;
   readonly stepCount: number;
   readonly steps: readonly Pose[];
 }
+
+/** Derived transfer speed of a {@link Sorter} computed from its tier and grid span. */
+export type SorterSpeed =
+  | {
+      readonly mode: "roundTrip";
+      readonly rate: number;
+    }
+  | {
+      readonly mode: "item";
+      readonly rate: number;
+    };
 
 /** Options for creating a {@link FactoryHistory} tracker bound to a {@link Factory}. */
 export interface HistoryOptions {
@@ -697,6 +707,7 @@ export const DiagnosticCode = Object.freeze({
   NEED_GROUND: "NEED_GROUND",
   STACK_LIMIT: "STACK_LIMIT",
   OUT_OF_HEIGHT: "OUT_OF_HEIGHT",
+  OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS",
   PORT_OCCUPIED: "PORT_OCCUPIED",
   PORT_CONFLICT: "PORT_CONFLICT",
   SLOT_OCCUPIED: "SLOT_OCCUPIED",
@@ -705,6 +716,15 @@ export const DiagnosticCode = Object.freeze({
   SORTER_TOO_SKEW: "SORTER_TOO_SKEW",
   SORTER_BELT_TOO_FAR: "SORTER_BELT_TOO_FAR",
 } as const);
+
+/** Optional planetary latitude evaluation settings for `diagnoseFactory`. */
+export interface DiagnoseOptions {
+  /** Maximum target planetary latitude in degrees (`0` to `88.2`). */
+  readonly maxLatitude?: number;
+}
+
+/** Combined placement and latitude diagnostic options for `diagnoseMerge`. */
+export interface DiagnoseMergeOptions extends MergeOptions, DiagnoseOptions {}
 
 /** Discriminated string literal union of all {@link DiagnosticCode} values. */
 export type DiagnosticCode = (typeof DiagnosticCode)[keyof typeof DiagnosticCode];

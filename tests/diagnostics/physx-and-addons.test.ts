@@ -120,7 +120,7 @@ describe("diagnostics calibration parity", () => {
     }
   });
 
-  it("produces zero false-positive diagnostics across all 92 valid real-game blueprints and expected edge diagnostics for the 2 negative fixtures", () => {
+  it("produces zero false-positive diagnostics across all 91 valid real-game blueprints and expected edge diagnostics for the 3 negative fixtures", () => {
     const researchRoot = path.resolve(import.meta.dirname, "..", "..", "..", "research");
     const manifestPath = path.join(researchRoot, "fixtures", "blueprints", "manifest.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as FixtureManifest;
@@ -142,6 +142,18 @@ describe("diagnostics calibration parity", () => {
       if (sample.id === "belts/near-parallel") {
         expect(diags).toHaveLength(4);
         expect(diags.every((d) => d.code === "BELT_OVERLAP")).toBe(true);
+        continue;
+      }
+      if (sample.id === "inserters/aligned-copy") {
+        expect(diags).toEqual([
+          {
+            code: "COLLIDE",
+            refs: [
+              { kind: "building", buildingId: 15 },
+              { kind: "building", buildingId: 16 },
+            ],
+          },
+        ]);
         continue;
       }
       if (diags.length > 0) {

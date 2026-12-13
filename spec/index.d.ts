@@ -4,12 +4,15 @@ export {
   resolveCargoBelt,
   resolveCargoSprayCoaters,
   resolveConnectedPowerNodes,
+  resolveMainInputBelt,
   resolvePoweredBuildings,
   resolvePowerNodes,
   resolveProliferatorBelt,
   resolveProliferatorSprayCoaters,
+  resolveSorterSpeed,
   resolveTargetBelt,
   resolveTrafficMonitors,
+  type SorterSpeed,
 } from "./analysis.js";
 export {
   type BlueprintExportOptions,
@@ -130,6 +133,8 @@ export type {
   FactoryUint16Column,
 } from "./columns.js";
 export {
+  type DiagnoseMergeOptions,
+  type DiagnoseOptions,
   type Diagnostic,
   DiagnosticCode,
   type DiagnosticRef,

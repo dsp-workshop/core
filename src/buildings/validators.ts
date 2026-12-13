@@ -413,12 +413,12 @@ export function readMonitorSoundLengthSeconds(store: FactoryStore, mIdx: number)
 export function readMonitorSoundFalloff(
   store: FactoryStore,
   mIdx: number,
-): { readonly innerMeters: number; readonly outerMeters: number } {
+): { readonly inner: number; readonly outer: number } {
   const inner = store.monitorPool.innerFalloff[mIdx] ?? 240;
   const outer = store.monitorPool.outerFalloff[mIdx] ?? 720;
   return Object.freeze({
-    innerMeters: Math.fround(inner / MONITOR_TENTHS_PER_UNIT),
-    outerMeters: Math.fround(outer / MONITOR_TENTHS_PER_UNIT),
+    inner: Math.fround(inner / MONITOR_TENTHS_PER_UNIT),
+    outer: Math.fround(outer / MONITOR_TENTHS_PER_UNIT),
   });
 }
 
@@ -488,15 +488,12 @@ export function setMonitorTargetItemsPerMinute(
   session.assertOpen();
   const slot = requireSlot(session.store, id);
   if (typeof value !== "number") {
-    throw new FactoryError(
-      FactoryErrorCode.INVALID_ARGUMENT,
-      "targetItemsPerMinute must be a number.",
-    );
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "targetRate must be a number.");
   }
   if (!Number.isFinite(value) || value < 0) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
-      `targetItemsPerMinute (${value}) must be finite and >= 0.`,
+      `targetRate (${value}) must be finite and >= 0.`,
     );
   }
   const mIdx = session.store.sparseIndex[slot] ?? -1;
@@ -509,12 +506,12 @@ export function setMonitorPeriodSeconds(session: EditSession, id: number, second
   session.assertOpen();
   const slot = requireSlot(session.store, id);
   if (typeof seconds !== "number") {
-    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "periodSeconds must be a number.");
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "period must be a number.");
   }
   if (!Number.isFinite(seconds) || seconds < 1 || seconds > MONITOR_MAX_PERIOD_SECONDS) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
-      `periodSeconds (${seconds}) out of range [1..${MONITOR_MAX_PERIOD_SECONDS}].`,
+      `period (${seconds}) out of range [1..${MONITOR_MAX_PERIOD_SECONDS}].`,
     );
   }
   const mIdx = session.store.sparseIndex[slot] ?? -1;
@@ -597,17 +594,11 @@ export function setMonitorSoundLengthSeconds(
   session.assertOpen();
   requireSlot(session.store, id);
   if (typeof seconds !== "number") {
-    throw new FactoryError(
-      FactoryErrorCode.INVALID_ARGUMENT,
-      "soundLengthSeconds must be a number.",
-    );
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "soundLength must be a number.");
   }
   const nativeLength = roundToEven(seconds * MONITOR_SOUND_LENGTH_PER_SECOND);
   if (!Number.isFinite(seconds) || seconds < 0 || nativeLength > INT32_MAX) {
-    throw new FactoryError(
-      FactoryErrorCode.OUT_OF_RANGE,
-      `soundLengthSeconds (${seconds}) out of range.`,
-    );
+    throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `soundLength (${seconds}) out of range.`);
   }
   session.setMonitorField(id, "soundLength", nativeLength <= 1 ? 0 : nativeLength);
 }
@@ -640,7 +631,7 @@ export function setMonitorWarningIconId(
 export function setMonitorSoundFalloff(
   session: EditSession,
   id: number,
-  falloff: { readonly innerMeters: number; readonly outerMeters: number },
+  falloff: { readonly inner: number; readonly outer: number },
 ): void {
   session.assertOpen();
   requireSlot(session.store, id);
@@ -650,27 +641,27 @@ export function setMonitorSoundFalloff(
       "soundFalloff must be a TrafficMonitorSoundFalloff object.",
     );
   }
-  const { innerMeters, outerMeters } = falloff;
-  if (typeof innerMeters !== "number" || typeof outerMeters !== "number") {
+  const { inner, outer } = falloff;
+  if (typeof inner !== "number" || typeof outer !== "number") {
     throw new FactoryError(
       FactoryErrorCode.INVALID_ARGUMENT,
-      "soundFalloff innerMeters and outerMeters must be numbers.",
+      "soundFalloff inner and outer must be numbers.",
     );
   }
   if (
-    !Number.isFinite(innerMeters) ||
-    !Number.isFinite(outerMeters) ||
-    innerMeters < 0 ||
-    innerMeters > outerMeters ||
-    outerMeters > MONITOR_MAX_FALLOFF_METERS
+    !Number.isFinite(inner) ||
+    !Number.isFinite(outer) ||
+    inner < 0 ||
+    inner > outer ||
+    outer > MONITOR_MAX_FALLOFF_METERS
   ) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
-      `soundFalloff (${innerMeters}, ${outerMeters}) must satisfy 0 <= innerMeters <= outerMeters <= ${MONITOR_MAX_FALLOFF_METERS}.`,
+      `soundFalloff (${inner}, ${outer}) must satisfy 0 <= inner <= outer <= ${MONITOR_MAX_FALLOFF_METERS}.`,
     );
   }
-  const innerTenths = roundToEven(Math.fround(innerMeters) * MONITOR_TENTHS_PER_UNIT);
-  const outerTenths = roundToEven(Math.fround(outerMeters) * MONITOR_TENTHS_PER_UNIT);
+  const innerTenths = roundToEven(Math.fround(inner) * MONITOR_TENTHS_PER_UNIT);
+  const outerTenths = roundToEven(Math.fround(outer) * MONITOR_TENTHS_PER_UNIT);
   session.setMonitorField(id, "innerFalloff", innerTenths);
   session.setMonitorField(id, "outerFalloff", outerTenths);
 }

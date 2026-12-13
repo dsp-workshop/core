@@ -1209,11 +1209,11 @@ function buildTrafficMonitorDescriptors(isDraft: boolean): PropertyDescriptorMap
       const f = store.filterId[slot] ?? 0;
       return f === 0 ? undefined : (f as ItemId);
     }, setMonitorFilterId),
-    targetItemsPerMinute: make(
+    targetRate: make(
       (store, _s, mIdx) => (mIdx >= 0 ? readMonitorTargetItemsPerMinute(store, mIdx) : 0),
       setMonitorTargetItemsPerMinute,
     ),
-    periodSeconds: make(
+    period: make(
       (store, _s, mIdx) => (mIdx >= 0 ? readMonitorPeriodSeconds(store, mIdx) : 6),
       setMonitorPeriodSeconds,
     ),
@@ -1256,7 +1256,7 @@ function buildTrafficMonitorDescriptors(isDraft: boolean): PropertyDescriptorMap
       (store, _s, mIdx) => (mIdx >= 0 ? (store.monitorPool.repeatSound[mIdx] ?? 1) !== 0 : true),
       setMonitorRepeatSound,
     ),
-    soundLengthSeconds: make(
+    soundLength: make(
       (store, _s, mIdx) => (mIdx >= 0 ? readMonitorSoundLengthSeconds(store, mIdx) : 4),
       setMonitorSoundLengthSeconds,
     ),
@@ -1266,9 +1266,7 @@ function buildTrafficMonitorDescriptors(isDraft: boolean): PropertyDescriptorMap
     }, setMonitorWarningIconId),
     soundFalloff: make<TrafficMonitorSoundFalloff>(
       (store, _s, mIdx) =>
-        mIdx >= 0
-          ? readMonitorSoundFalloff(store, mIdx)
-          : Object.freeze({ innerMeters: 24, outerMeters: 72 }),
+        mIdx >= 0 ? readMonitorSoundFalloff(store, mIdx) : Object.freeze({ inner: 24, outer: 72 }),
       setMonitorSoundFalloff,
     ),
     sandboxMode: make<TrafficMonitorSandboxMode>(
