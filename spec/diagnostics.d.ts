@@ -28,8 +28,14 @@ export declare const DiagnosticCode: {
   readonly SORTER_TOO_SKEW: "SORTER_TOO_SKEW";
   /** Sorter endpoint lies too far from its target conveyor belt centerline. */
   readonly SORTER_BELT_TOO_FAR: "SORTER_BELT_TOO_FAR";
-  /** Logistics station lies closer than the minimum native spacing (`15 m` PLS–PLS, `29 m` involving ILS). */
+  /** Two logistics stations lie closer than the minimum native spacing (`15 m` PLS–PLS, `29 m` involving ILS). */
   readonly STATION_TOO_CLOSE: "STATION_TOO_CLOSE";
+  /** An advanced mining machine and a logistics station lie closer than the minimum native spacing (`25 m` with PLS, `29 m` with ILS). */
+  readonly ADVANCED_MINER_TOO_CLOSE: "ADVANCED_MINER_TOO_CLOSE";
+  /** Two EM-Rail Ejectors lie closer than the minimum native spacing (`10.6 m`). */
+  readonly EJECTOR_TOO_CLOSE: "EJECTOR_TOO_CLOSE";
+  /** A tall building (`top height > 4.9 m`) intrudes into an EM-Rail Ejector's muzzle clearance zone (`7.2 m + horizontal radius`, or `14.6 m` for an advanced mining machine). */
+  readonly EJECTOR_BLOCKED: "EJECTOR_BLOCKED";
   /** Two non-accumulator power nodes lie closer than the minimum native spacing (`3.5 m`). */
   readonly POWER_TOO_CLOSE: "POWER_TOO_CLOSE";
   /** Two wind turbines lie closer than the minimum native spacing (`10.5 m`). */

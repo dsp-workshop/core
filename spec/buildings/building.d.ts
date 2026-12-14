@@ -5,6 +5,11 @@ import type { FactoryView } from "../factory.js";
 import type { Vector3 } from "../geometry.js";
 import type { Accumulator, AccumulatorInitOptions } from "./accumulator.js";
 import type {
+  AdvancedMiningMachine,
+  AdvancedMiningMachineDraft,
+  AdvancedMiningMachineInitOptions,
+} from "./advanced-mining-machine.js";
+import type {
   ArtificialStar,
   ArtificialStarDraft,
   ArtificialStarInitOptions,
@@ -22,6 +27,11 @@ import type {
 import type { ConveyorBelt, ConveyorBeltDraft, ConveyorBeltInitOptions } from "./conveyor-belt.js";
 import type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./depot-mk-i.js";
 import type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./depot-mk-ii.js";
+import type {
+  EMRailEjector,
+  EMRailEjectorDraft,
+  EMRailEjectorInitOptions,
+} from "./em-rail-ejector.js";
 import type {
   EnergyExchanger,
   EnergyExchangerDraft,
@@ -47,6 +57,8 @@ import type {
   MiniatureParticleColliderDraft,
   MiniatureParticleColliderInitOptions,
 } from "./miniature-particle-collider.js";
+import type { MiningMachine, MiningMachineInitOptions } from "./mining-machine.js";
+import type { OilExtractor, OilExtractorInitOptions } from "./oil-extractor.js";
 import type { OilRefinery, OilRefineryDraft, OilRefineryInitOptions } from "./oil-refinery.js";
 import type {
   PlanetaryLogisticsStation,
@@ -71,6 +83,12 @@ import type {
   TrafficMonitorDraft,
   TrafficMonitorInitOptions,
 } from "./traffic-monitor.js";
+import type {
+  VerticalLaunchingSilo,
+  VerticalLaunchingSiloDraft,
+  VerticalLaunchingSiloInitOptions,
+} from "./vertical-launching-silo.js";
+import type { WaterPump, WaterPumpInitOptions } from "./water-pump.js";
 import type { WindTurbine, WindTurbineInitOptions } from "./wind-turbine.js";
 import type { WirelessPowerTower, WirelessPowerTowerInitOptions } from "./wireless-power-tower.js";
 
@@ -105,6 +123,12 @@ export declare const BuildingKind: {
   readonly StorageTank: "StorageTank";
   readonly PlanetaryLogisticsStation: "PlanetaryLogisticsStation";
   readonly InterstellarLogisticsStation: "InterstellarLogisticsStation";
+  readonly MiningMachine: "MiningMachine";
+  readonly WaterPump: "WaterPump";
+  readonly OilExtractor: "OilExtractor";
+  readonly AdvancedMiningMachine: "AdvancedMiningMachine";
+  readonly EMRailEjector: "EMRailEjector";
+  readonly VerticalLaunchingSilo: "VerticalLaunchingSilo";
 };
 
 /** Discriminated string literal union of supported {@link BuildingKind} values. */
@@ -479,7 +503,7 @@ export type PowerSupplier = Extract<AnyBuilding, CanSupplyPower>;
 /** Discriminated union of all power-consuming buildings covered by power supply radii. */
 export type PowerConsumer = Extract<AnyBuilding, CanConsumePower>;
 
-/** Discriminated union of all 29 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Discriminated union of all 35 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -509,10 +533,16 @@ export type AnyBuilding =
   | DepotMkII
   | StorageTank
   | PlanetaryLogisticsStation
-  | InterstellarLogisticsStation;
+  | InterstellarLogisticsStation
+  | MiningMachine
+  | WaterPump
+  | OilExtractor
+  | AdvancedMiningMachine
+  | EMRailEjector
+  | VerticalLaunchingSilo;
 
 /**
- * Discriminated union of all 29 concrete building handles returned inside {@link FactoryDraft},
+ * Discriminated union of all 35 concrete building handles returned inside {@link FactoryDraft},
  * exposing mutable `*Draft` interfaces for buildings with configurable properties and read-only
  * interfaces for buildings without mutable per-building configuration.
  */
@@ -545,9 +575,15 @@ export type AnyBuildingDraft =
   | DepotMkIIDraft
   | StorageTankDraft
   | PlanetaryLogisticsStationDraft
-  | InterstellarLogisticsStationDraft;
+  | InterstellarLogisticsStationDraft
+  | MiningMachine
+  | WaterPump
+  | OilExtractor
+  | AdvancedMiningMachineDraft
+  | EMRailEjectorDraft
+  | VerticalLaunchingSiloDraft;
 
-/** Discriminated union of all 29 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 35 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -577,4 +613,10 @@ export type BuildingInitOptions =
   | DepotMkIIInitOptions
   | StorageTankInitOptions
   | PlanetaryLogisticsStationInitOptions
-  | InterstellarLogisticsStationInitOptions;
+  | InterstellarLogisticsStationInitOptions
+  | MiningMachineInitOptions
+  | WaterPumpInitOptions
+  | OilExtractorInitOptions
+  | AdvancedMiningMachineInitOptions
+  | EMRailEjectorInitOptions
+  | VerticalLaunchingSiloInitOptions;

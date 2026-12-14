@@ -48,6 +48,12 @@ export const BuildingKind = Object.freeze({
   StorageTank: "StorageTank",
   PlanetaryLogisticsStation: "PlanetaryLogisticsStation",
   InterstellarLogisticsStation: "InterstellarLogisticsStation",
+  MiningMachine: "MiningMachine",
+  WaterPump: "WaterPump",
+  OilExtractor: "OilExtractor",
+  AdvancedMiningMachine: "AdvancedMiningMachine",
+  EMRailEjector: "EMRailEjector",
+  VerticalLaunchingSilo: "VerticalLaunchingSilo",
 } as const);
 
 /** Discriminated string literal union of supported {@link BuildingKind} values. */
@@ -84,6 +90,12 @@ export const KIND_CODE = Object.freeze({
   ArtificialStar: 26,
   MiniFusionPowerPlant: 27,
   GeothermalPowerStation: 28,
+  MiningMachine: 29,
+  WaterPump: 30,
+  OilExtractor: 31,
+  AdvancedMiningMachine: 32,
+  EMRailEjector: 33,
+  VerticalLaunchingSilo: 34,
 } as const);
 
 export type KindCode = (typeof KIND_CODE)[keyof typeof KIND_CODE];
@@ -118,6 +130,12 @@ export const CODE_TO_KIND: readonly BuildingKind[] = Object.freeze([
   BuildingKind.ArtificialStar,
   BuildingKind.MiniFusionPowerPlant,
   BuildingKind.GeothermalPowerStation,
+  BuildingKind.MiningMachine,
+  BuildingKind.WaterPump,
+  BuildingKind.OilExtractor,
+  BuildingKind.AdvancedMiningMachine,
+  BuildingKind.EMRailEjector,
+  BuildingKind.VerticalLaunchingSilo,
 ]);
 
 export const KIND_TO_CODE: Readonly<Record<BuildingKind, KindCode>> = KIND_CODE;
@@ -131,6 +149,9 @@ export const BUILDING_FLAGS = Object.freeze({
   RAY_RECEIVER_PHOTON: 1 << 5,
   EXCHANGER_CHARGE: 1 << 6,
   EXCHANGER_DISCHARGE: 1 << 7,
+  AUTO_ORBIT: 1 << 8,
+  EJECTOR_ORBIT_SHIFT: 9,
+  EJECTOR_ORBIT_MASK: 0x1f << 9,
 } as const);
 
 export const EDGE_KIND = Object.freeze({
@@ -303,6 +324,7 @@ export interface StationPool extends PortPool {
   warperRequired: Uint8Array;
   minVesselLoad: Uint8Array;
   vesselAutoReplenish: Uint8Array;
+  miningSpeed: Uint16Array;
 }
 
 export interface SprayCoaterPool {
@@ -437,6 +459,7 @@ export interface StationSettingsSnapshot {
   readonly warperRequired: number;
   readonly minVesselLoad: number;
   readonly vesselAutoReplenish: number;
+  readonly miningSpeed: number;
 }
 
 export interface BuildingSnapshot {
@@ -658,6 +681,7 @@ function createStationPool(capacity: number): StationPool {
     warperRequired: new Uint8Array(capacity),
     minVesselLoad: new Uint8Array(capacity),
     vesselAutoReplenish: new Uint8Array(capacity),
+    miningSpeed: new Uint16Array(capacity),
   };
 }
 
@@ -946,16 +970,22 @@ export function allocDecodedSparseEntry(
       return;
     case KIND_CODE.RayReceiver:
     case KIND_CODE.EnergyExchanger:
+    case KIND_CODE.MiningMachine:
+    case KIND_CODE.WaterPump:
+    case KIND_CODE.OilExtractor:
       allocPortEntry(store.port4Pool, store, slot);
       return;
     case KIND_CODE.Fractionator:
       allocPortEntry(store.fractionatorPool, store, slot);
       return;
     case KIND_CODE.PlanetaryLogisticsStation:
-      allocStationEntry(store, slot, false);
+      allocStationEntry(store, slot, "planetary");
       return;
     case KIND_CODE.InterstellarLogisticsStation:
-      allocStationEntry(store, slot, true);
+      allocStationEntry(store, slot, "interstellar");
+      return;
+    case KIND_CODE.AdvancedMiningMachine:
+      allocStationEntry(store, slot, "advancedMiner");
       return;
     case KIND_CODE.AssemblingMachine:
     case KIND_CODE.Smelter:
@@ -965,6 +995,8 @@ export function allocDecodedSparseEntry(
     case KIND_CODE.ThermalPowerPlant:
     case KIND_CODE.ArtificialStar:
     case KIND_CODE.MiniFusionPowerPlant:
+    case KIND_CODE.EMRailEjector:
+    case KIND_CODE.VerticalLaunchingSilo:
       allocSlotEntry(store.productionPool, store, slot);
       return;
     default:
@@ -1269,6 +1301,7 @@ function ensureStationPoolCapacity(pool: StationPool, needed: number): void {
   pool.warperRequired = growUint8(pool.warperRequired, cap);
   pool.minVesselLoad = growUint8(pool.minVesselLoad, cap);
   pool.vesselAutoReplenish = growUint8(pool.vesselAutoReplenish, cap);
+  pool.miningSpeed = growUint16(pool.miningSpeed, cap);
 }
 
 function ensureSprayCoaterPoolCapacity(pool: SprayCoaterPool, needed: number): void {
@@ -1492,7 +1525,11 @@ function allocMonitorEntry(store: FactoryStore, slot: number): number {
   return idx;
 }
 
-function allocStationEntry(store: FactoryStore, slot: number, isInterstellar: boolean): number {
+function allocStationEntry(
+  store: FactoryStore,
+  slot: number,
+  mode: "planetary" | "interstellar" | "advancedMiner",
+): number {
   const pool = store.stationPool;
   const idx = pool.count;
   ensureStationPoolCapacity(pool, idx + 1);
@@ -1514,18 +1551,38 @@ function allocStationEntry(store: FactoryStore, slot: number, isInterstellar: bo
     pool.localModes[base5 + i] = 0;
     pool.remoteModes[base5 + i] = 0;
   }
-  pool.storageCount[idx] = isInterstellar ? 5 : 4;
-  pool.maxChargePower[idx] = isInterstellar ? 60 : 12;
-  pool.outputStackSize[idx] = 0;
-  pool.droneRange[idx] = 180;
-  pool.minDroneLoad[idx] = 10;
-  pool.droneAutoReplenish[idx] = 0;
-  pool.vesselRange[idx] = 0;
-  pool.includeOrbitalCollector[idx] = isInterstellar ? 1 : 0;
-  pool.warpDistance[idx] = 12;
-  pool.warperRequired[idx] = 1;
-  pool.minVesselLoad[idx] = 100;
-  pool.vesselAutoReplenish[idx] = 0;
+  if (mode === "advancedMiner") {
+    pool.storageCount[idx] = 1;
+    pool.storeMaxCount[base5] = 10000;
+    pool.localModes[base5] = 1; // TransportMode.Supply
+    pool.maxChargePower[idx] = 0;
+    pool.outputStackSize[idx] = 0;
+    pool.droneRange[idx] = 0;
+    pool.minDroneLoad[idx] = 0;
+    pool.droneAutoReplenish[idx] = 0;
+    pool.vesselRange[idx] = 0;
+    pool.includeOrbitalCollector[idx] = 0;
+    pool.warpDistance[idx] = 0;
+    pool.warperRequired[idx] = 0;
+    pool.minVesselLoad[idx] = 0;
+    pool.vesselAutoReplenish[idx] = 0;
+    pool.miningSpeed[idx] = 100;
+  } else {
+    const isInterstellar = mode === "interstellar";
+    pool.storageCount[idx] = isInterstellar ? 5 : 4;
+    pool.maxChargePower[idx] = isInterstellar ? 60 : 12;
+    pool.outputStackSize[idx] = 0;
+    pool.droneRange[idx] = 180;
+    pool.minDroneLoad[idx] = 10;
+    pool.droneAutoReplenish[idx] = 0;
+    pool.vesselRange[idx] = 0;
+    pool.includeOrbitalCollector[idx] = isInterstellar ? 1 : 0;
+    pool.warpDistance[idx] = 12;
+    pool.warperRequired[idx] = 1;
+    pool.minVesselLoad[idx] = 100;
+    pool.vesselAutoReplenish[idx] = 0;
+    pool.miningSpeed[idx] = 0;
+  }
   store.sparseIndex[slot] = idx;
   return idx;
 }
@@ -1761,6 +1818,7 @@ function freeStationPoolEntry(store: FactoryStore, idx: number): void {
     pool.warperRequired[idx] = pool.warperRequired[last] ?? 1;
     pool.minVesselLoad[idx] = pool.minVesselLoad[last] ?? 100;
     pool.vesselAutoReplenish[idx] = pool.vesselAutoReplenish[last] ?? 0;
+    pool.miningSpeed[idx] = pool.miningSpeed[last] ?? 0;
     if (movedOwner >= 0) {
       store.sparseIndex[movedOwner] = idx;
     }
@@ -1790,11 +1848,15 @@ export function getPortPoolForKind(store: FactoryStore, kindCode: number): PortP
       return store.tankPool;
     case KIND_CODE.RayReceiver:
     case KIND_CODE.EnergyExchanger:
+    case KIND_CODE.MiningMachine:
+    case KIND_CODE.WaterPump:
+    case KIND_CODE.OilExtractor:
       return store.port4Pool;
     case KIND_CODE.Fractionator:
       return store.fractionatorPool;
     case KIND_CODE.PlanetaryLogisticsStation:
     case KIND_CODE.InterstellarLogisticsStation:
+    case KIND_CODE.AdvancedMiningMachine:
       return store.stationPool;
     default:
       return null;
@@ -1816,6 +1878,8 @@ export function getSlotPoolForKind(store: FactoryStore, kindCode: number): SlotP
     case KIND_CODE.ThermalPowerPlant:
     case KIND_CODE.ArtificialStar:
     case KIND_CODE.MiniFusionPowerPlant:
+    case KIND_CODE.EMRailEjector:
+    case KIND_CODE.VerticalLaunchingSilo:
       return store.productionPool;
     default:
       return null;
@@ -1856,6 +1920,9 @@ function updateSparseOwnerSlot(store: FactoryStore, slot: number): void {
       return;
     case KIND_CODE.RayReceiver:
     case KIND_CODE.EnergyExchanger:
+    case KIND_CODE.MiningMachine:
+    case KIND_CODE.WaterPump:
+    case KIND_CODE.OilExtractor:
       store.port4Pool.ownerSlot[sIdx] = slot;
       return;
     case KIND_CODE.Fractionator:
@@ -1863,6 +1930,7 @@ function updateSparseOwnerSlot(store: FactoryStore, slot: number): void {
       return;
     case KIND_CODE.PlanetaryLogisticsStation:
     case KIND_CODE.InterstellarLogisticsStation:
+    case KIND_CODE.AdvancedMiningMachine:
       store.stationPool.ownerSlot[sIdx] = slot;
       return;
     case KIND_CODE.AssemblingMachine:
@@ -1873,6 +1941,8 @@ function updateSparseOwnerSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.ThermalPowerPlant:
     case KIND_CODE.ArtificialStar:
     case KIND_CODE.MiniFusionPowerPlant:
+    case KIND_CODE.EMRailEjector:
+    case KIND_CODE.VerticalLaunchingSilo:
       store.productionPool.ownerSlot[sIdx] = slot;
       return;
   }
@@ -1913,6 +1983,9 @@ function freeSparseEntryForSlot(store: FactoryStore, slot: number): void {
       return;
     case KIND_CODE.RayReceiver:
     case KIND_CODE.EnergyExchanger:
+    case KIND_CODE.MiningMachine:
+    case KIND_CODE.WaterPump:
+    case KIND_CODE.OilExtractor:
       freePortPoolEntry(store, store.port4Pool, sIdx);
       return;
     case KIND_CODE.Fractionator:
@@ -1920,6 +1993,7 @@ function freeSparseEntryForSlot(store: FactoryStore, slot: number): void {
       return;
     case KIND_CODE.PlanetaryLogisticsStation:
     case KIND_CODE.InterstellarLogisticsStation:
+    case KIND_CODE.AdvancedMiningMachine:
       freeStationPoolEntry(store, sIdx);
       return;
     case KIND_CODE.AssemblingMachine:
@@ -1930,6 +2004,8 @@ function freeSparseEntryForSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.ThermalPowerPlant:
     case KIND_CODE.ArtificialStar:
     case KIND_CODE.MiniFusionPowerPlant:
+    case KIND_CODE.EMRailEjector:
+    case KIND_CODE.VerticalLaunchingSilo:
       freeSlotPoolEntry(store, store.productionPool, sIdx);
       return;
   }
@@ -2362,16 +2438,22 @@ export function addBuildingDirect(
       break;
     case KIND_CODE.RayReceiver:
     case KIND_CODE.EnergyExchanger:
+    case KIND_CODE.MiningMachine:
+    case KIND_CODE.WaterPump:
+    case KIND_CODE.OilExtractor:
       allocPortEntry(store.port4Pool, store, slot);
       break;
     case KIND_CODE.Fractionator:
       allocPortEntry(store.fractionatorPool, store, slot);
       break;
     case KIND_CODE.PlanetaryLogisticsStation:
-      allocStationEntry(store, slot, false);
+      allocStationEntry(store, slot, "planetary");
       break;
     case KIND_CODE.InterstellarLogisticsStation:
-      allocStationEntry(store, slot, true);
+      allocStationEntry(store, slot, "interstellar");
+      break;
+    case KIND_CODE.AdvancedMiningMachine:
+      allocStationEntry(store, slot, "advancedMiner");
       break;
     case KIND_CODE.AssemblingMachine:
     case KIND_CODE.Smelter:
@@ -2381,6 +2463,8 @@ export function addBuildingDirect(
     case KIND_CODE.ThermalPowerPlant:
     case KIND_CODE.ArtificialStar:
     case KIND_CODE.MiniFusionPowerPlant:
+    case KIND_CODE.EMRailEjector:
+    case KIND_CODE.VerticalLaunchingSilo:
       allocSlotEntry(store.productionPool, store, slot);
       break;
     default:
@@ -2572,12 +2656,18 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
 
   if (
     (kindCode === KIND_CODE.PlanetaryLogisticsStation ||
-      kindCode === KIND_CODE.InterstellarLogisticsStation) &&
+      kindCode === KIND_CODE.InterstellarLogisticsStation ||
+      kindCode === KIND_CODE.AdvancedMiningMachine) &&
     sIdx >= 0
   ) {
     const stp = store.stationPool;
     const storageCount =
-      stp.storageCount[sIdx] ?? (kindCode === KIND_CODE.InterstellarLogisticsStation ? 5 : 4);
+      stp.storageCount[sIdx] ??
+      (kindCode === KIND_CODE.InterstellarLogisticsStation
+        ? 5
+        : kindCode === KIND_CODE.AdvancedMiningMachine
+          ? 1
+          : 4);
     const base5 = sIdx * STATION_STORAGE_STRIDE;
     return {
       ...base,
@@ -2600,6 +2690,7 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
         warperRequired: stp.warperRequired[sIdx] ?? 1,
         minVesselLoad: stp.minVesselLoad[sIdx] ?? 100,
         vesselAutoReplenish: stp.vesselAutoReplenish[sIdx] ?? 0,
+        miningSpeed: stp.miningSpeed[sIdx] ?? 0,
       },
     };
   }
@@ -2720,15 +2811,24 @@ export function restoreBuildingSnapshotAtSlot(
       break;
     case KIND_CODE.RayReceiver:
     case KIND_CODE.EnergyExchanger:
+    case KIND_CODE.MiningMachine:
+    case KIND_CODE.WaterPump:
+    case KIND_CODE.OilExtractor:
       allocPortEntry(store.port4Pool, store, destSlot);
       break;
     case KIND_CODE.Fractionator:
       allocPortEntry(store.fractionatorPool, store, destSlot);
       break;
     case KIND_CODE.PlanetaryLogisticsStation:
-    case KIND_CODE.InterstellarLogisticsStation: {
-      const isInterstellar = snapshot.kindCode === KIND_CODE.InterstellarLogisticsStation;
-      const stIdx = allocStationEntry(store, destSlot, isInterstellar);
+    case KIND_CODE.InterstellarLogisticsStation:
+    case KIND_CODE.AdvancedMiningMachine: {
+      const mode =
+        snapshot.kindCode === KIND_CODE.InterstellarLogisticsStation
+          ? "interstellar"
+          : snapshot.kindCode === KIND_CODE.AdvancedMiningMachine
+            ? "advancedMiner"
+            : "planetary";
+      const stIdx = allocStationEntry(store, destSlot, mode);
       const ss = snapshot.stationSettings;
       if (ss !== undefined) {
         const stp = store.stationPool;
@@ -2750,6 +2850,7 @@ export function restoreBuildingSnapshotAtSlot(
         stp.warperRequired[stIdx] = ss.warperRequired;
         stp.minVesselLoad[stIdx] = ss.minVesselLoad;
         stp.vesselAutoReplenish[stIdx] = ss.vesselAutoReplenish;
+        stp.miningSpeed[stIdx] = ss.miningSpeed;
       }
       break;
     }
@@ -2761,6 +2862,8 @@ export function restoreBuildingSnapshotAtSlot(
     case KIND_CODE.ThermalPowerPlant:
     case KIND_CODE.ArtificialStar:
     case KIND_CODE.MiniFusionPowerPlant:
+    case KIND_CODE.EMRailEjector:
+    case KIND_CODE.VerticalLaunchingSilo:
       allocSlotEntry(store.productionPool, store, destSlot);
       break;
   }

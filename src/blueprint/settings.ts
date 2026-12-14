@@ -693,6 +693,82 @@ function importStationRecord(
 
   return slot;
 }
+
+function importAdvancedMinerRecord(
+  store: FactoryStore,
+  record: BlueprintBuilding,
+  position: Vector3,
+): number {
+  const params = requireSafeBuildingPosAndParams(record);
+  if (params.length > 0 && params.length < STATION_PARAMETER_COUNT) {
+    throw invalidBlueprint(
+      `Native advanced mining machine ${record.index}: expected 0 or >= ${STATION_PARAMETER_COUNT} parameters, got ${params.length}.`,
+    );
+  }
+  const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+  const { slot } = addBuildingDirect(store, {
+    itemId: record.itemId,
+    position,
+    yaw,
+  });
+  if (params.length === 0) {
+    return slot;
+  }
+
+  const stIdx = store.sparseIndex[slot] ?? -1;
+  const stp = store.stationPool;
+  const base5 = stIdx * STATION_STORAGE_STRIDE;
+
+  // Region 1: slot 0 storage config [0..5] (only applied when [0] > 0; native overwrites itemId from mined vein)
+  if ((params[0] ?? 0) > 0) {
+    const localLogic = params[1] ?? 1;
+    const maxCount = params[3] ?? 10000;
+    const keepMode = params[4] ?? 0;
+    const rawKeepInc = params[5] ?? 0;
+    if (
+      (localLogic !== 0 && localLogic !== 1) ||
+      maxCount < 0 ||
+      maxCount > 10000 ||
+      keepMode < 0 ||
+      keepMode > 3 ||
+      rawKeepInc < 0 ||
+      rawKeepInc > 4 * STATION_PROLIF_PARAM_SCALE
+    ) {
+      throw invalidBlueprint(
+        `Native advanced mining machine ${record.index}: invalid storage configuration.`,
+      );
+    }
+    stp.localModes[base5] = localLogic;
+    stp.storeMaxCount[base5] = maxCount;
+    stp.storeSandboxMode[base5] = keepMode;
+    stp.storeSandboxProliferator[base5] =
+      keepMode === 1 || keepMode === 2 ? Math.fround(rawKeepInc / STATION_PROLIF_PARAM_SCALE) : 0;
+  }
+
+  // Region 3: runtime miner settings [320, 328, 329] (applied when [320] > 0)
+  const sOff = STATION_SETTINGS_PARAM_OFFSET;
+  if ((params[sOff] ?? 0) > 0) {
+    const pilerCount = params[sOff + 8] ?? 0;
+    if (pilerCount < 0 || pilerCount > 4) {
+      throw invalidBlueprint(
+        `Native advanced mining machine ${record.index}: invalid outputStackSize ${pilerCount}.`,
+      );
+    }
+    stp.outputStackSize[stIdx] = pilerCount;
+
+    const rawSpeed = params[sOff + 9] ?? 0;
+    if (rawSpeed > 0) {
+      if (rawSpeed < 10000 || rawSpeed > 30000) {
+        throw invalidBlueprint(
+          `Native advanced mining machine ${record.index}: invalid mining speed parameter ${rawSpeed}.`,
+        );
+      }
+      stp.miningSpeed[stIdx] = Math.round(rawSpeed / 100);
+    }
+  }
+
+  return slot;
+}
 export function importBuildingFromRecord(store: FactoryStore, record: BlueprintBuilding): number {
   const rawItemId = record.itemId;
   const rawModelIndex = record.modelIndex;
@@ -818,6 +894,12 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
     case ItemId.InterstellarLogisticsStation:
       return importStationRecord(store, record, KIND_CODE.InterstellarLogisticsStation, position);
 
+    case ItemId.AdvancedMiningMachine:
+      return importAdvancedMinerRecord(store, record, position);
+
+    case ItemId.MiningMachine:
+    case ItemId.WaterPump:
+    case ItemId.OilExtractor:
     case ItemId.TeslaTower:
     case ItemId.WirelessPowerTower:
     case ItemId.SatelliteSubstation:
@@ -874,12 +956,18 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
       return slot;
     }
 
-    case ItemId.ArtificialStar: {
+    case ItemId.ArtificialStar:
+    case ItemId.VerticalLaunchingSilo: {
       const params = requireSafeBuildingPosAndParams(record);
+      if (params.length > 1) {
+        throw invalidBlueprint(
+          `Native building ${record.index}: expected at most 1 parameter, got ${params.length}.`,
+        );
+      }
       const p0 = params.length > 0 ? (params[0] ?? 0) : 0;
       if (p0 !== 0 && p0 !== 1) {
         throw invalidBlueprint(
-          `Native artificial star ${record.index}: invalid sandbox boost parameter ${p0}.`,
+          `Native building ${record.index}: invalid sandbox boost parameter ${p0}.`,
         );
       }
       const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
@@ -887,6 +975,36 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
       if (p0 === 1) {
         store.flags[slot] = (store.flags[slot] ?? 0) | BUILDING_FLAGS.SANDBOX_BOOST;
       }
+      return slot;
+    }
+
+    case ItemId.EMRailEjector: {
+      const params = requireSafeBuildingPosAndParams(record);
+      if (params.length > 3) {
+        throw invalidBlueprint(
+          `Native EM-Rail Ejector ${record.index}: expected at most 3 parameters, got ${params.length}.`,
+        );
+      }
+      const orbitId = params.length > 0 ? (params[0] ?? 0) : 0;
+      const boost = params.length > 1 ? (params[1] ?? 0) : 0;
+      const autoOrbit = params.length > 2 ? (params[2] ?? 0) : 0;
+      if (
+        !Number.isInteger(orbitId) ||
+        orbitId < 0 ||
+        orbitId > 20 ||
+        (boost !== 0 && boost !== 1) ||
+        (autoOrbit !== 0 && autoOrbit !== 1)
+      ) {
+        throw invalidBlueprint(
+          `Native EM-Rail Ejector ${record.index}: invalid parameters [${orbitId}, ${boost}, ${autoOrbit}].`,
+        );
+      }
+      const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+      const { slot } = addBuildingDirect(store, { itemId: rawItemId, position, yaw });
+      let flags = orbitId << BUILDING_FLAGS.EJECTOR_ORBIT_SHIFT;
+      if (boost === 1) flags |= BUILDING_FLAGS.SANDBOX_BOOST;
+      if (autoOrbit === 1) flags |= BUILDING_FLAGS.AUTO_ORBIT;
+      store.flags[slot] = flags;
       return slot;
     }
 
@@ -1289,10 +1407,55 @@ export function exportBuildingToRecord(
       break;
     }
 
-    case KIND_CODE.ArtificialStar: {
+    case KIND_CODE.ArtificialStar:
+    case KIND_CODE.VerticalLaunchingSilo: {
       const flags = store.flags[slot] ?? 0;
       const boost = (flags & BUILDING_FLAGS.SANDBOX_BOOST) !== 0;
       parameters = Int32Array.of(boost ? 1 : 0);
+      break;
+    }
+
+    case KIND_CODE.EMRailEjector: {
+      const flags = store.flags[slot] ?? 0;
+      const orbitId = (flags >>> BUILDING_FLAGS.EJECTOR_ORBIT_SHIFT) & 0x1f;
+      const boost = (flags & BUILDING_FLAGS.SANDBOX_BOOST) !== 0;
+      const autoOrbit = (flags & BUILDING_FLAGS.AUTO_ORBIT) !== 0;
+      parameters = Int32Array.of(orbitId, boost ? 1 : 0, autoOrbit ? 1 : 0);
+      break;
+    }
+
+    case KIND_CODE.AdvancedMiningMachine: {
+      const stp = store.stationPool;
+      const p = new Int32Array(STATION_PARAMETER_COUNT);
+      if (sIdx >= 0) {
+        const base5 = sIdx * STATION_STORAGE_STRIDE;
+        // Write a positive sentinel itemId so native DSP applies storage settings onto any mined vein.
+        p[0] = ItemId.IronOre;
+        p[1] = stp.localModes[base5] ?? 1;
+        p[2] = 0;
+        p[3] = stp.storeMaxCount[base5] ?? 10000;
+        p[4] = stp.storeSandboxMode[base5] ?? 0;
+        p[5] = Math.round((stp.storeSandboxProliferator[base5] ?? 0) * STATION_PROLIF_PARAM_SCALE);
+
+        const base12 = sIdx * STATION_PORT_STRIDE;
+        for (let m = 0; m < 9; m += 1) {
+          const pOff = STATION_PORT_PARAM_OFFSET + m * 4;
+          const dir = stp.portDirs[base12 + m] ?? PORT_DIR.None;
+          if (dir === PORT_DIR.Output) {
+            p[pOff] = 1; // Native IODir.Output
+            p[pOff + 1] = 1; // Storage slot 0 (1-indexed)
+          } else if (dir === PORT_DIR.Input) {
+            p[pOff] = 2; // Native IODir.Input
+            p[pOff + 1] = 0;
+          }
+        }
+
+        const sOff = STATION_SETTINGS_PARAM_OFFSET;
+        p[sOff] = BUILDING_SPECS[ItemId.AdvancedMiningMachine].workEnergyPerTick;
+        p[sOff + 8] = stp.outputStackSize[sIdx] ?? 0;
+        p[sOff + 9] = (stp.miningSpeed[sIdx] ?? 100) * 100;
+      }
+      parameters = p;
       break;
     }
 

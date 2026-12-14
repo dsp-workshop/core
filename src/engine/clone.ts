@@ -312,6 +312,7 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
       warperRequired: new Uint8Array(cap),
       minVesselLoad: new Uint8Array(cap),
       vesselAutoReplenish: new Uint8Array(cap),
+      miningSpeed: new Uint16Array(cap),
     };
     const dstp = dst.stationPool;
     dstp.storageCount.set(sstp.storageCount.subarray(0, sstp.count));
@@ -337,6 +338,7 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
     dstp.warperRequired.set(sstp.warperRequired.subarray(0, sstp.count));
     dstp.minVesselLoad.set(sstp.minVesselLoad.subarray(0, sstp.count));
     dstp.vesselAutoReplenish.set(sstp.vesselAutoReplenish.subarray(0, sstp.count));
+    dstp.miningSpeed.set(sstp.miningSpeed.subarray(0, sstp.count));
   }
 
   const smp = source.monitorPool;

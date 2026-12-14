@@ -12,6 +12,7 @@ import {
   EDGE_KIND,
   type FactoryStore,
   isValidSignalIconId,
+  KIND_CODE,
 } from "../engine/factory-store.js";
 import type { FactoryViewBinding } from "../engine/view.js";
 import {
@@ -50,6 +51,7 @@ const INT16_MAX = 32767;
 const MAX_DATETIME_TICKS = 3_155_378_975_999_999_999n;
 const BELT_CONNECTION_MAX_DIST_SQ = Math.fround(5.3);
 const PORT_CONNECTION_MAX_DIST_SQ = Math.fround(16);
+const OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ = Math.fround(28);
 const SORTER_BELT_MAX_DIST_SQ = Math.fround(5);
 const SORTER_SLOT_COINCIDENCE_MAX_DIST_SQ = Math.fround(1e-8);
 const STACK_POS_TOLERANCE_SQ = Math.fround(1e-8);
@@ -129,8 +131,13 @@ function validateShiftedGeometry(store: FactoryStore, records: readonly Blueprin
       }
       case EDGE_KIND.BeltToPort:
       case EDGE_KIND.PortToBelt: {
+        const portSlot = kind === EDGE_KIND.BeltToPort ? toSlot : fromSlot;
+        const maxDistSq =
+          (store.kind[portSlot] ?? 0) === KIND_CODE.OilExtractor
+            ? OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ
+            : PORT_CONNECTION_MAX_DIST_SQ;
         const distSq = vec3DistanceSq(toWorld(recordPos(fromRec)), toWorld(recordPos(toRec)));
-        if (distSq > PORT_CONNECTION_MAX_DIST_SQ) {
+        if (distSq > maxDistSq) {
           throw invalidBlueprint(
             `Shifted blueprint connection (${fromRec.index} -> ${toRec.index}) exceeds native port distance.`,
           );

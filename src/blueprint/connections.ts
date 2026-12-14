@@ -25,9 +25,16 @@ import { invalidBlueprint } from "./settings.js";
 
 const BELT_CONNECTION_MAX_DIST_SQ = Math.fround(5.3);
 const PORT_CONNECTION_MAX_DIST_SQ = Math.fround(16);
+const OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ = Math.fround(28);
 const SORTER_BELT_MAX_DIST_SQ = Math.fround(5);
 const STACK_POS_TOLERANCE_SQ = Math.fround(1e-8);
 const STACK_YAW_TOLERANCE_DEG = Math.fround(1e-4);
+
+function getPortConnectionMaxDistSq(kindCode: number): number {
+  return kindCode === KIND_CODE.OilExtractor
+    ? OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ
+    : PORT_CONNECTION_MAX_DIST_SQ;
+}
 
 interface RawNativeEdge {
   readonly fromIdx: number;
@@ -298,7 +305,7 @@ function applyNonStackEdge(
       toWorld(readSlotPos(store, fromSlot)),
       toWorld(readSlotPos(store, toSlot)),
     );
-    if (distSq > PORT_CONNECTION_MAX_DIST_SQ) {
+    if (distSq > getPortConnectionMaxDistSq(fromKind)) {
       throw invalidBlueprint(
         `Port-to-belt connection (${edge.fromIdx} -> ${edge.toIdx}) exceeds native distance.`,
       );
@@ -326,7 +333,7 @@ function applyNonStackEdge(
       toWorld(readSlotPos(store, fromSlot)),
       toWorld(readSlotPos(store, toSlot)),
     );
-    if (distSq > PORT_CONNECTION_MAX_DIST_SQ) {
+    if (distSq > getPortConnectionMaxDistSq(toKind)) {
       throw invalidBlueprint(
         `Belt-to-port connection (${edge.fromIdx} -> ${edge.toIdx}) exceeds native distance.`,
       );

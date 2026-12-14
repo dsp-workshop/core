@@ -146,8 +146,8 @@ describe("generated catalog", () => {
     expect(MONITOR_SANDBOX_MODE.Disabled).toBe(0);
   });
 
-  it("includes exactly 29 building kinds and 41 building specs while excluding 3007 and 3009", () => {
-    expect(Object.keys(BUILDING_SPECS)).toHaveLength(41);
+  it("includes exactly 35 building kinds and 47 building specs while excluding 3007 and 3009", () => {
+    expect(Object.keys(BUILDING_SPECS)).toHaveLength(47);
 
     const beltId: ConveyorBeltItemId = ItemId.ConveyorBeltMkI;
     const sorterId: SorterItemId = ItemId.SorterMkI;
@@ -167,7 +167,7 @@ describe("generated catalog", () => {
 
     const allBuildings = Object.values(BUILDING_SPECS);
     const allKinds: ReadonlySet<BuildingKind> = new Set(allBuildings.map((b) => b.kind));
-    expect(allKinds.size).toBe(29);
+    expect(allKinds.size).toBe(35);
     expect(allBuildings.filter((b) => b.kind === "ConveyorBelt")).toHaveLength(3);
     expect(allBuildings.filter((b) => b.kind === "Sorter")).toHaveLength(4);
     expect(allBuildings.filter((b) => b.kind === "AssemblingMachine")).toHaveLength(4);
@@ -200,6 +200,14 @@ describe("generated catalog", () => {
     expect(BUILDING_SPECS[ItemId.MiniFusionPowerPlant].slotPoses).toHaveLength(5);
     expect(BUILDING_SPECS[ItemId.GeothermalPowerStation].isPowerNode).toBe(true);
     expect(BUILDING_SPECS[ItemId.GeothermalPowerStation].powerCoverRadius).toBe(0);
+    expect(BUILDING_SPECS[ItemId.MiningMachine].portPoses).toHaveLength(1);
+    expect(BUILDING_SPECS[ItemId.WaterPump].portPoses).toHaveLength(1);
+    expect(BUILDING_SPECS[ItemId.WaterPump].waterPoints).toHaveLength(4);
+    expect(BUILDING_SPECS[ItemId.OilExtractor].portPoses).toHaveLength(1);
+    expect(BUILDING_SPECS[ItemId.AdvancedMiningMachine].portPoses).toHaveLength(9);
+    expect(BUILDING_SPECS[ItemId.EMRailEjector].slotPoses).toHaveLength(4);
+    expect(BUILDING_SPECS[ItemId.VerticalLaunchingSilo].slotPoses).toHaveLength(3);
+    expect(BUILDING_SPECS[ItemId.TeslaTower].buildColliderExt.x).toBeGreaterThan(0);
   });
 
   it("defines splitter model port variants from real alternateModels for models 38, 39, and 40", () => {

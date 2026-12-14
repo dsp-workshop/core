@@ -27,15 +27,24 @@ import {
   transformScalarYaw,
 } from "../engine/merge.js";
 import { type FactoryViewBinding, requireFactoryViewBinding } from "../engine/view.js";
-import { BUILDING_SPECS, type BuildingItemId, LAYER_METRES } from "../generated/catalog.js";
+import {
+  BUILDING_SPECS,
+  type BuildingItemId,
+  LAYER_METRES,
+  SPLITTER_MODEL_PORTS,
+  type SplitterModelIndex,
+} from "../generated/catalog.js";
 import {
   GRID_METRES,
   type Quaternion,
+  toGrid,
   toMetres,
+  transformVec3ByQuat,
   type Vector3,
   vec3DistanceSq,
   vec3LengthSq,
   vec3Sub,
+  yawQuaternion,
 } from "../math/vec3.js";
 import {
   type BeltRecord,
@@ -81,10 +90,16 @@ const GROUND_HEIGHT_EPS = 0.01;
 const SORTER_BELT_MAX_DIST_SQ = 5;
 const SORTER_SLOT_COINCIDE_SQ = 1e-4;
 const PLS_PLS_MIN_DIST_SQ = 225; // 15.0 m squared
+const ADVANCED_MINER_PLS_MIN_DIST_SQ = 625; // 25.0 m squared
 const ILS_MIN_DIST_SQ = 841; // 29.0 m squared
 const POWER_NODE_MIN_DIST_SQ = 12.25; // 3.5 m squared
 const WIND_MIN_DIST_SQ = 110.25; // 10.5 m squared
 const GEOTHERMAL_MIN_DIST_SQ = 144; // 12.0 m squared
+const EJECTOR_MIN_DIST_SQ = 112.36001; // 10.6 m squared (native literal)
+const EJECTOR_BLOCK_MIN_TOP_HEIGHT_M = 4.9;
+const EJECTOR_BLOCK_BASE_RADIUS_M = 7.2;
+const EJECTOR_BLOCK_ADVANCED_MINER_RADIUS_M = 14.6;
+const ADVANCED_MINER_BLOCK_OFFSET_LOCAL: Vector3 = { x: 0, y: 0, z: -10 };
 
 interface SpacingEntry {
   readonly id: number;
@@ -93,6 +108,16 @@ interface SpacingEntry {
   readonly y: number;
   readonly z: number;
   readonly scaleX: number;
+}
+
+interface EjectorBlockerEntry {
+  readonly id: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly scaleX: number;
+  readonly radius: number;
+  readonly radiusSq: number;
 }
 
 interface SpacingRuleGroup {
@@ -104,23 +129,36 @@ interface SpacingRuleGroup {
   ): { readonly code: DiagnosticCode; readonly minDistSq: number } | null;
 }
 
+const EJECTOR_SPACING_GROUP_INDEX = 2;
+
 const SPACING_RULE_GROUPS: readonly SpacingRuleGroup[] = [
   {
     maxRadiusMetres: 29,
     matches(kindCode: number): boolean {
       return (
         kindCode === KIND_CODE.PlanetaryLogisticsStation ||
-        kindCode === KIND_CODE.InterstellarLogisticsStation
+        kindCode === KIND_CODE.InterstellarLogisticsStation ||
+        kindCode === KIND_CODE.AdvancedMiningMachine
       );
     },
     evaluatePair(kindA: number, kindB: number) {
+      const aMiner = kindA === KIND_CODE.AdvancedMiningMachine;
+      const bMiner = kindB === KIND_CODE.AdvancedMiningMachine;
+      if (aMiner && bMiner) {
+        return null;
+      }
+      const hasIls =
+        kindA === KIND_CODE.InterstellarLogisticsStation ||
+        kindB === KIND_CODE.InterstellarLogisticsStation;
+      if (aMiner || bMiner) {
+        return {
+          code: DiagnosticCode.ADVANCED_MINER_TOO_CLOSE,
+          minDistSq: hasIls ? ILS_MIN_DIST_SQ : ADVANCED_MINER_PLS_MIN_DIST_SQ,
+        };
+      }
       return {
         code: DiagnosticCode.STATION_TOO_CLOSE,
-        minDistSq:
-          kindA === KIND_CODE.InterstellarLogisticsStation ||
-          kindB === KIND_CODE.InterstellarLogisticsStation
-            ? ILS_MIN_DIST_SQ
-            : PLS_PLS_MIN_DIST_SQ,
+        minDistSq: hasIls ? ILS_MIN_DIST_SQ : PLS_PLS_MIN_DIST_SQ,
       };
     },
   },
@@ -143,7 +181,139 @@ const SPACING_RULE_GROUPS: readonly SpacingRuleGroup[] = [
       return { code: DiagnosticCode.POWER_TOO_CLOSE, minDistSq: POWER_NODE_MIN_DIST_SQ };
     },
   },
+  {
+    maxRadiusMetres: 10.61,
+    matches(kindCode: number): boolean {
+      return kindCode === KIND_CODE.EMRailEjector;
+    },
+    evaluatePair() {
+      return { code: DiagnosticCode.EJECTOR_TOO_CLOSE, minDistSq: EJECTOR_MIN_DIST_SQ };
+    },
+  },
 ];
+
+function getBuildingCullingHeight(itemId: number, kindCode: number, variant: number): number {
+  if (kindCode === KIND_CODE.Splitter) {
+    const modelSpec = SPLITTER_MODEL_PORTS[(38 + variant) as SplitterModelIndex];
+    if (modelSpec !== undefined) {
+      return modelSpec.cullingHeight;
+    }
+  }
+  return BUILDING_SPECS[itemId as BuildingItemId]?.cullingHeight ?? 0;
+}
+
+function createEjectorBlockerEntry(
+  id: number,
+  itemId: number,
+  kindCode: number,
+  variant: number,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+  latCtx: LatitudeEvaluationContext,
+): EjectorBlockerEntry | null {
+  if (kindCode === KIND_CODE.Sorter || kindCode === KIND_CODE.EMRailEjector) {
+    return null;
+  }
+  const topHeightM = z * LAYER_METRES + getBuildingCullingHeight(itemId, kindCode, variant);
+  if (topHeightM <= EJECTOR_BLOCK_MIN_TOP_HEIGHT_M) {
+    return null;
+  }
+  if (kindCode === KIND_CODE.AdvancedMiningMachine) {
+    const offsetGrid = toGrid(
+      transformVec3ByQuat(ADVANCED_MINER_BLOCK_OFFSET_LOCAL, yawQuaternion(yaw)),
+    );
+    const cx = x + offsetGrid.x;
+    const cy = y + offsetGrid.y;
+    const cz = z + offsetGrid.z;
+    const radius = EJECTOR_BLOCK_ADVANCED_MINER_RADIUS_M;
+    return {
+      id,
+      x: cx,
+      y: cy,
+      z: cz,
+      scaleX: latCtx.active ? latCtx.scaleXAtY(cy) : 1,
+      radius,
+      radiusSq: radius * radius,
+    };
+  }
+  const ext = BUILDING_SPECS[itemId as BuildingItemId]?.buildColliderExt;
+  const radius = EJECTOR_BLOCK_BASE_RADIUS_M + (ext !== undefined ? Math.hypot(ext.x, ext.z) : 0);
+  return {
+    id,
+    x,
+    y,
+    z,
+    scaleX: latCtx.active ? latCtx.scaleXAtY(y) : 1,
+    radius,
+    radiusSq: radius * radius,
+  };
+}
+
+function buildBlockerGrid(
+  entries: readonly EjectorBlockerEntry[],
+  cellGrids: number,
+): Map<string, number[]> {
+  const grid = new Map<string, number[]>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const e = entries[i]!;
+    const key = packSpacingCell(Math.floor(e.x / cellGrids), Math.floor(e.y / cellGrids));
+    let bucket = grid.get(key);
+    if (bucket === undefined) {
+      bucket = [];
+      grid.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+  return grid;
+}
+
+function runEjectorBlockedDiagnostics(
+  ejectors: readonly SpacingEntry[],
+  blockers: readonly EjectorBlockerEntry[],
+  latActive: boolean,
+  onBlocked: (ejectorId: number, blockerId: number) => void,
+): void {
+  if (ejectors.length === 0 || blockers.length === 0) return;
+  let maxRadiusMetres = 0;
+  let minBlockerScaleX = 1;
+  for (let i = 0; i < blockers.length; i += 1) {
+    const b = blockers[i]!;
+    if (b.radius > maxRadiusMetres) maxRadiusMetres = b.radius;
+    if (latActive && b.scaleX < minBlockerScaleX) minBlockerScaleX = b.scaleX;
+  }
+  const maxRadiusGrids = maxRadiusMetres / GRID_METRES;
+  const cellGrids = Math.max(4, Math.ceil(maxRadiusGrids) + 1);
+  const blockerGrid = buildBlockerGrid(blockers, cellGrids);
+
+  for (let i = 0; i < ejectors.length; i += 1) {
+    const e = ejectors[i]!;
+    const minScale = latActive ? Math.min(e.scaleX, minBlockerScaleX) : 1;
+    const reachX = latActive ? maxRadiusGrids / Math.max(0.04, minScale) : maxRadiusGrids;
+    const minCx = Math.floor((e.x - reachX) / cellGrids);
+    const maxCx = Math.floor((e.x + reachX) / cellGrids);
+    const minCy = Math.floor((e.y - maxRadiusGrids) / cellGrids);
+    const maxCy = Math.floor((e.y + maxRadiusGrids) / cellGrids);
+
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const bucket = blockerGrid.get(packSpacingCell(cx, cy));
+        if (bucket === undefined) continue;
+        for (let k = 0; k < bucket.length; k += 1) {
+          const b = blockers[bucket[k]!]!;
+          const scaleX = latActive ? Math.min(e.scaleX, b.scaleX) : 1;
+          const dx = (e.x - b.x) * GRID_METRES * scaleX;
+          const dy = (e.y - b.y) * GRID_METRES;
+          const dz = (e.z - b.z) * LAYER_METRES;
+          if (dx * dx + dy * dy + dz * dz < b.radiusSq) {
+            onBlocked(e.id, b.id);
+          }
+        }
+      }
+    }
+  }
+}
 
 function packSpacingCell(cx: number, cy: number): string {
   return `${cx},${cy}`;
@@ -846,7 +1016,7 @@ function runSingleViewDiagnostics(
     }
   }
 
-  // 5. Pairwise spacing rules (STATION_TOO_CLOSE, POWER_TOO_CLOSE, WIND_TOO_CLOSE, GEOTHERMAL_TOO_CLOSE)
+  // 5. Pairwise spacing rules (STATION_TOO_CLOSE, ADVANCED_MINER_TOO_CLOSE, POWER_TOO_CLOSE, WIND_TOO_CLOSE, GEOTHERMAL_TOO_CLOSE, EJECTOR_TOO_CLOSE)
   for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
     runSelfSpacingDiagnostics(
       SPACING_RULE_GROUPS[g]!,
@@ -854,6 +1024,35 @@ function runSingleViewDiagnostics(
       latCtx.active,
       diagnostics,
     );
+  }
+
+  // 5b. EJECTOR_BLOCKED (only collected when at least one EM-Rail Ejector is present)
+  const selfEjectors = spacingBuckets[EJECTOR_SPACING_GROUP_INDEX]!;
+  if (selfEjectors.length > 0) {
+    const blockers: EjectorBlockerEntry[] = [];
+    for (let i = 0; i < slots.length; i += 1) {
+      const slot = slots[i]!;
+      const blocker = createEjectorBlockerEntry(
+        store.buildingId[slot] ?? 0,
+        store.itemId[slot] ?? 0,
+        store.kind[slot] ?? 0,
+        store.variant[slot] ?? 0,
+        store.posX[slot] ?? 0,
+        store.posY[slot] ?? 0,
+        store.posZ[slot] ?? 0,
+        store.yaw[slot] ?? 0,
+        latCtx,
+      );
+      if (blocker !== null) {
+        blockers.push(blocker);
+      }
+    }
+    runEjectorBlockedDiagnostics(selfEjectors, blockers, latCtx.active, (ejectorId, blockerId) => {
+      pushDiag(diagnostics, DiagnosticCode.EJECTOR_BLOCKED, [
+        buildingRef(ejectorId),
+        buildingRef(blockerId),
+      ]);
+    });
   }
 
   // 6. BELT_OVERLAP
@@ -1133,7 +1332,8 @@ export function diagnoseMerge(
     if (
       d.code === DiagnosticCode.OUT_OF_HEIGHT ||
       d.code === DiagnosticCode.NEED_GROUND ||
-      d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS
+      d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS ||
+      (zShift !== 0 && d.code === DiagnosticCode.EJECTOR_BLOCKED)
     ) {
       continue;
     }
@@ -1670,7 +1870,7 @@ export function diagnoseMerge(
     }
   }
 
-  // 4. Cross-factory pairwise spacing rules (source vs target)
+  // 4. Cross-factory pairwise spacing rules (source vs target) & EJECTOR_BLOCKED
   const srcSpacingBuckets: SpacingEntry[][] = SPACING_RULE_GROUPS.map(() => []);
   let hasAnySrcSpacing = false;
   for (let i = 0; i < srcItems.length; i += 1) {
@@ -1690,16 +1890,35 @@ export function diagnoseMerge(
       }
     }
   }
-  if (hasAnySrcSpacing) {
+  const srcEjectors = srcSpacingBuckets[EJECTOR_SPACING_GROUP_INDEX]!;
+  const targetSlots = targetBinding.collectSlots();
+  const tgtEjectors: SpacingEntry[] = [];
+  if (hasAnySrcSpacing || targetSlots.length > 0) {
     const tgtSpacingBuckets: SpacingEntry[][] = SPACING_RULE_GROUPS.map(() => []);
-    const targetSlots = targetBinding.collectSlots();
     for (let ti = 0; ti < targetSlots.length; ti += 1) {
       const tSlot = targetSlots[ti]!;
       const tKind = targetStore.kind[tSlot] ?? 0;
       const tItemId = targetStore.itemId[tSlot] ?? 0;
       let tScaleX: number | undefined;
+      if (tKind === KIND_CODE.EMRailEjector) {
+        tScaleX = getSlotScaleX(targetStore, tSlot, latCtx);
+        const entry: SpacingEntry = {
+          id: targetStore.buildingId[tSlot] ?? 0,
+          kindCode: tKind,
+          x: targetStore.posX[tSlot] ?? 0,
+          y: targetStore.posY[tSlot] ?? 0,
+          z: targetStore.posZ[tSlot] ?? 0,
+          scaleX: tScaleX,
+        };
+        tgtEjectors.push(entry);
+        if (srcEjectors.length > 0) {
+          tgtSpacingBuckets[EJECTOR_SPACING_GROUP_INDEX]!.push(entry);
+        }
+        continue;
+      }
+      if (!hasAnySrcSpacing) continue;
       for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
-        if (srcSpacingBuckets[g]!.length === 0) continue;
+        if (g === EJECTOR_SPACING_GROUP_INDEX || srcSpacingBuckets[g]!.length === 0) continue;
         if (SPACING_RULE_GROUPS[g]!.matches(tKind, tItemId)) {
           if (tScaleX === undefined) {
             tScaleX = getSlotScaleX(targetStore, tSlot, latCtx);
@@ -1715,15 +1934,102 @@ export function diagnoseMerge(
         }
       }
     }
-    for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
-      runCrossSpacingDiagnostics(
-        SPACING_RULE_GROUPS[g]!,
-        srcSpacingBuckets[g]!,
-        tgtSpacingBuckets[g]!,
+    if (hasAnySrcSpacing) {
+      for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
+        runCrossSpacingDiagnostics(
+          SPACING_RULE_GROUPS[g]!,
+          srcSpacingBuckets[g]!,
+          tgtSpacingBuckets[g]!,
+          latCtx.active,
+          out,
+        );
+      }
+    }
+  }
+
+  // 4b. EJECTOR_BLOCKED (source-vs-source if z shifted, source ejector vs target blocker, source blocker vs target ejector)
+  if ((zShift !== 0 && srcEjectors.length > 0) || tgtEjectors.length > 0) {
+    const srcBlockers: EjectorBlockerEntry[] = [];
+    for (let i = 0; i < srcItems.length; i += 1) {
+      const si = srcItems[i]!;
+      const blocker = createEjectorBlockerEntry(
+        si.srcId,
+        si.itemId,
+        si.kindCode,
+        si.variant,
+        si.pos.x,
+        si.pos.y,
+        si.pos.z,
+        si.yaw,
+        latCtx,
+      );
+      if (blocker !== null) {
+        srcBlockers.push(blocker);
+      }
+    }
+    if (zShift !== 0 && srcEjectors.length > 0) {
+      runEjectorBlockedDiagnostics(
+        srcEjectors,
+        srcBlockers,
         latCtx.active,
-        out,
+        (ejectorId, blockerId) => {
+          pushMergeDiag(
+            out,
+            DiagnosticCode.EJECTOR_BLOCKED,
+            [buildingRef(ejectorId), buildingRef(blockerId)],
+            [],
+          );
+        },
       );
     }
+    if (tgtEjectors.length > 0) {
+      runEjectorBlockedDiagnostics(
+        tgtEjectors,
+        srcBlockers,
+        latCtx.active,
+        (ejectorId, blockerId) => {
+          pushMergeDiag(
+            out,
+            DiagnosticCode.EJECTOR_BLOCKED,
+            [buildingRef(blockerId)],
+            [buildingRef(ejectorId)],
+          );
+        },
+      );
+    }
+  }
+  if (srcEjectors.length > 0 && targetSlots.length > 0) {
+    const tgtBlockers: EjectorBlockerEntry[] = [];
+    for (let ti = 0; ti < targetSlots.length; ti += 1) {
+      const tSlot = targetSlots[ti]!;
+      const blocker = createEjectorBlockerEntry(
+        targetStore.buildingId[tSlot] ?? 0,
+        targetStore.itemId[tSlot] ?? 0,
+        targetStore.kind[tSlot] ?? 0,
+        targetStore.variant[tSlot] ?? 0,
+        targetStore.posX[tSlot] ?? 0,
+        targetStore.posY[tSlot] ?? 0,
+        targetStore.posZ[tSlot] ?? 0,
+        targetStore.yaw[tSlot] ?? 0,
+        latCtx,
+      );
+      if (blocker !== null) {
+        tgtBlockers.push(blocker);
+      }
+    }
+    runEjectorBlockedDiagnostics(
+      srcEjectors,
+      tgtBlockers,
+      latCtx.active,
+      (ejectorId, blockerId) => {
+        pushMergeDiag(
+          out,
+          DiagnosticCode.EJECTOR_BLOCKED,
+          [buildingRef(ejectorId)],
+          [buildingRef(blockerId)],
+        );
+      },
+    );
   }
 
   // 5. Unified BELT_OVERLAP (BVH-localized target candidates + transformed source, skipping target-target)

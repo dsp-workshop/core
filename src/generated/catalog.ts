@@ -117,8 +117,10 @@ export interface BuildingSpec {
   readonly stationDronePos: Vec3;
   readonly stationShipPos: Vec3;
   readonly colliders: readonly ColliderSpec[];
+  readonly buildColliderExt: Vec3;
   readonly buildColliders: readonly ColliderSpec[];
   readonly landPoints: readonly Vec3[];
+  readonly waterPoints: readonly Vec3[];
   readonly cullingHeight: number;
   readonly inserterStackSize: number;
   readonly beltSpeed: number;
@@ -205,7 +207,13 @@ export type BuildingKind =
   | "DepotMkII"
   | "StorageTank"
   | "PlanetaryLogisticsStation"
-  | "InterstellarLogisticsStation";
+  | "InterstellarLogisticsStation"
+  | "MiningMachine"
+  | "WaterPump"
+  | "OilExtractor"
+  | "AdvancedMiningMachine"
+  | "EMRailEjector"
+  | "VerticalLaunchingSilo";
 
 export const ItemId = freezeDeep({
   Water: 1000,
@@ -439,16 +447,22 @@ export type BuildingItemId =
   | typeof ItemId.MiniFusionPowerPlant
   | typeof ItemId.SatelliteSubstation
   | typeof ItemId.GeothermalPowerStation
+  | typeof ItemId.MiningMachine
   | typeof ItemId.ArcSmelter
   | typeof ItemId.AssemblingMachineMkI
   | typeof ItemId.AssemblingMachineMkII
   | typeof ItemId.AssemblingMachineMkIII
+  | typeof ItemId.WaterPump
+  | typeof ItemId.OilExtractor
   | typeof ItemId.OilRefinery
   | typeof ItemId.ChemicalPlant
   | typeof ItemId.MiniatureParticleCollider
+  | typeof ItemId.EMRailEjector
+  | typeof ItemId.VerticalLaunchingSilo
   | typeof ItemId.SprayCoater
   | typeof ItemId.Fractionator
   | typeof ItemId.PlaneSmelter
+  | typeof ItemId.AdvancedMiningMachine
   | typeof ItemId.QuantumChemicalPlant
   | typeof ItemId.ReComposingAssembler
   | typeof ItemId.NegentropySmelter
@@ -4824,6 +4838,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.2800000011920929, y: 0.15000000596046448, z: 0.2800000011920929 },
     buildColliders: [
       {
         idType: 587202560,
@@ -4835,6 +4850,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [],
+    waterPoints: [],
     cullingHeight: 0,
     inserterStackSize: 0,
     beltSpeed: 1,
@@ -4891,6 +4907,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.2800000011920929, y: 0.15000000596046448, z: 0.2800000011920929 },
     buildColliders: [
       {
         idType: 587202560,
@@ -4902,6 +4919,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [],
+    waterPoints: [],
     cullingHeight: 0,
     inserterStackSize: 0,
     beltSpeed: 2,
@@ -4958,6 +4976,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.2800000011920929, y: 0.15000000596046448, z: 0.2800000011920929 },
     buildColliders: [
       {
         idType: 587202560,
@@ -4969,6 +4988,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [],
+    waterPoints: [],
     cullingHeight: 0,
     inserterStackSize: 0,
     beltSpeed: 5,
@@ -5025,6 +5045,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.25999999046325684, y: 0.15000000596046448, z: 0.11500000208616257 },
     buildColliders: [
       {
         idType: 587202560,
@@ -5036,6 +5057,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [],
+    waterPoints: [],
     cullingHeight: 3,
     inserterStackSize: 1,
     beltSpeed: 0,
@@ -5092,6 +5114,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.25999999046325684, y: 0.15000000596046448, z: 0.11500000208616257 },
     buildColliders: [
       {
         idType: 587202560,
@@ -5103,6 +5126,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [],
+    waterPoints: [],
     cullingHeight: 3,
     inserterStackSize: 1,
     beltSpeed: 0,
@@ -5159,6 +5183,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.25999999046325684, y: 0.15000000596046448, z: 0.11500000208616257 },
     buildColliders: [
       {
         idType: 587202560,
@@ -5170,6 +5195,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [],
+    waterPoints: [],
     cullingHeight: 3,
     inserterStackSize: 1,
     beltSpeed: 0,
@@ -5226,6 +5252,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.25999999046325684, y: 0.15000000596046448, z: 0.11500000208616257 },
     buildColliders: [
       {
         idType: 587202560,
@@ -5237,6 +5264,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [],
+    waterPoints: [],
     cullingHeight: 3,
     inserterStackSize: 2,
     beltSpeed: 0,
@@ -5338,6 +5366,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.190000057220459, y: 1.149999976158142, z: 1.190000057220459 },
     buildColliders: [
       {
         idType: 587202560,
@@ -5362,6 +5391,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 0, y: 0.09000000357627869, z: -1.2799999713897705 },
       { x: -1.2799999713897705, y: 0.09000000357627869, z: 0 },
     ],
+    waterPoints: [],
     cullingHeight: 2.799999952316284,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -5418,6 +5448,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.44999998807907104, y: 0.574999988079071, z: 0.550000011920929 },
     buildColliders: [
       {
         idType: 587202560,
@@ -5429,6 +5460,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [{ x: 0, y: 0, z: 0 }],
+    waterPoints: [],
     cullingHeight: 1.5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -5587,6 +5619,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.5, y: 1.2000000476837158, z: 1.5 },
     buildColliders: [
       {
         idType: 587202560,
@@ -5603,6 +5636,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -1.4500000476837158, y: 0.30000001192092896, z: 1.4500000476837158 },
       { x: 1.4500000476837158, y: 0.30000001192092896, z: 1.4500000476837158 },
     ],
+    waterPoints: [],
     cullingHeight: 3.0999999046325684,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -5746,6 +5780,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 2.924999952316284, y: 1.9500000476837158, z: 1.9500000476837158 },
     buildColliders: [
       {
         idType: 587202560,
@@ -5762,6 +5797,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -2.8499999046325684, y: 0.30000001192092896, z: -1.899999976158142 },
       { x: -2.8499999046325684, y: 0.30000001192092896, z: 1.899999976158142 },
     ],
+    waterPoints: [],
     cullingHeight: 4.5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -5903,6 +5939,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 5, y: 12.5, z: 5 },
     buildColliders: [
       {
         idType: 587202560,
@@ -5931,6 +5968,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -2, y: 0.30000001192092896, z: 4 },
       { x: 2, y: 0.30000001192092896, z: 4 },
     ],
+    waterPoints: [],
     cullingHeight: 28,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6072,6 +6110,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 5, y: 17, z: 5 },
     buildColliders: [
       {
         idType: 587202560,
@@ -6100,6 +6139,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -2, y: 0.30000001192092896, z: 4 },
       { x: 2, y: 0.30000001192092896, z: 4 },
     ],
+    waterPoints: [],
     cullingHeight: 40,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6201,6 +6241,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 2.25, y: 0.699999988079071, z: 2.25 },
     buildColliders: [
       {
         idType: 587202560,
@@ -6225,6 +6266,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 0, y: 0.09000000357627869, z: -2.3299999237060547 },
       { x: -2.3299999237060547, y: 0.09000000357627869, z: 0 },
     ],
+    waterPoints: [],
     cullingHeight: 4.5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6289,6 +6331,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.30000001192092896, y: 2.9000000953674316, z: 0.30000001192092896 },
     buildColliders: [
       {
         idType: 587202560,
@@ -6300,6 +6343,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [{ x: 0, y: 0.20000000298023224, z: 0 }],
+    waterPoints: [],
     cullingHeight: 6.5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6372,6 +6416,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.5, y: 4.875, z: 0.5 },
     buildColliders: [
       {
         idType: 587202560,
@@ -6383,6 +6428,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [{ x: 0, y: 0.20000000298023224, z: 0 }],
+    waterPoints: [],
     cullingHeight: 9.699999809265137,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6447,6 +6493,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.475000023841858, y: 3.9000000953674316, z: 1.625 },
     buildColliders: [
       {
         idType: 587202560,
@@ -6465,6 +6512,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 1.1200000047683716, y: 0.12999999523162842, z: 0 },
       { x: -0.6000000238418579, y: 0.12999999523162842, z: 1 },
     ],
+    waterPoints: [],
     cullingHeight: 7.800000190734863,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6575,6 +6623,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 2.049999952316284, y: 2, z: 4.150000095367432 },
     buildColliders: [
       {
         idType: 587202560,
@@ -6593,6 +6642,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 1.600000023841858, y: 0.30000001192092896, z: -2.799999952316284 },
       { x: 1, y: 0.30000001192092896, z: 0 },
     ],
+    waterPoints: [],
     cullingHeight: 5.5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6657,6 +6707,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.75, y: 2, z: 1.75 },
     buildColliders: [
       {
         idType: 587202560,
@@ -6677,6 +6728,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -0.5, y: 0.10999999940395355, z: 0.5 },
       { x: 0.5, y: 0.10999999940395355, z: 0.5 },
     ],
+    waterPoints: [],
     cullingHeight: 4.5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6741,6 +6793,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.399999976158142, y: 2.4000000953674316, z: 1.600000023841858 },
     buildColliders: [
       {
         idType: 587202560,
@@ -6759,6 +6812,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 1.25, y: 0.30000001192092896, z: -1.4500000476837158 },
       { x: -1.25, y: 0.30000001192092896, z: -1.4500000476837158 },
     ],
+    waterPoints: [],
     cullingHeight: 4.900000095367432,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6866,6 +6920,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 4.699999809265137, y: 5, z: 4.699999809265137 },
     buildColliders: [
       {
         idType: 587202560,
@@ -6898,6 +6953,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 0, y: 0.30000001192092896, z: 2.9000000953674316 },
       { x: 0, y: 0.30000001192092896, z: -2.9000000953674316 },
     ],
+    waterPoints: [],
     cullingHeight: 60,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -6991,6 +7047,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 3.9000000953674316, y: 5.300000190734863, z: 3.9000000953674316 },
     buildColliders: [
       {
         idType: 587202560,
@@ -7015,6 +7072,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -3.799999952316284, y: 0.30000001192092896, z: -3.799999952316284 },
       { x: -3.799999952316284, y: 0.30000001192092896, z: 3.799999952316284 },
     ],
+    waterPoints: [],
     cullingHeight: 11.100000381469727,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -7130,6 +7188,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 4, y: 5, z: 4 },
     buildColliders: [
       {
         idType: 587202560,
@@ -7162,6 +7221,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 0, y: 0.30000001192092896, z: -3.5199999809265137 },
       { x: -3.5199999809265137, y: 0.30000001192092896, z: 0 },
     ],
+    waterPoints: [],
     cullingHeight: 10.600000381469727,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -7280,6 +7340,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 2.049999952316284, y: 2, z: 4.150000095367432 },
     buildColliders: [
       {
         idType: 587202560,
@@ -7298,6 +7359,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 1.600000023841858, y: 0.30000001192092896, z: -2.799999952316284 },
       { x: 1, y: 0.30000001192092896, z: 0 },
     ],
+    waterPoints: [],
     cullingHeight: 5.5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -7370,6 +7432,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.3311619758605957, y: 3, z: 1.5 },
     buildColliders: [
       {
         idType: 587202560,
@@ -7394,6 +7457,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 0, y: 0.30000001192092896, z: -1.850000023841858 },
       { x: -1.850000023841858, y: 0.30000001192092896, z: 0 },
     ],
+    waterPoints: [],
     cullingHeight: 77,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -7490,6 +7554,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 3.25, y: 2.494999885559082, z: 4.125 },
     buildColliders: [
       {
         idType: 587202560,
@@ -7509,7 +7574,143 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       },
     ],
     landPoints: [],
+    waterPoints: [
+      { x: 0, y: -0.5, z: -1.2999999523162842 },
+      { x: 0.5, y: -0.5, z: 1.2999999523162842 },
+      { x: -0.5, y: -0.5, z: 1.2999999523162842 },
+    ],
     cullingHeight: 8.5,
+    inserterStackSize: 0,
+    beltSpeed: 0,
+    assemblerRecipeType: 0,
+    assemblerSpeed: 0,
+    labAssembleSpeed: 0,
+    labResearchSpeed: 0,
+    addonType: 0,
+    addonAreaPoses: [],
+    addonAreaColPoses: [],
+    addonAreaSize: [],
+    fracFluidInputMax: 0,
+    fracProductOutputMax: 0,
+    fracFluidOutputMax: 0,
+  },
+  2301: {
+    itemId: 2301,
+    kind: "MiningMachine",
+    modelIndex: 57,
+    modelCount: 1,
+    slotPoses: [],
+    portPoses: [
+      {
+        position: { x: 0, y: 0, z: 2.7699999809265137 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+        forward: { x: 0, y: 0, z: 1 },
+      },
+    ],
+    lapJoint: { x: 0, y: 0, z: 0 },
+    multiLevel: false,
+    multiLevelAllowPortsOrSlots: false,
+    multiLevelAllowRotate: false,
+    multiLevelAlternativeIds: [],
+    multiLevelAlternativeYawTransposes: [],
+    powerCoverRadius: 0,
+    powerConnectDistance: 0,
+    powerPoint: { x: 0, y: 0, z: 0 },
+    isPowerNode: false,
+    isPowerConsumer: true,
+    isPowerCharger: false,
+    workEnergyPerTick: 7000,
+    idleEnergyPerTick: 400,
+    storageCol: 0,
+    storageRow: 0,
+    fluidStorageCount: 0,
+    stationMaxItemCount: 0,
+    stationMaxItemKinds: 0,
+    stationMaxDroneCount: 0,
+    stationMaxShipCount: 0,
+    stationMaxEnergyAcc: 0,
+    stationDronePos: { x: 0, y: 0, z: 0 },
+    stationShipPos: { x: 0, y: 0, z: 0 },
+    colliders: [
+      {
+        idType: 587202560,
+        pos: { x: 2, y: 0.5, z: -3.5 },
+        ext: { x: 0.4000000059604645, y: 1.5, z: 0.4000000059604645 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: -2, y: 0.5, z: -3.5 },
+        ext: { x: 0.4000000059604645, y: 1.5, z: 0.4000000059604645 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 1.2000000476837158, z: 0.5 },
+        ext: { x: 1.5099999904632568, y: 2.25, z: 3.049999952316284 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 1.2000000476837158, z: -0.4000000059604645 },
+        ext: { x: 0.10000000149011612, y: 0.10000000149011612, z: 0.10000000149011612 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 1.2000000476837158, z: 0.4000000059604645 },
+        ext: { x: 1.4600000381469727, y: 2.25, z: 2.8499999046325684 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    buildColliderExt: { x: 1.5099999904632568, y: 2.25, z: 3.950000047683716 },
+    buildColliders: [
+      {
+        idType: 587202560,
+        pos: { x: 2, y: 0.5, z: -3.5 },
+        ext: { x: 0.4000000059604645, y: 1.5, z: 0.4000000059604645 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: -2, y: 0.5, z: -3.5 },
+        ext: { x: 0.4000000059604645, y: 1.5, z: 0.4000000059604645 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 1.2000000476837158, z: 0.5 },
+        ext: { x: 1.5099999904632568, y: 2.25, z: 3.049999952316284 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    landPoints: [
+      { x: -2.6500000953674316, y: 0.20000000298023224, z: -4.300000190734863 },
+      { x: 2.6500000953674316, y: 0.20000000298023224, z: -4.300000190734863 },
+      { x: 0, y: 0.20000000298023224, z: -3.200000047683716 },
+      { x: -1.899999976158142, y: 0.20000000298023224, z: 2.0999999046325684 },
+      { x: 1.899999976158142, y: 0.20000000298023224, z: 2.0999999046325684 },
+      { x: 1.899999976158142, y: 0.11999999731779099, z: 3.5999999046325684 },
+      { x: -1.899999976158142, y: 0.11999999731779099, z: 3.5999999046325684 },
+    ],
+    waterPoints: [],
+    cullingHeight: 4.300000190734863,
     inserterStackSize: 0,
     beltSpeed: 0,
     assemblerRecipeType: 0,
@@ -7667,6 +7868,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.4500000476837158, y: 2.0999999046325684, z: 1.4500000476837158 },
     buildColliders: [
       {
         idType: 587202560,
@@ -7683,6 +7885,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -1.5, y: 0.30000001192092896, z: -1.5 },
       { x: 1.5, y: 0.30000001192092896, z: -1.5 },
     ],
+    waterPoints: [],
     cullingHeight: 4.300000190734863,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -7841,6 +8044,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.909999966621399, y: 2.5, z: 1.909999966621399 },
     buildColliders: [
       {
         idType: 587202560,
@@ -7857,6 +8061,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 2, y: 0.30000001192092896, z: -2 },
       { x: -2, y: 0.30000001192092896, z: -2 },
     ],
+    waterPoints: [],
     cullingHeight: 5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -8015,6 +8220,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.909999966621399, y: 2.5, z: 1.909999966621399 },
     buildColliders: [
       {
         idType: 587202560,
@@ -8031,6 +8237,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 2, y: 0.30000001192092896, z: -2 },
       { x: -2, y: 0.30000001192092896, z: -2 },
     ],
+    waterPoints: [],
     cullingHeight: 5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -8189,6 +8396,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.909999966621399, y: 2.5, z: 1.909999966621399 },
     buildColliders: [
       {
         idType: 587202560,
@@ -8205,11 +8413,197 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 2, y: 0.30000001192092896, z: -2 },
       { x: -2, y: 0.30000001192092896, z: -2 },
     ],
+    waterPoints: [],
     cullingHeight: 5,
     inserterStackSize: 0,
     beltSpeed: 0,
     assemblerRecipeType: 4,
     assemblerSpeed: 15000,
+    labAssembleSpeed: 0,
+    labResearchSpeed: 0,
+    addonType: 0,
+    addonAreaPoses: [],
+    addonAreaColPoses: [],
+    addonAreaSize: [],
+    fracFluidInputMax: 0,
+    fracProductOutputMax: 0,
+    fracFluidOutputMax: 0,
+  },
+  2306: {
+    itemId: 2306,
+    kind: "WaterPump",
+    modelIndex: 60,
+    modelCount: 1,
+    slotPoses: [],
+    portPoses: [
+      {
+        position: { x: 0, y: 0, z: 1.4500000476837158 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+        forward: { x: 0, y: 0, z: 1 },
+      },
+    ],
+    lapJoint: { x: 0, y: 0, z: 0 },
+    multiLevel: false,
+    multiLevelAllowPortsOrSlots: false,
+    multiLevelAllowRotate: false,
+    multiLevelAlternativeIds: [],
+    multiLevelAlternativeYawTransposes: [],
+    powerCoverRadius: 0,
+    powerConnectDistance: 0,
+    powerPoint: { x: 0, y: 0, z: 0 },
+    isPowerNode: false,
+    isPowerConsumer: true,
+    isPowerCharger: false,
+    workEnergyPerTick: 5000,
+    idleEnergyPerTick: 200,
+    storageCol: 0,
+    storageRow: 0,
+    fluidStorageCount: 0,
+    stationMaxItemCount: 0,
+    stationMaxItemKinds: 0,
+    stationMaxDroneCount: 0,
+    stationMaxShipCount: 0,
+    stationMaxEnergyAcc: 0,
+    stationDronePos: { x: 0, y: 0, z: 0 },
+    stationShipPos: { x: 0, y: 0, z: 0 },
+    colliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 2.75, z: -0.3799999952316284 },
+        ext: { x: 1.2000000476837158, y: 3.125, z: 3 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 2.75, z: 0 },
+        ext: { x: 1, y: 3.125, z: 2.5 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    buildColliderExt: { x: 1.2000000476837158, y: 3.125, z: 3 },
+    buildColliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 2.75, z: -0.3799999952316284 },
+        ext: { x: 1.2000000476837158, y: 3.125, z: 3 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    landPoints: [
+      { x: -0.699999988079071, y: 0.5, z: 2.799999952316284 },
+      { x: 0.699999988079071, y: 0.5, z: 2.799999952316284 },
+      { x: 1.0499999523162842, y: 0.5, z: 1.9500000476837158 },
+      { x: -1.0499999523162842, y: 0.5, z: 1.9500000476837158 },
+    ],
+    waterPoints: [
+      { x: -0.4000000059604645, y: 0.029999999329447746, z: -2.5999999046325684 },
+      { x: 0.4000000059604645, y: 0.029999999329447746, z: -2.5999999046325684 },
+      { x: -1.25, y: 0.029999999329447746, z: -1.7999999523162842 },
+      { x: 1.25, y: 0.029999999329447746, z: -1.7999999523162842 },
+    ],
+    cullingHeight: 6.400000095367432,
+    inserterStackSize: 0,
+    beltSpeed: 0,
+    assemblerRecipeType: 0,
+    assemblerSpeed: 0,
+    labAssembleSpeed: 0,
+    labResearchSpeed: 0,
+    addonType: 0,
+    addonAreaPoses: [],
+    addonAreaColPoses: [],
+    addonAreaSize: [],
+    fracFluidInputMax: 0,
+    fracProductOutputMax: 0,
+    fracFluidOutputMax: 0,
+  },
+  2307: {
+    itemId: 2307,
+    kind: "OilExtractor",
+    modelIndex: 61,
+    modelCount: 1,
+    slotPoses: [],
+    portPoses: [
+      {
+        position: { x: 0, y: -0.04500000178813934, z: 5.199999809265137 },
+        rotation: { x: 0.013525846414268017, y: 0, z: 0, w: 0.9999085664749146 },
+        forward: { x: 0, y: -0.027049219235777855, z: 0.9996340870857239 },
+      },
+    ],
+    lapJoint: { x: 0, y: 0, z: 0 },
+    multiLevel: false,
+    multiLevelAllowPortsOrSlots: false,
+    multiLevelAllowRotate: false,
+    multiLevelAlternativeIds: [],
+    multiLevelAlternativeYawTransposes: [],
+    powerCoverRadius: 0,
+    powerConnectDistance: 0,
+    powerPoint: { x: 0, y: 0, z: 0 },
+    isPowerNode: false,
+    isPowerConsumer: true,
+    isPowerCharger: false,
+    workEnergyPerTick: 14000,
+    idleEnergyPerTick: 400,
+    storageCol: 0,
+    storageRow: 0,
+    fluidStorageCount: 0,
+    stationMaxItemCount: 0,
+    stationMaxItemKinds: 0,
+    stationMaxDroneCount: 0,
+    stationMaxShipCount: 0,
+    stationMaxEnergyAcc: 0,
+    stationDronePos: { x: 0, y: 0, z: 0 },
+    stationShipPos: { x: 0, y: 0, z: 0 },
+    colliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 5.099999904632568, z: 0.10000000149011612 },
+        ext: { x: 3, y: 6.099999904632568, z: 5.800000190734863 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 5.099999904632568, z: 0 },
+        ext: { x: 2.549999952316284, y: 6.099999904632568, z: 5.079999923706055 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    buildColliderExt: { x: 3, y: 6.099999904632568, z: 5.800000190734863 },
+    buildColliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 5.099999904632568, z: 0.10000000149011612 },
+        ext: { x: 3, y: 6.099999904632568, z: 5.800000190734863 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    landPoints: [
+      { x: 0, y: 1, z: 5.5 },
+      { x: -2.700000047683716, y: 1, z: 4.800000190734863 },
+      { x: 2.700000047683716, y: 1, z: 4.800000190734863 },
+      { x: -3.3499999046325684, y: 1, z: 2.950000047683716 },
+      { x: 3.3499999046325684, y: 1, z: 2.950000047683716 },
+      { x: 1.399999976158142, y: 1, z: -3.3499999046325684 },
+      { x: -1.399999976158142, y: 1, z: -3.3499999046325684 },
+      { x: 0, y: 1, z: -5.28000020980835 },
+    ],
+    waterPoints: [],
+    cullingHeight: 15.800000190734863,
+    inserterStackSize: 0,
+    beltSpeed: 0,
+    assemblerRecipeType: 0,
+    assemblerSpeed: 0,
     labAssembleSpeed: 0,
     labResearchSpeed: 0,
     addonType: 0,
@@ -8336,6 +8730,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.752932071685791, y: 5.449999809265137, z: 3.5999999046325684 },
     buildColliders: [
       {
         idType: 587202560,
@@ -8355,6 +8750,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 1.2000000476837158, y: 0.30000001192092896, z: -3.950000047683716 },
       { x: -1.2000000476837158, y: 0.30000001192092896, z: -3.950000047683716 },
     ],
+    waterPoints: [],
     cullingHeight: 15.199999809265137,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -8492,6 +8888,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 4.099999904632568, y: 3.299999952316284, z: 2.25 },
     buildColliders: [
       {
         idType: 587202560,
@@ -8526,6 +8923,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 2.819999933242798, y: 0.30000001192092896, z: -1.5499999523162842 },
       { x: -2.200000047683716, y: 0.30000001192092896, z: -1.7999999523162842 },
     ],
+    waterPoints: [],
     cullingHeight: 7.300000190734863,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -8658,6 +9056,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 5.199999809265137, y: 6.5, z: 2.993372917175293 },
     buildColliders: [
       {
         idType: 587202560,
@@ -8685,11 +9084,264 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -5.150000095367432, y: 0.30000001192092896, z: 2.5 },
       { x: -5.150000095367432, y: 0.30000001192092896, z: -2.5999999046325684 },
     ],
+    waterPoints: [],
     cullingHeight: 17.200000762939453,
     inserterStackSize: 0,
     beltSpeed: 0,
     assemblerRecipeType: 5,
     assemblerSpeed: 10000,
+    labAssembleSpeed: 0,
+    labResearchSpeed: 0,
+    addonType: 0,
+    addonAreaPoses: [],
+    addonAreaColPoses: [],
+    addonAreaSize: [],
+    fracFluidInputMax: 0,
+    fracProductOutputMax: 0,
+    fracFluidOutputMax: 0,
+  },
+  2311: {
+    itemId: 2311,
+    kind: "EMRailEjector",
+    modelIndex: 72,
+    modelCount: 1,
+    slotPoses: [
+      {
+        position: { x: 2.25, y: -0.007000000216066837, z: 0 },
+        rotation: {
+          x: 0.00331363664008677,
+          y: 0.7070990204811096,
+          z: -0.00331363664008677,
+          w: 0.7070990204811096,
+        },
+      },
+      {
+        position: { x: -2.25, y: -0.007000000216066837, z: 0 },
+        rotation: {
+          x: 0.00331363664008677,
+          y: -0.7070990204811096,
+          z: 0.00331363664008677,
+          w: 0.7070990204811096,
+        },
+      },
+      { position: { x: 0, y: 0, z: 2.25 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      { position: { x: 0, y: 0, z: -2.25 }, rotation: { x: 0, y: 1, z: 0, w: 0 } },
+    ],
+    portPoses: [],
+    lapJoint: { x: 0, y: 0, z: 0 },
+    multiLevel: false,
+    multiLevelAllowPortsOrSlots: false,
+    multiLevelAllowRotate: false,
+    multiLevelAlternativeIds: [],
+    multiLevelAlternativeYawTransposes: [],
+    powerCoverRadius: 0,
+    powerConnectDistance: 0,
+    powerPoint: { x: 0, y: 0, z: 0 },
+    isPowerNode: false,
+    isPowerConsumer: true,
+    isPowerCharger: false,
+    workEnergyPerTick: 30000,
+    idleEnergyPerTick: 1000,
+    storageCol: 0,
+    storageRow: 0,
+    fluidStorageCount: 0,
+    stationMaxItemCount: 0,
+    stationMaxItemKinds: 0,
+    stationMaxDroneCount: 0,
+    stationMaxShipCount: 0,
+    stationMaxEnergyAcc: 0,
+    stationDronePos: { x: 0, y: 0, z: 0 },
+    stationShipPos: { x: 0, y: 0, z: 0 },
+    colliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 3, z: 0 },
+        ext: { x: 2.7249999046325684, y: 3, z: 2.7249999046325684 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 3, z: 0 },
+        ext: { x: 2.25, y: 3, z: 2.25 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    buildColliderExt: { x: 2.7249999046325684, y: 3, z: 2.7249999046325684 },
+    buildColliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 3, z: 0 },
+        ext: { x: 2.7249999046325684, y: 3, z: 2.7249999046325684 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    landPoints: [
+      { x: -2.4000000953674316, y: 0.30000001192092896, z: 2.4000000953674316 },
+      { x: 2.4000000953674316, y: 0.30000001192092896, z: 2.4000000953674316 },
+      { x: 2.4000000953674316, y: 0.30000001192092896, z: -2.4000000953674316 },
+      { x: -2.4000000953674316, y: 0.30000001192092896, z: -2.4000000953674316 },
+    ],
+    waterPoints: [],
+    cullingHeight: 16,
+    inserterStackSize: 0,
+    beltSpeed: 0,
+    assemblerRecipeType: 0,
+    assemblerSpeed: 0,
+    labAssembleSpeed: 0,
+    labResearchSpeed: 0,
+    addonType: 0,
+    addonAreaPoses: [],
+    addonAreaColPoses: [],
+    addonAreaSize: [],
+    fracFluidInputMax: 0,
+    fracProductOutputMax: 0,
+    fracFluidOutputMax: 0,
+  },
+  2312: {
+    itemId: 2312,
+    kind: "VerticalLaunchingSilo",
+    modelIndex: 74,
+    modelCount: 1,
+    slotPoses: [
+      {
+        position: { x: 0, y: -0.0729999989271164, z: 4.900000095367432 },
+        rotation: { x: 0.013962198048830032, y: 0, z: 0, w: 0.999902606010437 },
+      },
+      {
+        position: { x: 4.900000095367432, y: -0.0729999989271164, z: 0 },
+        rotation: {
+          x: 0.00987276341766119,
+          y: 0.7070378661155701,
+          z: -0.00987276341766119,
+          w: 0.7070378661155701,
+        },
+      },
+      {
+        position: { x: -4.900000095367432, y: -0.0729999989271164, z: 0 },
+        rotation: {
+          x: 0.00987276341766119,
+          y: -0.7070378661155701,
+          z: 0.00987276341766119,
+          w: 0.7070378661155701,
+        },
+      },
+    ],
+    portPoses: [],
+    lapJoint: { x: 0, y: 0, z: 0 },
+    multiLevel: false,
+    multiLevelAllowPortsOrSlots: false,
+    multiLevelAllowRotate: false,
+    multiLevelAlternativeIds: [],
+    multiLevelAlternativeYawTransposes: [],
+    powerCoverRadius: 0,
+    powerConnectDistance: 0,
+    powerPoint: { x: 0, y: 0, z: 0 },
+    isPowerNode: false,
+    isPowerConsumer: true,
+    isPowerCharger: false,
+    workEnergyPerTick: 300000,
+    idleEnergyPerTick: 1000,
+    storageCol: 0,
+    storageRow: 0,
+    fluidStorageCount: 0,
+    stationMaxItemCount: 0,
+    stationMaxItemKinds: 0,
+    stationMaxDroneCount: 0,
+    stationMaxShipCount: 0,
+    stationMaxEnergyAcc: 0,
+    stationDronePos: { x: 0, y: 0, z: 0 },
+    stationShipPos: { x: 0, y: 0, z: 0 },
+    colliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 9.5, z: 0.8999999761581421 },
+        ext: { x: 5.449999809265137, y: 9.5, z: 4.800000190734863 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 6, y: 3, z: 6 },
+        ext: { x: 1.5, y: 3, z: 1.5 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: -6, y: 3, z: 6 },
+        ext: { x: 1.5, y: 3, z: 1.5 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 5, z: 0 },
+        ext: { x: 0.10000000149011612, y: 0.10000000149011612, z: 0.10000000149011612 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 9.5, z: 0 },
+        ext: { x: 6, y: 9.5, z: 6 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    buildColliderExt: { x: 7.5, y: 5, z: 9.100000381469727 },
+    buildColliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 9.5, z: 0.8999999761581421 },
+        ext: { x: 5.449999809265137, y: 9.5, z: 4.800000190734863 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 6, y: 3, z: 6 },
+        ext: { x: 1.5, y: 3, z: 1.5 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: -6, y: 3, z: 6 },
+        ext: { x: 1.5, y: 3, z: 1.5 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    landPoints: [
+      { x: -8.619999885559082, y: 0.30000001192092896, z: 8.5 },
+      { x: 8.619999885559082, y: 0.30000001192092896, z: 8.5 },
+      { x: 0, y: 0.30000001192092896, z: 5.800000190734863 },
+      { x: 5.949999809265137, y: 0.30000001192092896, z: 0 },
+      { x: -5.949999809265137, y: 0.30000001192092896, z: 0 },
+      { x: -3.700000047683716, y: 0.30000001192092896, z: -7 },
+      { x: 3.700000047683716, y: 0.30000001192092896, z: -7 },
+      { x: 0, y: 0.30000001192092896, z: -9.649999618530273 },
+    ],
+    waterPoints: [],
+    cullingHeight: 60,
+    inserterStackSize: 0,
+    beltSpeed: 0,
+    assemblerRecipeType: 0,
+    assemblerSpeed: 0,
     labAssembleSpeed: 0,
     labResearchSpeed: 0,
     addonType: 0,
@@ -8757,6 +9409,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 0.3499999940395355, y: 1.25, z: 1 },
     buildColliders: [
       {
         idType: 587202560,
@@ -8781,6 +9434,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 0.3499999940395355, y: 0.30000001192092896, z: 2 },
       { x: -0.3499999940395355, y: 0.30000001192092896, z: 2 },
     ],
+    waterPoints: [],
     cullingHeight: 2.700000047683716,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -8876,6 +9530,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 2.25, y: 4.5, z: 2.25 },
     buildColliders: [
       {
         idType: 587202560,
@@ -8892,6 +9547,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 0, y: 0.09000000357627869, z: -2.3299999237060547 },
       { x: -2.3299999237060547, y: 0.09000000357627869, z: 0 },
     ],
+    waterPoints: [],
     cullingHeight: 10.100000381469727,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -9050,6 +9706,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.4500000476837158, y: 2.0999999046325684, z: 1.4500000476837158 },
     buildColliders: [
       {
         idType: 587202560,
@@ -9066,11 +9723,220 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -1.5, y: 0.30000001192092896, z: -1.5 },
       { x: 1.5, y: 0.30000001192092896, z: -1.5 },
     ],
+    waterPoints: [],
     cullingHeight: 4.300000190734863,
     inserterStackSize: 0,
     beltSpeed: 0,
     assemblerRecipeType: 1,
     assemblerSpeed: 20000,
+    labAssembleSpeed: 0,
+    labResearchSpeed: 0,
+    addonType: 0,
+    addonAreaPoses: [],
+    addonAreaColPoses: [],
+    addonAreaSize: [],
+    fracFluidInputMax: 0,
+    fracProductOutputMax: 0,
+    fracFluidOutputMax: 0,
+  },
+  2316: {
+    itemId: 2316,
+    kind: "AdvancedMiningMachine",
+    modelIndex: 256,
+    modelCount: 1,
+    slotPoses: [],
+    portPoses: [
+      {
+        position: { x: -1.2580000162124634, y: 0, z: 1.7999999523162842 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+        forward: { x: 0, y: 0, z: 1 },
+      },
+      {
+        position: { x: 0, y: 0, z: 1.7999999523162842 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+        forward: { x: 0, y: 0, z: 1 },
+      },
+      {
+        position: { x: 1.2580000162124634, y: 0, z: 1.7999999523162842 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+        forward: { x: 0, y: 0, z: 1 },
+      },
+      {
+        position: { x: 1.7999999523162842, y: 0, z: 1.2580000162124634 },
+        rotation: { x: 0, y: 0.7071068286895752, z: 0, w: 0.7071068286895752 },
+        forward: { x: 1.0000001192092896, y: 0, z: -1.3435885648505064e-7 },
+      },
+      {
+        position: { x: 1.7999999523162842, y: 0, z: 0 },
+        rotation: { x: 0, y: 0.7071068286895752, z: 0, w: 0.7071068286895752 },
+        forward: { x: 1.0000001192092896, y: 0, z: -1.3435885648505064e-7 },
+      },
+      {
+        position: { x: 1.7999999523162842, y: 0, z: -1.2580000162124634 },
+        rotation: { x: 0, y: 0.7071068286895752, z: 0, w: 0.7071068286895752 },
+        forward: { x: 1.0000001192092896, y: 0, z: -1.3435885648505064e-7 },
+      },
+      {
+        position: { x: -1.7999999523162842, y: 0, z: -1.2580000162124634 },
+        rotation: { x: 0, y: -0.7071068286895752, z: 0, w: 0.7071068286895752 },
+        forward: { x: -1.0000001192092896, y: 0, z: -1.3435885648505064e-7 },
+      },
+      {
+        position: { x: -1.7999999523162842, y: 0, z: 0 },
+        rotation: { x: 0, y: -0.7071068286895752, z: 0, w: 0.7071068286895752 },
+        forward: { x: -1.0000001192092896, y: 0, z: -1.3435885648505064e-7 },
+      },
+      {
+        position: { x: -1.7999999523162842, y: 0, z: 1.2580000162124634 },
+        rotation: { x: 0, y: -0.7071068286895752, z: 0, w: 0.7071068286895752 },
+        forward: { x: -1.0000001192092896, y: 0, z: -1.3435885648505064e-7 },
+      },
+    ],
+    lapJoint: { x: 0, y: 0, z: 0 },
+    multiLevel: false,
+    multiLevelAllowPortsOrSlots: false,
+    multiLevelAllowRotate: false,
+    multiLevelAlternativeIds: [],
+    multiLevelAlternativeYawTransposes: [],
+    powerCoverRadius: 0,
+    powerConnectDistance: 0,
+    powerPoint: { x: 0, y: 0, z: 0 },
+    isPowerNode: false,
+    isPowerConsumer: true,
+    isPowerCharger: false,
+    workEnergyPerTick: 49000,
+    idleEnergyPerTick: 2800,
+    storageCol: 0,
+    storageRow: 0,
+    fluidStorageCount: 0,
+    stationMaxItemCount: 5000,
+    stationMaxItemKinds: 1,
+    stationMaxDroneCount: 0,
+    stationMaxShipCount: 0,
+    stationMaxEnergyAcc: 0,
+    stationDronePos: { x: 0, y: 10, z: -2 },
+    stationShipPos: { x: 0, y: 0, z: 0 },
+    colliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 6.957215309143066, z: 0.4099562168121338 },
+        ext: { x: 2.5999999046325684, y: 0.9072151184082031, z: 2.5900399684906006 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 6.957215309143066, z: -4.883965492248535 },
+        ext: { x: 5.650000095367432, y: 0.9072151184082031, z: 2.7341628074645996 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 6.728693962097168, z: -10.377558708190918 },
+        ext: { x: 5.650000095367432, y: 0.6786937713623047, z: 2.7922544479370117 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 6.728693962097168, z: -15.668081283569336 },
+        ext: { x: 5.650000095367432, y: 0.6786937713623047, z: 2.5 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 7, z: -0.4000000059604645 },
+        ext: { x: 2.4000000953674316, y: 7.559999465942383, z: 2.8499999046325684 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 4, z: -7 },
+        ext: { x: 0.10000000149011612, y: 0.10000000149011612, z: 0.10000000149011612 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 6.339509963989258, z: -11 },
+        ext: { x: 5.75, y: 0.3895101547241211, z: 7.5 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 7.039999961853027, z: -0.4000000059604645 },
+        ext: { x: 2.305000066757202, y: 7.550000190734863, z: 2.8499999046325684 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    buildColliderExt: { x: 5.5, y: 4, z: 10.25 },
+    buildColliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 6.957215309143066, z: 0.4099562168121338 },
+        ext: { x: 2.5999999046325684, y: 0.9072151184082031, z: 2.5900399684906006 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 6.957215309143066, z: -4.883965492248535 },
+        ext: { x: 5.650000095367432, y: 0.9072151184082031, z: 2.7341628074645996 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 6.728693962097168, z: -10.377558708190918 },
+        ext: { x: 5.650000095367432, y: 0.6786937713623047, z: 2.7922544479370117 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 6.728693962097168, z: -15.668081283569336 },
+        ext: { x: 5.650000095367432, y: 0.6786937713623047, z: 2.5 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 7, z: -0.4000000059604645 },
+        ext: { x: 2.4000000953674316, y: 7.559999465942383, z: 2.8499999046325684 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    landPoints: [
+      { x: 3.200000047683716, y: 0.20000000298023224, z: 0 },
+      { x: -3.200000047683716, y: 0.20000000298023224, z: 0 },
+      { x: 0, y: 0.20000000298023224, z: -3.200000047683716 },
+      { x: 0, y: 0.20000000298023224, z: 3.200000047683716 },
+    ],
+    waterPoints: [],
+    cullingHeight: 18.5,
+    inserterStackSize: 0,
+    beltSpeed: 0,
+    assemblerRecipeType: 0,
+    assemblerSpeed: 0,
     labAssembleSpeed: 0,
     labResearchSpeed: 0,
     addonType: 0,
@@ -9203,6 +10069,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 4.099999904632568, y: 3.299999952316284, z: 2.25 },
     buildColliders: [
       {
         idType: 587202560,
@@ -9237,6 +10104,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 2.819999933242798, y: 0.30000001192092896, z: -1.5499999523162842 },
       { x: -2.200000047683716, y: 0.30000001192092896, z: -1.7999999523162842 },
     ],
+    waterPoints: [],
     cullingHeight: 7.300000190734863,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -9395,6 +10263,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.909999966621399, y: 2.5, z: 1.909999966621399 },
     buildColliders: [
       {
         idType: 587202560,
@@ -9411,6 +10280,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 2, y: 0.30000001192092896, z: -2 },
       { x: -2, y: 0.30000001192092896, z: -2 },
     ],
+    waterPoints: [],
     cullingHeight: 5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -9569,6 +10439,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 1.4500000476837158, y: 2.0999999046325684, z: 1.4500000476837158 },
     buildColliders: [
       {
         idType: 587202560,
@@ -9585,6 +10456,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: -1.5, y: 0.30000001192092896, z: -1.5 },
       { x: 1.5, y: 0.30000001192092896, z: -1.5 },
     ],
+    waterPoints: [],
     cullingHeight: 4.300000190734863,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -9741,6 +10613,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 2.799999952316284, y: 1.899999976158142, z: 2.799999952316284 },
     buildColliders: [
       {
         idType: 587202560,
@@ -9757,6 +10630,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 2.799999952316284, y: 0.4000000059604645, z: -2.799999952316284 },
       { x: -2.799999952316284, y: 0.4000000059604645, z: -2.799999952316284 },
     ],
+    waterPoints: [],
     cullingHeight: 5,
     inserterStackSize: 0,
     beltSpeed: 0,
@@ -9913,6 +10787,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
         link: 0,
       },
     ],
+    buildColliderExt: { x: 2.799999952316284, y: 1.899999976158142, z: 2.799999952316284 },
     buildColliders: [
       {
         idType: 587202560,
@@ -9929,6 +10804,7 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
       { x: 2.799999952316284, y: 0.4000000059604645, z: -2.799999952316284 },
       { x: -2.799999952316284, y: 0.4000000059604645, z: -2.799999952316284 },
     ],
+    waterPoints: [],
     cullingHeight: 5,
     inserterStackSize: 0,
     beltSpeed: 0,

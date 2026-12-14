@@ -5,6 +5,11 @@ export {
 } from "./blueprint.js";
 export type { Accumulator, AccumulatorInitOptions } from "./buildings/accumulator.js";
 export type {
+  AdvancedMiningMachine,
+  AdvancedMiningMachineDraft,
+  AdvancedMiningMachineInitOptions,
+} from "./buildings/advanced-mining-machine.js";
+export type {
   ArtificialStar,
   ArtificialStarDraft,
   ArtificialStarInitOptions,
@@ -65,6 +70,11 @@ export type {
 } from "./buildings/conveyor-belt.js";
 export type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
 export type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
+export type {
+  EMRailEjector,
+  EMRailEjectorDraft,
+  EMRailEjectorInitOptions,
+} from "./buildings/em-rail-ejector.js";
 export {
   type EnergyExchanger,
   type EnergyExchangerDraft,
@@ -91,6 +101,8 @@ export type {
   MiniatureParticleColliderDraft,
   MiniatureParticleColliderInitOptions,
 } from "./buildings/miniature-particle-collider.js";
+export type { MiningMachine, MiningMachineInitOptions } from "./buildings/mining-machine.js";
+export type { OilExtractor, OilExtractorInitOptions } from "./buildings/oil-extractor.js";
 export type {
   OilRefinery,
   OilRefineryDraft,
@@ -150,6 +162,12 @@ export {
   type TrafficMonitorSoundFalloff,
   TrafficMonitorTrigger,
 } from "./buildings/traffic-monitor.js";
+export type {
+  VerticalLaunchingSilo,
+  VerticalLaunchingSiloDraft,
+  VerticalLaunchingSiloInitOptions,
+} from "./buildings/vertical-launching-silo.js";
+export type { WaterPump, WaterPumpInitOptions } from "./buildings/water-pump.js";
 export type { WindTurbine, WindTurbineInitOptions } from "./buildings/wind-turbine.js";
 export type {
   WirelessPowerTower,
@@ -203,7 +221,14 @@ export {
   filterFactory,
   type MergeOptions,
 } from "./factory.js";
-export type { CubicBezier3, Pose, Quaternion, Vector3 } from "./geometry.js";
+export type {
+  CircularSector,
+  CubicBezier3,
+  OrientedRect,
+  Pose,
+  Quaternion,
+  Vector3,
+} from "./geometry.js";
 export {
   createHistory,
   type FactoryHistory,

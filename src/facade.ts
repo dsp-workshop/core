@@ -7,6 +7,11 @@ import {
 } from "./analysis/addons.js";
 import { resolveBeltPath, resolveMainInputBelt } from "./analysis/belt-path.js";
 import {
+  resolveAdvancedMiningMachineArea,
+  resolveMiningMachineArea,
+  resolveWaterPumpIntakes,
+} from "./analysis/extraction.js";
+import {
   resolveConnectedPowerNodes,
   resolvePoweredBuildings,
   resolvePowerPlug,
@@ -48,11 +53,20 @@ import {
   readMonitorSoundFalloff,
   readMonitorSoundLengthSeconds,
   readMonitorTargetItemsPerMinute,
+  setAdvancedMinerLocalMode,
+  setAdvancedMinerMiningSpeed,
+  setAdvancedMinerOutputStackSize,
+  setAdvancedMinerStoreMaxCount,
+  setAdvancedMinerStoreSandboxMode,
+  setAdvancedMinerStoreSandboxProliferator,
   setArtificialStarSandboxBoost,
   setConveyorBeltItemId,
   setConveyorBeltSignal,
   setDepotBannedCount,
   setDepotCellFilter,
+  setEjectorAutoOrbit,
+  setEjectorOrbitId,
+  setEjectorSandboxBoost,
   setEnergyExchangerMode,
   setFacilityForceAcceleration,
   setFacilityRecipeId,
@@ -77,6 +91,7 @@ import {
   setMonitorWarningTrigger,
   setProductionItemId,
   setRayReceiverMode,
+  setSiloSandboxBoost,
   setSorterFilterId,
   setSorterItemId,
   setStationDroneAutoReplenish,
@@ -183,7 +198,7 @@ import {
   type SignalIconId,
   type ToneId,
 } from "./generated/catalog.js";
-import type { Quaternion, Vector3 } from "./math/vec3.js";
+import type { CircularSector, OrientedRect, Quaternion, Vector3 } from "./math/vec3.js";
 import { decodeFactoryStoreV1, encodeFactoryStoreV1 } from "./snapshot/codec-v1.js";
 
 const ROOT_FACTORY_STORE = new WeakMap<Factory, FactoryStore>();
@@ -198,6 +213,11 @@ const READ_SORTER_ENDS_CACHE = new WeakMap<
 >();
 const READ_STATION_STORAGE_CACHE = new WeakMap<BaseBuildingHandle, readonly StationStore[]>();
 const DRAFT_STATION_STORAGE_CACHE = new WeakMap<BaseBuildingHandle, readonly StationStoreDraft[]>();
+const READ_MINER_STORE_CACHE = new WeakMap<BaseBuildingHandle, Omit<StationStore, "itemId">>();
+const DRAFT_MINER_STORE_CACHE = new WeakMap<
+  BaseBuildingHandle,
+  Omit<StationStoreDraft, "itemId">
+>();
 const DRAFT_FILTER_IDS_CACHE = new WeakMap<
   BaseBuildingHandle,
   FixedArrayDraft<ItemId | undefined>
@@ -1078,6 +1098,41 @@ class PlanetaryLogisticsStationReadHandle extends LogisticsStationReadHandle {}
 class PlanetaryLogisticsStationDraftHandle extends PlanetaryLogisticsStationReadHandle {}
 class InterstellarLogisticsStationReadHandle extends LogisticsStationReadHandle {}
 class InterstellarLogisticsStationDraftHandle extends InterstellarLogisticsStationReadHandle {}
+
+class AdvancedMinerStoreHandle {
+  #owner: BaseBuildingHandle;
+
+  constructor(owner: BaseBuildingHandle) {
+    this.#owner = owner;
+    Object.freeze(this);
+  }
+
+  static require(obj: unknown): AdvancedMinerStoreHandle {
+    if (obj !== null && typeof obj === "object" && #owner in obj) {
+      return obj as AdvancedMinerStoreHandle;
+    }
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Expected an AdvancedMiningMachine storage handle.",
+    );
+  }
+
+  static ownerOf(s: AdvancedMinerStoreHandle): BaseBuildingHandle {
+    return s.#owner;
+  }
+}
+
+class AdvancedMinerStoreDraftHandle extends AdvancedMinerStoreHandle {}
+
+class MiningMachineReadHandle extends UprightBuildingHandle {}
+class WaterPumpReadHandle extends UprightBuildingHandle {}
+class OilExtractorReadHandle extends UprightBuildingHandle {}
+class AdvancedMiningMachineReadHandle extends UprightBuildingHandle {}
+class AdvancedMiningMachineDraftHandle extends AdvancedMiningMachineReadHandle {}
+class EMRailEjectorReadHandle extends UprightBuildingHandle {}
+class EMRailEjectorDraftHandle extends EMRailEjectorReadHandle {}
+class VerticalLaunchingSiloReadHandle extends UprightBuildingHandle {}
+class VerticalLaunchingSiloDraftHandle extends VerticalLaunchingSiloReadHandle {}
 
 Object.defineProperties(BaseBuildingHandle.prototype, {
   isRemoved: {
@@ -2582,6 +2637,12 @@ for (const consumerProto of [
   ProductionReadHandle.prototype,
   LabReadHandle.prototype,
   LogisticsStationReadHandle.prototype,
+  MiningMachineReadHandle.prototype,
+  WaterPumpReadHandle.prototype,
+  OilExtractorReadHandle.prototype,
+  AdvancedMiningMachineReadHandle.prototype,
+  EMRailEjectorReadHandle.prototype,
+  VerticalLaunchingSiloReadHandle.prototype,
 ]) {
   applyPowerConsumerMethods(consumerProto);
 }
@@ -2612,6 +2673,8 @@ for (const [slotProto, slotCount] of [
   [ThermalPowerPlantReadHandle.prototype, 5],
   [ArtificialStarReadHandle.prototype, 4],
   [MiniFusionPowerPlantReadHandle.prototype, 5],
+  [EMRailEjectorReadHandle.prototype, 4],
+  [VerticalLaunchingSiloReadHandle.prototype, 3],
 ] as const) {
   Object.defineProperty(slotProto, "slots", {
     enumerable: true,
@@ -2727,6 +2790,334 @@ Object.defineProperty(ArtificialStarDraftHandle.prototype, "sandboxBoost", {
   },
 });
 
+for (const portProto of [
+  MiningMachineReadHandle.prototype,
+  WaterPumpReadHandle.prototype,
+  OilExtractorReadHandle.prototype,
+]) {
+  Object.defineProperty(portProto, "ports", {
+    enumerable: true,
+    get(this: unknown): readonly Port[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getPortArray(resolveEndpointOwner(h), 1);
+    },
+  });
+}
+
+Object.defineProperty(MiningMachineReadHandle.prototype, "resolveMiningArea", {
+  enumerable: true,
+  value(this: unknown): CircularSector {
+    const h = BaseBuildingHandle.require(this);
+    const slot = BaseBuildingHandle.requireLiveSlot(h);
+    return resolveMiningMachineArea(BaseBuildingHandle.storeOf(h), slot);
+  },
+});
+
+Object.defineProperty(WaterPumpReadHandle.prototype, "resolveWaterIntakes", {
+  enumerable: true,
+  value(this: unknown): readonly Vector3[] {
+    const h = BaseBuildingHandle.require(this);
+    const slot = BaseBuildingHandle.requireLiveSlot(h);
+    return resolveWaterPumpIntakes(BaseBuildingHandle.storeOf(h), slot);
+  },
+});
+
+function readAdvancedMinerStoreOffset(thisArg: unknown): {
+  readonly store: FactoryStore;
+  readonly off: number;
+} {
+  const sh = AdvancedMinerStoreHandle.require(thisArg);
+  const owner = AdvancedMinerStoreHandle.ownerOf(sh);
+  const store = BaseBuildingHandle.storeOf(owner);
+  const slot = BaseBuildingHandle.requireLiveSlot(owner);
+  const stIdx = store.sparseIndex[slot] ?? -1;
+  return { store, off: stIdx * STATION_STORAGE_STRIDE };
+}
+
+Object.defineProperties(AdvancedMinerStoreHandle.prototype, {
+  maxCount: {
+    enumerable: true,
+    get(this: unknown): number {
+      const { store, off } = readAdvancedMinerStoreOffset(this);
+      return store.stationPool.storeMaxCount[off] ?? 10000;
+    },
+  },
+  sandboxMode: {
+    enumerable: true,
+    get(this: unknown): StationStoreSandboxMode {
+      const { store, off } = readAdvancedMinerStoreOffset(this);
+      return (store.stationPool.storeSandboxMode[off] ?? 0) as StationStoreSandboxMode;
+    },
+  },
+  sandboxProliferator: {
+    enumerable: true,
+    get(this: unknown): number {
+      const { store, off } = readAdvancedMinerStoreOffset(this);
+      return store.stationPool.storeSandboxProliferator[off] ?? 0;
+    },
+  },
+});
+
+Object.defineProperties(AdvancedMinerStoreDraftHandle.prototype, {
+  maxCount: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(AdvancedMinerStoreHandle.prototype, "maxCount")?.get,
+    set(this: unknown, v: number) {
+      const owner = AdvancedMinerStoreHandle.ownerOf(AdvancedMinerStoreHandle.require(this));
+      setAdvancedMinerStoreMaxCount(
+        BaseBuildingHandle.requireSession(owner),
+        BaseBuildingHandle.idOf(owner),
+        v,
+      );
+    },
+  },
+  sandboxMode: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(AdvancedMinerStoreHandle.prototype, "sandboxMode")?.get,
+    set(this: unknown, v: StationStoreSandboxMode) {
+      const owner = AdvancedMinerStoreHandle.ownerOf(AdvancedMinerStoreHandle.require(this));
+      setAdvancedMinerStoreSandboxMode(
+        BaseBuildingHandle.requireSession(owner),
+        BaseBuildingHandle.idOf(owner),
+        v,
+      );
+    },
+  },
+  sandboxProliferator: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(AdvancedMinerStoreHandle.prototype, "sandboxProliferator")
+      ?.get,
+    set(this: unknown, v: number) {
+      const owner = AdvancedMinerStoreHandle.ownerOf(AdvancedMinerStoreHandle.require(this));
+      setAdvancedMinerStoreSandboxProliferator(
+        BaseBuildingHandle.requireSession(owner),
+        BaseBuildingHandle.idOf(owner),
+        v,
+      );
+    },
+  },
+});
+
+Object.freeze(AdvancedMinerStoreHandle.prototype);
+Object.freeze(AdvancedMinerStoreDraftHandle.prototype);
+
+function getAdvancedMinerStoreRead(owner: BaseBuildingHandle): Omit<StationStore, "itemId"> {
+  let cached = READ_MINER_STORE_CACHE.get(owner);
+  if (cached !== undefined) {
+    return cached;
+  }
+  cached = new AdvancedMinerStoreHandle(owner) as unknown as Omit<StationStore, "itemId">;
+  READ_MINER_STORE_CACHE.set(owner, cached);
+  return cached;
+}
+
+function getAdvancedMinerStoreDraft(owner: BaseBuildingHandle): Omit<StationStoreDraft, "itemId"> {
+  let cached = DRAFT_MINER_STORE_CACHE.get(owner);
+  if (cached !== undefined) {
+    return cached;
+  }
+  cached = new AdvancedMinerStoreDraftHandle(owner) as unknown as Omit<StationStoreDraft, "itemId">;
+  DRAFT_MINER_STORE_CACHE.set(owner, cached);
+  return cached;
+}
+
+Object.defineProperties(AdvancedMiningMachineReadHandle.prototype, {
+  ports: {
+    enumerable: true,
+    get(this: unknown): readonly Port[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getPortArray(resolveEndpointOwner(h), 9);
+    },
+  },
+  miningSpeed: {
+    enumerable: true,
+    get(this: unknown): number {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const stIdx = store.sparseIndex[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return store.stationPool.miningSpeed[stIdx] ?? 100;
+    },
+  },
+  outputStackSize: {
+    enumerable: true,
+    get(this: unknown): number | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const stIdx = store.sparseIndex[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      const v = store.stationPool.outputStackSize[stIdx] ?? 0;
+      return v === 0 ? undefined : v;
+    },
+  },
+  localMode: {
+    enumerable: true,
+    get(this: unknown): typeof TransportMode.Storage | typeof TransportMode.Supply {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const stIdx = store.sparseIndex[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      const v = store.stationPool.localModes[stIdx * STATION_STORAGE_STRIDE] ?? 1;
+      return (v === 0 ? 0 : 1) as typeof TransportMode.Storage | typeof TransportMode.Supply;
+    },
+  },
+  storage: {
+    enumerable: true,
+    get(this: unknown): Omit<StationStore, "itemId"> {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getAdvancedMinerStoreRead(h);
+    },
+  },
+  resolveMiningArea: {
+    enumerable: true,
+    value(this: unknown): OrientedRect {
+      const h = BaseBuildingHandle.require(this);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      return resolveAdvancedMiningMachineArea(BaseBuildingHandle.storeOf(h), slot);
+    },
+  },
+});
+
+Object.defineProperties(AdvancedMiningMachineDraftHandle.prototype, {
+  miningSpeed: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(AdvancedMiningMachineReadHandle.prototype, "miningSpeed")
+      ?.get,
+    set(this: unknown, v: number) {
+      const h = BaseBuildingHandle.require(this);
+      setAdvancedMinerMiningSpeed(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+  outputStackSize: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(
+      AdvancedMiningMachineReadHandle.prototype,
+      "outputStackSize",
+    )?.get,
+    set(this: unknown, v: number | undefined) {
+      const h = BaseBuildingHandle.require(this);
+      setAdvancedMinerOutputStackSize(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+  localMode: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(AdvancedMiningMachineReadHandle.prototype, "localMode")
+      ?.get,
+    set(this: unknown, v: typeof TransportMode.Storage | typeof TransportMode.Supply) {
+      const h = BaseBuildingHandle.require(this);
+      setAdvancedMinerLocalMode(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+  storage: {
+    enumerable: true,
+    get(this: unknown): Omit<StationStoreDraft, "itemId"> {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getAdvancedMinerStoreDraft(h);
+    },
+  },
+});
+
+function readEjectorOrbitId(thisArg: unknown): number | undefined {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags = store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+  const orbit = (flags & BUILDING_FLAGS.EJECTOR_ORBIT_MASK) >>> BUILDING_FLAGS.EJECTOR_ORBIT_SHIFT;
+  return orbit === 0 ? undefined : orbit;
+}
+
+function readEjectorAutoOrbit(thisArg: unknown): boolean {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  return (
+    ((store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0) & BUILDING_FLAGS.AUTO_ORBIT) !== 0
+  );
+}
+
+Object.defineProperties(EMRailEjectorReadHandle.prototype, {
+  orbitId: {
+    enumerable: true,
+    get(this: unknown): number | undefined {
+      return readEjectorOrbitId(this);
+    },
+  },
+  autoOrbit: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readEjectorAutoOrbit(this);
+    },
+  },
+  sandboxBoost: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readArtificialStarSandboxBoost(this);
+    },
+  },
+});
+
+Object.defineProperties(EMRailEjectorDraftHandle.prototype, {
+  orbitId: {
+    enumerable: true,
+    get(this: unknown): number | undefined {
+      return readEjectorOrbitId(this);
+    },
+    set(this: unknown, v: number | undefined) {
+      const h = BaseBuildingHandle.require(this);
+      setEjectorOrbitId(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  autoOrbit: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readEjectorAutoOrbit(this);
+    },
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setEjectorAutoOrbit(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  sandboxBoost: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readArtificialStarSandboxBoost(this);
+    },
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setEjectorSandboxBoost(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+});
+
+Object.defineProperty(VerticalLaunchingSiloReadHandle.prototype, "sandboxBoost", {
+  enumerable: true,
+  get(this: unknown): boolean {
+    return readArtificialStarSandboxBoost(this);
+  },
+});
+
+Object.defineProperty(VerticalLaunchingSiloDraftHandle.prototype, "sandboxBoost", {
+  enumerable: true,
+  get(this: unknown): boolean {
+    return readArtificialStarSandboxBoost(this);
+  },
+  set(this: unknown, v: boolean) {
+    const h = BaseBuildingHandle.require(this);
+    setSiloSandboxBoost(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+  },
+});
+
 type BuildingHandleCtor = new (
   viewBinding: FactoryViewBinding,
   id: number,
@@ -2765,6 +3156,12 @@ const READ_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.fr
   [BuildingKind.StorageTank]: StorageTankReadHandle,
   [BuildingKind.PlanetaryLogisticsStation]: PlanetaryLogisticsStationReadHandle,
   [BuildingKind.InterstellarLogisticsStation]: InterstellarLogisticsStationReadHandle,
+  [BuildingKind.MiningMachine]: MiningMachineReadHandle,
+  [BuildingKind.WaterPump]: WaterPumpReadHandle,
+  [BuildingKind.OilExtractor]: OilExtractorReadHandle,
+  [BuildingKind.AdvancedMiningMachine]: AdvancedMiningMachineReadHandle,
+  [BuildingKind.EMRailEjector]: EMRailEjectorReadHandle,
+  [BuildingKind.VerticalLaunchingSilo]: VerticalLaunchingSiloReadHandle,
 });
 
 const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.freeze({
@@ -2797,6 +3194,12 @@ const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.f
   [BuildingKind.StorageTank]: StorageTankDraftHandle,
   [BuildingKind.PlanetaryLogisticsStation]: PlanetaryLogisticsStationDraftHandle,
   [BuildingKind.InterstellarLogisticsStation]: InterstellarLogisticsStationDraftHandle,
+  [BuildingKind.MiningMachine]: MiningMachineReadHandle,
+  [BuildingKind.WaterPump]: WaterPumpReadHandle,
+  [BuildingKind.OilExtractor]: OilExtractorReadHandle,
+  [BuildingKind.AdvancedMiningMachine]: AdvancedMiningMachineDraftHandle,
+  [BuildingKind.EMRailEjector]: EMRailEjectorDraftHandle,
+  [BuildingKind.VerticalLaunchingSilo]: VerticalLaunchingSiloDraftHandle,
 });
 
 for (const proto of [

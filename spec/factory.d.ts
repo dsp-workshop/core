@@ -1,5 +1,9 @@
 import type { Accumulator, AccumulatorInitOptions } from "./buildings/accumulator.js";
 import type {
+  AdvancedMiningMachineDraft,
+  AdvancedMiningMachineInitOptions,
+} from "./buildings/advanced-mining-machine.js";
+import type {
   ArtificialStarDraft,
   ArtificialStarInitOptions,
 } from "./buildings/artificial-star.js";
@@ -24,6 +28,7 @@ import type {
 } from "./buildings/conveyor-belt.js";
 import type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
 import type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
+import type { EMRailEjectorDraft, EMRailEjectorInitOptions } from "./buildings/em-rail-ejector.js";
 import type {
   EnergyExchangerDraft,
   EnergyExchangerInitOptions,
@@ -46,6 +51,8 @@ import type {
   MiniatureParticleColliderDraft,
   MiniatureParticleColliderInitOptions,
 } from "./buildings/miniature-particle-collider.js";
+import type { MiningMachine, MiningMachineInitOptions } from "./buildings/mining-machine.js";
+import type { OilExtractor, OilExtractorInitOptions } from "./buildings/oil-extractor.js";
 import type { OilRefineryDraft, OilRefineryInitOptions } from "./buildings/oil-refinery.js";
 import type {
   PlanetaryLogisticsStationDraft,
@@ -75,6 +82,11 @@ import type {
   TrafficMonitorDraft,
   TrafficMonitorInitOptions,
 } from "./buildings/traffic-monitor.js";
+import type {
+  VerticalLaunchingSiloDraft,
+  VerticalLaunchingSiloInitOptions,
+} from "./buildings/vertical-launching-silo.js";
+import type { WaterPump, WaterPumpInitOptions } from "./buildings/water-pump.js";
 import type { WindTurbine, WindTurbineInitOptions } from "./buildings/wind-turbine.js";
 import type {
   WirelessPowerTower,
@@ -171,6 +183,18 @@ export interface FactoryDraft {
   add(options: PlanetaryLogisticsStationInitOptions): PlanetaryLogisticsStationDraft;
   /** Adds a new interstellar logistics station to the factory. */
   add(options: InterstellarLogisticsStationInitOptions): InterstellarLogisticsStationDraft;
+  /** Adds a new mining machine to the factory. */
+  add(options: MiningMachineInitOptions): MiningMachine;
+  /** Adds a new water pump to the factory. */
+  add(options: WaterPumpInitOptions): WaterPump;
+  /** Adds a new oil extractor to the factory. */
+  add(options: OilExtractorInitOptions): OilExtractor;
+  /** Adds a new advanced mining machine to the factory. */
+  add(options: AdvancedMiningMachineInitOptions): AdvancedMiningMachineDraft;
+  /** Adds a new EM-Rail Ejector to the factory. */
+  add(options: EMRailEjectorInitOptions): EMRailEjectorDraft;
+  /** Adds a new vertical launching silo to the factory. */
+  add(options: VerticalLaunchingSiloInitOptions): VerticalLaunchingSiloDraft;
   /** Adds a new building matching the discriminated `itemId` inside `options`. */
   add(options: BuildingInitOptions): AnyBuildingDraft;
 

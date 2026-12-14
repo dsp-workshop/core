@@ -46,7 +46,7 @@ const DEPOT_MIN_BYTES = 6 + 30 * 2;
 const TANK_BYTES = 4;
 const STATION_HEADER_BYTES = 40;
 const STATION_STORE_ENTRY_BYTES = 16;
-const STATION_MIN_BYTES = STATION_HEADER_BYTES + 4 * STATION_STORE_ENTRY_BYTES;
+const STATION_MIN_BYTES = STATION_HEADER_BYTES + 1 * STATION_STORE_ENTRY_BYTES;
 const CRC_BYTES = 4;
 
 const MAX_MONITOR_CARGO_BYTES = 120 * 60 * 10;
@@ -443,8 +443,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     if ((stp.vesselAutoReplenish[i] ?? 0) !== 0) boolFlags |= 1 << 3;
     out[pos + 8] = boolFlags;
     out[pos + 9] = 0;
-    out[pos + 10] = 0;
-    out[pos + 11] = 0;
+    view.setUint16(pos + 10, stp.miningSpeed[i] ?? 0, true);
     view.setFloat32(pos + 12, stp.maxChargePower[i] ?? 12, true);
     view.setFloat32(pos + 16, stp.droneRange[i] ?? 180, true);
     view.setFloat32(pos + 20, stp.vesselRange[i] ?? 0, true);
@@ -774,9 +773,22 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       if ((bFlags & ~validMask) !== 0 || (bFlags & validMask) === validMask) {
         throw invalidBytes(`Invalid energy exchanger flags at slot ${slot}.`);
       }
-    } else if (kindCode === KIND_CODE.ArtificialStar) {
+    } else if (
+      kindCode === KIND_CODE.ArtificialStar ||
+      kindCode === KIND_CODE.VerticalLaunchingSilo
+    ) {
       if ((bFlags & ~BUILDING_FLAGS.SANDBOX_BOOST) !== 0) {
-        throw invalidBytes(`Invalid artificial star flags at slot ${slot}.`);
+        throw invalidBytes(`Invalid sandbox boost flags at slot ${slot}.`);
+      }
+    } else if (kindCode === KIND_CODE.EMRailEjector) {
+      const validMask =
+        BUILDING_FLAGS.SANDBOX_BOOST |
+        BUILDING_FLAGS.AUTO_ORBIT |
+        BUILDING_FLAGS.EJECTOR_ORBIT_MASK;
+      const orbitId =
+        (bFlags & BUILDING_FLAGS.EJECTOR_ORBIT_MASK) >>> BUILDING_FLAGS.EJECTOR_ORBIT_SHIFT;
+      if ((bFlags & ~validMask) !== 0 || orbitId > 20) {
+        throw invalidBytes(`Invalid EM-Rail Ejector flags at slot ${slot}.`);
       }
     } else if (bFlags !== 0) {
       throw invalidBytes(`Unexpected flags ${bFlags} at slot ${slot}.`);
@@ -831,6 +843,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         break;
       case KIND_CODE.PlanetaryLogisticsStation:
       case KIND_CODE.InterstellarLogisticsStation:
+      case KIND_CODE.AdvancedMiningMachine:
         if (actualStations >= stationCount) {
           throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
         }
@@ -1280,26 +1293,43 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     const minVesselLoad = bytes[pos + 7] ?? 0;
     const boolFlags = bytes[pos + 8] ?? 0;
     const res0 = bytes[pos + 9] ?? 0;
-    const res1 = bytes[pos + 10] ?? 0;
-    const res2 = bytes[pos + 11] ?? 0;
+    const miningSpeed = view.getUint16(pos + 10, true);
     const maxChargePower = view.getFloat32(pos + 12, true);
     const droneRange = view.getFloat32(pos + 16, true);
     const vesselRange = view.getFloat32(pos + 20, true);
     const warpDistance = view.getFloat32(pos + 24, true);
 
-    if (slot >= count || seenSlots[slot] !== 0 || res0 !== 0 || res1 !== 0 || res2 !== 0) {
+    if (slot >= count || seenSlots[slot] !== 0 || res0 !== 0) {
       throw invalidBytes("Invalid logistics station header in snapshot.");
     }
     const kindCode = store.kind[slot] ?? 0;
     const isInterstellar = kindCode === KIND_CODE.InterstellarLogisticsStation;
     const isPlanetary = kindCode === KIND_CODE.PlanetaryLogisticsStation;
-    if (!isInterstellar && !isPlanetary) {
+    const isAdvancedMiner = kindCode === KIND_CODE.AdvancedMiningMachine;
+    if (!isInterstellar && !isPlanetary && !isAdvancedMiner) {
       throw invalidBytes("Logistics station record refers to a non-station slot.");
     }
-    const expectedStorageCount = isInterstellar ? 5 : 4;
-    if (
+    const expectedStorageCount = isAdvancedMiner ? 1 : isInterstellar ? 5 : 4;
+    if (isAdvancedMiner) {
+      if (
+        storageCount !== expectedStorageCount ||
+        outputStackSize > 4 ||
+        miningSpeed < 100 ||
+        miningSpeed > 300 ||
+        minDroneLoad !== 0 ||
+        minVesselLoad !== 0 ||
+        boolFlags !== 0 ||
+        maxChargePower !== 0 ||
+        droneRange !== 0 ||
+        vesselRange !== 0 ||
+        warpDistance !== 0
+      ) {
+        throw invalidBytes("Invalid advanced mining machine settings in snapshot.");
+      }
+    } else if (
       storageCount !== expectedStorageCount ||
       outputStackSize > 4 ||
+      miningSpeed !== 0 ||
       minDroneLoad < 1 ||
       minDroneLoad > 100 ||
       minVesselLoad < 1 ||
@@ -1327,6 +1357,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     const stIdx = store.sparseIndex[slot] ?? -1;
     const stp = store.stationPool;
     stp.outputStackSize[stIdx] = outputStackSize;
+    stp.miningSpeed[stIdx] = miningSpeed;
     stp.minDroneLoad[stIdx] = minDroneLoad;
     stp.minVesselLoad[stIdx] = minVesselLoad;
     stp.droneAutoReplenish[stIdx] = (boolFlags & (1 << 0)) !== 0 ? 1 : 0;
@@ -1338,7 +1369,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     stp.vesselRange[stIdx] = vesselRange;
     stp.warpDistance[stIdx] = warpDistance;
 
-    const maxBinding = isInterstellar ? 5 : 3;
+    const maxBinding = isAdvancedMiner ? -1 : isInterstellar ? 5 : 3;
     const base12 = stIdx * STATION_PORT_STRIDE;
     for (let p = 0; p < STATION_PORT_STRIDE; p += 1) {
       const binding = view.getInt8(pos + 28 + p);
@@ -1382,7 +1413,18 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       ) {
         throw invalidBytes(`Invalid station storage entry ${s}.`);
       }
-      if (itemId === 0) {
+      if (isAdvancedMiner) {
+        if (
+          itemId !== 0 ||
+          localMode > 1 ||
+          remoteMode !== 0 ||
+          maxCount < 0 ||
+          maxCount > 10000 ||
+          (sandboxMode !== 1 && sandboxMode !== 2 && sandboxProlif !== 0)
+        ) {
+          throw invalidBytes(`Invalid advanced mining machine storage entry ${s}.`);
+        }
+      } else if (itemId === 0) {
         if (
           maxCount !== 0 ||
           localMode !== 0 ||

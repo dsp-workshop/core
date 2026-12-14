@@ -208,16 +208,22 @@ export type BuildingItemId =
   | typeof ItemId.MiniFusionPowerPlant
   | typeof ItemId.SatelliteSubstation
   | typeof ItemId.GeothermalPowerStation
+  | typeof ItemId.MiningMachine
   | typeof ItemId.ArcSmelter
   | typeof ItemId.AssemblingMachineMkI
   | typeof ItemId.AssemblingMachineMkII
   | typeof ItemId.AssemblingMachineMkIII
+  | typeof ItemId.WaterPump
+  | typeof ItemId.OilExtractor
   | typeof ItemId.OilRefinery
   | typeof ItemId.ChemicalPlant
   | typeof ItemId.MiniatureParticleCollider
+  | typeof ItemId.EMRailEjector
+  | typeof ItemId.VerticalLaunchingSilo
   | typeof ItemId.SprayCoater
   | typeof ItemId.Fractionator
   | typeof ItemId.PlaneSmelter
+  | typeof ItemId.AdvancedMiningMachine
   | typeof ItemId.QuantumChemicalPlant
   | typeof ItemId.ReComposingAssembler
   | typeof ItemId.NegentropySmelter

@@ -2,6 +2,9 @@ export type { BlueprintExportOptions } from "./blueprint/projection.js";
 export {
   type Accumulator,
   type AccumulatorInitOptions,
+  type AdvancedMiningMachine,
+  type AdvancedMiningMachineDraft,
+  type AdvancedMiningMachineInitOptions,
   type AnyBuilding,
   type AnyBuildingDraft,
   type ArtificialStar,
@@ -47,6 +50,9 @@ export {
   type Diagnostic,
   DiagnosticCode,
   type DiagnosticRef,
+  type EMRailEjector,
+  type EMRailEjectorDraft,
+  type EMRailEjectorInitOptions,
   type EnergyExchanger,
   type EnergyExchangerDraft,
   type EnergyExchangerInitOptions,
@@ -77,6 +83,10 @@ export {
   type MiniatureParticleColliderInitOptions,
   type MiniFusionPowerPlant,
   type MiniFusionPowerPlantInitOptions,
+  type MiningMachine,
+  type MiningMachineInitOptions,
+  type OilExtractor,
+  type OilExtractorInitOptions,
   type OilRefinery,
   type OilRefineryDraft,
   type OilRefineryInitOptions,
@@ -131,6 +141,11 @@ export {
   TransportMode,
   type UprightBuilding,
   type UprightBuildingInitOptions,
+  type VerticalLaunchingSilo,
+  type VerticalLaunchingSiloDraft,
+  type VerticalLaunchingSiloInitOptions,
+  type WaterPump,
+  type WaterPumpInitOptions,
   type WindTurbine,
   type WindTurbineInitOptions,
   type WirelessPowerTower,
@@ -176,4 +191,11 @@ export {
   ToneId,
 } from "./generated/catalog.js";
 export { createHistory } from "./history/index.js";
-export type { CubicBezier3, Pose, Quaternion, Vector3 } from "./math/vec3.js";
+export type {
+  CircularSector,
+  CubicBezier3,
+  OrientedRect,
+  Pose,
+  Quaternion,
+  Vector3,
+} from "./math/vec3.js";

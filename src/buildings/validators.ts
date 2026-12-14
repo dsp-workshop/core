@@ -1171,3 +1171,216 @@ export function setArtificialStarSandboxBoost(
     : current & ~BUILDING_FLAGS.SANDBOX_BOOST;
   session.setDenseField(id, "flags", next, false);
 }
+
+// ============================================================================
+// Extraction & Dyson Sphere Launching Validators
+// ============================================================================
+
+function requireAdvancedMinerContext(
+  session: EditSession,
+  id: number,
+): { readonly stIdx: number; readonly off: number } {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.AdvancedMiningMachine) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not an advanced mining machine.",
+    );
+  }
+  const stIdx = store.sparseIndex[slot] ?? -1;
+  return { stIdx, off: stIdx * STATION_STORAGE_STRIDE };
+}
+
+export function setAdvancedMinerMiningSpeed(
+  session: EditSession,
+  id: number,
+  miningSpeed: number,
+): void {
+  requireAdvancedMinerContext(session, id);
+  const valid = checkIntRange(miningSpeed, 100, 300, "miningSpeed");
+  session.setStationScalar(id, "miningSpeed", valid);
+}
+
+export function setAdvancedMinerOutputStackSize(
+  session: EditSession,
+  id: number,
+  size: number | undefined,
+): void {
+  requireAdvancedMinerContext(session, id);
+  if (size === undefined) {
+    session.setStationScalar(id, "outputStackSize", 0);
+    return;
+  }
+  const valid = checkIntRange(size, 1, 4, "outputStackSize");
+  session.setStationScalar(id, "outputStackSize", valid);
+}
+
+export function setAdvancedMinerLocalMode(session: EditSession, id: number, mode: number): void {
+  const { off } = requireAdvancedMinerContext(session, id);
+  if (mode !== 0 && mode !== 1) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `AdvancedMiningMachine localMode must be Storage (0) or Supply (1), got ${String(mode)}.`,
+    );
+  }
+  const stp = session.store.stationPool;
+  session.setStationStore(id, 0, {
+    itemId: 0,
+    maxCount: stp.storeMaxCount[off] ?? 10000,
+    sandboxMode: stp.storeSandboxMode[off] ?? 0,
+    sandboxProliferator: stp.storeSandboxProliferator[off] ?? 0,
+    localMode: mode,
+    remoteMode: 0,
+  });
+}
+
+export function setAdvancedMinerStoreMaxCount(
+  session: EditSession,
+  id: number,
+  maxCount: number,
+): void {
+  const { off } = requireAdvancedMinerContext(session, id);
+  const valid = checkIntRange(maxCount, 0, 10000, "storage.maxCount");
+  const stp = session.store.stationPool;
+  session.setStationStore(id, 0, {
+    itemId: 0,
+    maxCount: valid,
+    sandboxMode: stp.storeSandboxMode[off] ?? 0,
+    sandboxProliferator: stp.storeSandboxProliferator[off] ?? 0,
+    localMode: stp.localModes[off] ?? 1,
+    remoteMode: 0,
+  });
+}
+
+export function setAdvancedMinerStoreSandboxMode(
+  session: EditSession,
+  id: number,
+  mode: number,
+): void {
+  const { off } = requireAdvancedMinerContext(session, id);
+  const valid = checkIntRange(mode, 0, 3, "storage.sandboxMode");
+  const stp = session.store.stationPool;
+  const keepProlif = valid === 1 || valid === 2;
+  session.setStationStore(id, 0, {
+    itemId: 0,
+    maxCount: stp.storeMaxCount[off] ?? 10000,
+    sandboxMode: valid,
+    sandboxProliferator: keepProlif ? (stp.storeSandboxProliferator[off] ?? 0) : 0,
+    localMode: stp.localModes[off] ?? 1,
+    remoteMode: 0,
+  });
+}
+
+export function setAdvancedMinerStoreSandboxProliferator(
+  session: EditSession,
+  id: number,
+  value: number,
+): void {
+  const { off } = requireAdvancedMinerContext(session, id);
+  const stp = session.store.stationPool;
+  const mode = stp.storeSandboxMode[off] ?? 0;
+  if (mode !== 1 && mode !== 2) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_STATE,
+      "sandboxProliferator requires sandboxMode to be KeepFull or KeepHalf.",
+    );
+  }
+  const valid = checkFiniteRange(value, 0, 4, "storage.sandboxProliferator");
+  session.setStationStore(id, 0, {
+    itemId: 0,
+    maxCount: stp.storeMaxCount[off] ?? 10000,
+    sandboxMode: mode,
+    sandboxProliferator: valid,
+    localMode: stp.localModes[off] ?? 1,
+    remoteMode: 0,
+  });
+}
+
+export function setEjectorOrbitId(
+  session: EditSession,
+  id: number,
+  orbitId: number | undefined,
+): void {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.EMRailEjector) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not an EM-Rail Ejector.",
+    );
+  }
+  const encoded = orbitId === undefined ? 0 : checkIntRange(orbitId, 1, 20, "orbitId");
+  const cleared = (store.flags[slot] ?? 0) & ~BUILDING_FLAGS.EJECTOR_ORBIT_MASK;
+  const next =
+    cleared | ((encoded << BUILDING_FLAGS.EJECTOR_ORBIT_SHIFT) & BUILDING_FLAGS.EJECTOR_ORBIT_MASK);
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setEjectorAutoOrbit(session: EditSession, id: number, autoOrbit: boolean): void {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.EMRailEjector) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not an EM-Rail Ejector.",
+    );
+  }
+  if (typeof autoOrbit !== "boolean") {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "autoOrbit must be a boolean value.");
+  }
+  const current = store.flags[slot] ?? 0;
+  const next = autoOrbit
+    ? current | BUILDING_FLAGS.AUTO_ORBIT
+    : current & ~BUILDING_FLAGS.AUTO_ORBIT;
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setEjectorSandboxBoost(session: EditSession, id: number, boost: boolean): void {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.EMRailEjector) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not an EM-Rail Ejector.",
+    );
+  }
+  if (typeof boost !== "boolean") {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "sandboxBoost must be a boolean value.",
+    );
+  }
+  const current = store.flags[slot] ?? 0;
+  const next = boost
+    ? current | BUILDING_FLAGS.SANDBOX_BOOST
+    : current & ~BUILDING_FLAGS.SANDBOX_BOOST;
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setSiloSandboxBoost(session: EditSession, id: number, boost: boolean): void {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.VerticalLaunchingSilo) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not a vertical launching silo.",
+    );
+  }
+  if (typeof boost !== "boolean") {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "sandboxBoost must be a boolean value.",
+    );
+  }
+  const current = store.flags[slot] ?? 0;
+  const next = boost
+    ? current | BUILDING_FLAGS.SANDBOX_BOOST
+    : current & ~BUILDING_FLAGS.SANDBOX_BOOST;
+  session.setDenseField(id, "flags", next, false);
+}

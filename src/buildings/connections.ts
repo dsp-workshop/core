@@ -29,8 +29,15 @@ import {
 
 const BELT_CONNECTION_MAX_DIST_SQ = Math.fround(5.3);
 const PORT_CONNECTION_MAX_DIST_SQ = Math.fround(16);
+const OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ = Math.fround(28);
 const SORTER_BELT_MAX_DIST_SQ = Math.fround(5);
 const SORTER_SLOT_COINCIDENCE_MAX_DIST_SQ = Math.fround(1e-8);
+
+function getPortConnectionMaxDistSq(kindCode: number): number {
+  return kindCode === KIND_CODE.OilExtractor
+    ? OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ
+    : PORT_CONNECTION_MAX_DIST_SQ;
+}
 
 function readSlotPos(store: FactoryStore, slot: number): Vector3 {
   return {
@@ -244,7 +251,7 @@ export function connectBeltToPort(
     toWorld(readSlotPos(store, beltSlot)),
     toWorld(readSlotPos(store, portSlot)),
   );
-  if (distSq > PORT_CONNECTION_MAX_DIST_SQ) {
+  if (distSq > getPortConnectionMaxDistSq(store.kind[portSlot] ?? 0)) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
       "Belt-to-port connection exceeds maximum native placement distance.",
@@ -304,7 +311,7 @@ export function connectPortToBelt(
     toWorld(readSlotPos(store, beltSlot)),
     toWorld(readSlotPos(store, portSlot)),
   );
-  if (distSq > PORT_CONNECTION_MAX_DIST_SQ) {
+  if (distSq > getPortConnectionMaxDistSq(store.kind[portSlot] ?? 0)) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
       "Port-to-belt connection exceeds maximum native placement distance.",

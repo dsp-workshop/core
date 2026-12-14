@@ -65,7 +65,8 @@ export type StationScalarField =
   | "warpDistance"
   | "warperRequired"
   | "minVesselLoad"
-  | "vesselAutoReplenish";
+  | "vesselAutoReplenish"
+  | "miningSpeed";
 
 type PatchOp =
   | {
@@ -393,6 +394,8 @@ function readStationScalar(store: FactoryStore, stIdx: number, field: StationSca
       return stp.minVesselLoad[stIdx] ?? 100;
     case "vesselAutoReplenish":
       return stp.vesselAutoReplenish[stIdx] ?? 0;
+    case "miningSpeed":
+      return stp.miningSpeed[stIdx] ?? 100;
   }
 }
 
@@ -436,6 +439,9 @@ function writeStationScalar(
       return;
     case "vesselAutoReplenish":
       stp.vesselAutoReplenish[stIdx] = value;
+      return;
+    case "miningSpeed":
+      stp.miningSpeed[stIdx] = value;
       return;
   }
 }
@@ -1148,11 +1154,12 @@ export class EditSession {
     const kindCode = this.store.kind[slot] ?? 0;
     if (
       kindCode !== KIND_CODE.PlanetaryLogisticsStation &&
-      kindCode !== KIND_CODE.InterstellarLogisticsStation
+      kindCode !== KIND_CODE.InterstellarLogisticsStation &&
+      kindCode !== KIND_CODE.AdvancedMiningMachine
     ) {
       throw new FactoryError(
         FactoryErrorCode.INVALID_ARGUMENT,
-        "Building is not a logistics station.",
+        "Building is not a station-backed facility.",
       );
     }
     const stIdx = this.store.sparseIndex[slot] ?? -1;
@@ -1187,11 +1194,12 @@ export class EditSession {
     const kindCode = this.store.kind[slot] ?? 0;
     if (
       kindCode !== KIND_CODE.PlanetaryLogisticsStation &&
-      kindCode !== KIND_CODE.InterstellarLogisticsStation
+      kindCode !== KIND_CODE.InterstellarLogisticsStation &&
+      kindCode !== KIND_CODE.AdvancedMiningMachine
     ) {
       throw new FactoryError(
         FactoryErrorCode.INVALID_ARGUMENT,
-        "Building is not a logistics station.",
+        "Building is not a station-backed facility.",
       );
     }
     const stIdx = this.store.sparseIndex[slot] ?? -1;

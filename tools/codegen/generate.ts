@@ -81,8 +81,10 @@ interface RawPrefab {
   addonAreaColPoses: RawPose[];
   addonAreaSize: RawVec3[];
   colliders: RawCollider[];
+  buildCollider: RawCollider;
   buildColliders: RawCollider[];
   landPoints: RawVec3[];
+  waterPoints: RawVec3[];
   alternateModels?: RawAlternateModel[];
 }
 
@@ -190,6 +192,12 @@ const BUILDING_KINDS = [
   "StorageTank",
   "PlanetaryLogisticsStation",
   "InterstellarLogisticsStation",
+  "MiningMachine",
+  "WaterPump",
+  "OilExtractor",
+  "AdvancedMiningMachine",
+  "EMRailEjector",
+  "VerticalLaunchingSilo",
 ] as const;
 
 type BuildingKindName = (typeof BUILDING_KINDS)[number];
@@ -236,11 +244,16 @@ const ALLOWED_BUILDING_KIND_BY_ITEM_ID = new Map<number, BuildingKindName>([
   [2103, "PlanetaryLogisticsStation"],
   [2104, "InterstellarLogisticsStation"],
   [2106, "StorageTank"],
+  [2301, "MiningMachine"],
+  [2306, "WaterPump"],
+  [2307, "OilExtractor"],
+  [2311, "EMRailEjector"],
+  [2312, "VerticalLaunchingSilo"],
+  [2316, "AdvancedMiningMachine"],
 ]);
 
 const EXCLUDED_PREFAB_IDS = new Set<number>([
-  2040, 2107, 2207, 2301, 2306, 2307, 2311, 2312, 2316, 2401, 3001, 3002, 3003, 3004, 3005, 3006,
-  3007, 3008, 3009, 3010,
+  2040, 2107, 2207, 2401, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010,
 ]);
 
 const STANDARD_PALETTE_ENTRIES: readonly (readonly [string, number])[] = [
@@ -736,8 +749,10 @@ function generateCatalogSource(catalog: RawCatalog): string {
     "  readonly stationDronePos: Vec3;",
     "  readonly stationShipPos: Vec3;",
     "  readonly colliders: readonly ColliderSpec[];",
+    "  readonly buildColliderExt: Vec3;",
     "  readonly buildColliders: readonly ColliderSpec[];",
     "  readonly landPoints: readonly Vec3[];",
+    "  readonly waterPoints: readonly Vec3[];",
     "  readonly cullingHeight: number;",
     "  readonly inserterStackSize: number;",
     "  readonly beltSpeed: number;",
@@ -1071,8 +1086,10 @@ function generateCatalogSource(catalog: RawCatalog): string {
     out.push(`    stationDronePos: ${fmtVec3(p.stationDronePos)},`);
     out.push(`    stationShipPos: ${fmtVec3(p.stationShipPos)},`);
     out.push(...fmtColliderArray("colliders", p.colliders, "    "));
+    out.push(`    buildColliderExt: ${fmtVec3(p.buildCollider.ext)},`);
     out.push(...fmtColliderArray("buildColliders", p.buildColliders, "    "));
     out.push(...fmtVec3Array("landPoints", p.landPoints, "    "));
+    out.push(...fmtVec3Array("waterPoints", p.waterPoints, "    "));
     out.push(`    cullingHeight: ${fmtNum(f32(p.cullingHeight))},`);
     out.push(`    inserterStackSize: ${p.inserterStackSize},`);
     out.push(`    beltSpeed: ${p.beltSpeed},`);

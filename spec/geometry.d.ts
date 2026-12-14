@@ -46,3 +46,27 @@ export interface CubicBezier3 {
   /** End anchor point. */
   readonly p3: Vector3;
 }
+
+/** Horizontal circular sector in factory grid coordinates. */
+export interface CircularSector {
+  /** Sector center (apex) in factory grid coordinates. */
+  readonly center: Vector3;
+  /** Central facing direction yaw in degrees (clockwise from `+Y`, matching {@link UprightBuilding.yaw}). */
+  readonly yaw: number;
+  /** Sector radius in horizontal grid cells. */
+  readonly radius: number;
+  /** Half opening angle in degrees (total opening angle is `2 * halfAngle`). */
+  readonly halfAngle: number;
+}
+
+/** Horizontal oriented rectangle (2D OBB) in factory grid coordinates. */
+export interface OrientedRect {
+  /** Rectangle center in factory grid coordinates. */
+  readonly center: Vector3;
+  /** Primary axis orientation yaw in degrees (clockwise from `+Y`, matching {@link UprightBuilding.yaw}). */
+  readonly yaw: number;
+  /** Half length along the primary axis in horizontal grid cells. */
+  readonly halfLength: number;
+  /** Half width perpendicular to the primary axis in horizontal grid cells. */
+  readonly halfWidth: number;
+}

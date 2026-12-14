@@ -22,7 +22,7 @@ import {
   type SorterItemId,
   type ToneId,
 } from "./generated/catalog.js";
-import type { CubicBezier3, Pose, Vector3 } from "./math/vec3.js";
+import type { CircularSector, CubicBezier3, OrientedRect, Pose, Vector3 } from "./math/vec3.js";
 
 /** Physical port arrangement variant of a splitter. */
 export const SplitterLayout = Object.freeze({
@@ -871,7 +871,104 @@ export interface InterstellarLogisticsStationDraft
     CanPlanetaryTransportDraft,
     CanInterstellarTransportDraft {}
 
-/** Discriminated union of all 29 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Creation options for adding a {@link MiningMachine} via {@link FactoryDraft.add}. */
+export interface MiningMachineInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.MiningMachine;
+}
+
+/** Read-only mining machine with one conveyor belt output port and power consumption. */
+export interface MiningMachine extends UprightBuilding, HasPorts, CanConsumePower {
+  readonly kind: typeof BuildingKind.MiningMachine;
+  readonly itemId: typeof ItemId.MiningMachine;
+  resolveMiningArea(): CircularSector;
+}
+
+/** Creation options for adding a {@link WaterPump} via {@link FactoryDraft.add}. */
+export interface WaterPumpInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.WaterPump;
+}
+
+/** Read-only water pump with one conveyor belt output port and power consumption. */
+export interface WaterPump extends UprightBuilding, HasPorts, CanConsumePower {
+  readonly kind: typeof BuildingKind.WaterPump;
+  readonly itemId: typeof ItemId.WaterPump;
+  resolveWaterIntakes(): readonly Vector3[];
+}
+
+/** Creation options for adding an {@link OilExtractor} via {@link FactoryDraft.add}. */
+export interface OilExtractorInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.OilExtractor;
+}
+
+/** Read-only oil extractor with one conveyor belt output port and power consumption. */
+export interface OilExtractor extends UprightBuilding, HasPorts, CanConsumePower {
+  readonly kind: typeof BuildingKind.OilExtractor;
+  readonly itemId: typeof ItemId.OilExtractor;
+}
+
+/** Creation options for adding an {@link AdvancedMiningMachine} via {@link FactoryDraft.add}. */
+export interface AdvancedMiningMachineInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.AdvancedMiningMachine;
+}
+
+/** Read-only advanced mining machine with nine belt output ports and a single built-in drone-supply buffer. */
+export interface AdvancedMiningMachine extends UprightBuilding, HasPorts, CanConsumePower {
+  readonly kind: typeof BuildingKind.AdvancedMiningMachine;
+  readonly itemId: typeof ItemId.AdvancedMiningMachine;
+  readonly miningSpeed: number;
+  readonly outputStackSize: number | undefined;
+  readonly localMode: typeof TransportMode.Storage | typeof TransportMode.Supply;
+  readonly storage: Omit<StationStore, "itemId">;
+  resolveMiningArea(): OrientedRect;
+}
+
+/** Mutable {@link AdvancedMiningMachine} handle valid only inside an active `editFactory` session. */
+export interface AdvancedMiningMachineDraft extends Omit<AdvancedMiningMachine, "storage"> {
+  miningSpeed: number;
+  outputStackSize: number | undefined;
+  localMode: typeof TransportMode.Storage | typeof TransportMode.Supply;
+  readonly storage: Omit<StationStoreDraft, "itemId">;
+}
+
+/** Creation options for adding an {@link EMRailEjector} via {@link FactoryDraft.add}. */
+export interface EMRailEjectorInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.EMRailEjector;
+}
+
+/** Read-only EM-Rail Ejector with four sorter slots and Dyson swarm orbit targeting configuration. */
+export interface EMRailEjector extends UprightBuilding, HasSlots, CanConsumePower {
+  readonly kind: typeof BuildingKind.EMRailEjector;
+  readonly itemId: typeof ItemId.EMRailEjector;
+  readonly orbitId: number | undefined;
+  readonly autoOrbit: boolean;
+  readonly sandboxBoost: boolean;
+}
+
+/** Mutable {@link EMRailEjector} handle valid only inside an active `editFactory` session. */
+export interface EMRailEjectorDraft extends EMRailEjector {
+  orbitId: number | undefined;
+  autoOrbit: boolean;
+  sandboxBoost: boolean;
+}
+
+/** Creation options for adding a {@link VerticalLaunchingSilo} via {@link FactoryDraft.add}. */
+export interface VerticalLaunchingSiloInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.VerticalLaunchingSilo;
+}
+
+/** Read-only vertical launching silo with three sorter slots and power consumption. */
+export interface VerticalLaunchingSilo extends UprightBuilding, HasSlots, CanConsumePower {
+  readonly kind: typeof BuildingKind.VerticalLaunchingSilo;
+  readonly itemId: typeof ItemId.VerticalLaunchingSilo;
+  readonly sandboxBoost: boolean;
+}
+
+/** Mutable {@link VerticalLaunchingSilo} handle valid only inside an active `editFactory` session. */
+export interface VerticalLaunchingSiloDraft extends VerticalLaunchingSilo {
+  sandboxBoost: boolean;
+}
+
+/** Discriminated union of all 35 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -901,9 +998,15 @@ export type AnyBuilding =
   | DepotMkII
   | StorageTank
   | PlanetaryLogisticsStation
-  | InterstellarLogisticsStation;
+  | InterstellarLogisticsStation
+  | MiningMachine
+  | WaterPump
+  | OilExtractor
+  | AdvancedMiningMachine
+  | EMRailEjector
+  | VerticalLaunchingSilo;
 
-/** Discriminated union of all 29 concrete building handles returned inside {@link FactoryDraft}. */
+/** Discriminated union of all 35 concrete building handles returned inside {@link FactoryDraft}. */
 export type AnyBuildingDraft =
   | ConveyorBeltDraft
   | SorterDraft
@@ -933,9 +1036,15 @@ export type AnyBuildingDraft =
   | DepotMkIIDraft
   | StorageTankDraft
   | PlanetaryLogisticsStationDraft
-  | InterstellarLogisticsStationDraft;
+  | InterstellarLogisticsStationDraft
+  | MiningMachine
+  | WaterPump
+  | OilExtractor
+  | AdvancedMiningMachineDraft
+  | EMRailEjectorDraft
+  | VerticalLaunchingSiloDraft;
 
-/** Discriminated union of all 29 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 35 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -965,7 +1074,13 @@ export type BuildingInitOptions =
   | DepotMkIIInitOptions
   | StorageTankInitOptions
   | PlanetaryLogisticsStationInitOptions
-  | InterstellarLogisticsStationInitOptions;
+  | InterstellarLogisticsStationInitOptions
+  | MiningMachineInitOptions
+  | WaterPumpInitOptions
+  | OilExtractorInitOptions
+  | AdvancedMiningMachineInitOptions
+  | EMRailEjectorInitOptions
+  | VerticalLaunchingSiloInitOptions;
 
 /** Rigid-body placement options for merging or diagnosing a `source` factory view onto a `target`. */
 export interface MergeOptions {
@@ -1007,6 +1122,12 @@ export interface FactoryDraft {
   add(options: StorageTankInitOptions): StorageTankDraft;
   add(options: PlanetaryLogisticsStationInitOptions): PlanetaryLogisticsStationDraft;
   add(options: InterstellarLogisticsStationInitOptions): InterstellarLogisticsStationDraft;
+  add(options: MiningMachineInitOptions): MiningMachine;
+  add(options: WaterPumpInitOptions): WaterPump;
+  add(options: OilExtractorInitOptions): OilExtractor;
+  add(options: AdvancedMiningMachineInitOptions): AdvancedMiningMachineDraft;
+  add(options: EMRailEjectorInitOptions): EMRailEjectorDraft;
+  add(options: VerticalLaunchingSiloInitOptions): VerticalLaunchingSiloDraft;
   add(options: BuildingInitOptions): AnyBuildingDraft;
   remove(building: Building | number): boolean;
   connect(from: ConveyorBelt, to: ConveyorBelt): void;
@@ -1107,6 +1228,9 @@ export const DiagnosticCode = Object.freeze({
   SORTER_TOO_SKEW: "SORTER_TOO_SKEW",
   SORTER_BELT_TOO_FAR: "SORTER_BELT_TOO_FAR",
   STATION_TOO_CLOSE: "STATION_TOO_CLOSE",
+  ADVANCED_MINER_TOO_CLOSE: "ADVANCED_MINER_TOO_CLOSE",
+  EJECTOR_TOO_CLOSE: "EJECTOR_TOO_CLOSE",
+  EJECTOR_BLOCKED: "EJECTOR_BLOCKED",
   POWER_TOO_CLOSE: "POWER_TOO_CLOSE",
   WIND_TOO_CLOSE: "WIND_TOO_CLOSE",
   GEOTHERMAL_TOO_CLOSE: "GEOTHERMAL_TOO_CLOSE",
