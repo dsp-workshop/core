@@ -80,6 +80,15 @@ const MAX_BUILD_HEIGHT = (264.5 - 200.2) / LAYER_METRES + 1e-4;
 const GROUND_HEIGHT_EPS = 0.01;
 const SORTER_BELT_MAX_DIST_SQ = 5;
 const SORTER_SLOT_COINCIDE_SQ = 1e-4;
+const PLS_PLS_MIN_DIST_SQ = 225; // 15.0 m squared
+const ILS_MIN_DIST_SQ = 841; // 29.0 m squared
+
+function isStationKind(kindCode: number): boolean {
+  return (
+    kindCode === KIND_CODE.PlanetaryLogisticsStation ||
+    kindCode === KIND_CODE.InterstellarLogisticsStation
+  );
+}
 
 function getStackLimit(kindCode: number): number {
   if (kindCode === KIND_CODE.Lab) return 15;
@@ -333,12 +342,16 @@ function runSingleViewDiagnostics(
   const bvh = getSyncedFactoryBvh(store);
   const queryScratch: number[] = [];
   const seenCollidePairs = new Set<number>();
+  const stationSlots: number[] = [];
   const n = store.count;
 
   for (let i = 0; i < slots.length; i += 1) {
     const slot = slots[i]!;
     const id = store.buildingId[slot] ?? 0;
     const kindCode = store.kind[slot] ?? 0;
+    if (isStationKind(kindCode)) {
+      stationSlots.push(slot);
+    }
     const posZ = store.posZ[slot] ?? 0;
     const slotScaleX = getSlotScaleX(store, slot, latCtx);
 
@@ -653,7 +666,37 @@ function runSingleViewDiagnostics(
     }
   }
 
-  // 5. BELT_OVERLAP
+  // 5. STATION_TOO_CLOSE (pairwise 3D chord distance: < 15m PLS-PLS, < 29m involving ILS)
+  for (let i = 0; i < stationSlots.length; i += 1) {
+    const slotA = stationSlots[i]!;
+    const kindA = store.kind[slotA] ?? 0;
+    const idA = store.buildingId[slotA] ?? 0;
+    const ax = store.posX[slotA] ?? 0;
+    const ay = store.posY[slotA] ?? 0;
+    const az = store.posZ[slotA] ?? 0;
+    const scaleA = getSlotScaleX(store, slotA, latCtx);
+    for (let j = i + 1; j < stationSlots.length; j += 1) {
+      const slotB = stationSlots[j]!;
+      const kindB = store.kind[slotB] ?? 0;
+      const scaleX = latCtx.active ? Math.min(scaleA, getSlotScaleX(store, slotB, latCtx)) : 1;
+      const dx = ((store.posX[slotB] ?? 0) - ax) * GRID_METRES * scaleX;
+      const dy = ((store.posY[slotB] ?? 0) - ay) * GRID_METRES;
+      const dz = ((store.posZ[slotB] ?? 0) - az) * LAYER_METRES;
+      const minDistSq =
+        kindA === KIND_CODE.InterstellarLogisticsStation ||
+        kindB === KIND_CODE.InterstellarLogisticsStation
+          ? ILS_MIN_DIST_SQ
+          : PLS_PLS_MIN_DIST_SQ;
+      if (dx * dx + dy * dy + dz * dz < minDistSq) {
+        pushDiag(diagnostics, DiagnosticCode.STATION_TOO_CLOSE, [
+          buildingRef(idA),
+          buildingRef(store.buildingId[slotB] ?? 0),
+        ]);
+      }
+    }
+  }
+
+  // 6. BELT_OVERLAP
   const overlapRecords = collectOverlapRecords(binding, "target");
   const beltPairs = findBeltOverlapPairs(overlapRecords, false, maxLatitude);
   for (let i = 0; i < beltPairs.length; i += 1) {
@@ -1467,7 +1510,51 @@ export function diagnoseMerge(
     }
   }
 
-  // 4. Unified BELT_OVERLAP (BVH-localized target candidates + transformed source, skipping target-target)
+  // 4. Cross-factory STATION_TOO_CLOSE (source stations vs target stations)
+  if (targetStore.stationPool.count > 0) {
+    const srcStations: TransformedSourceItem[] = [];
+    for (let i = 0; i < srcItems.length; i += 1) {
+      const si = srcItems[i]!;
+      if (isStationKind(si.kindCode)) {
+        srcStations.push(si);
+      }
+    }
+    if (srcStations.length > 0) {
+      const stPool = targetStore.stationPool;
+      for (let ti = 0; ti < stPool.count; ti += 1) {
+        const tSlot = stPool.ownerSlot[ti] ?? -1;
+        if (tSlot < 0 || (targetIncludes !== undefined && !targetIncludes(tSlot))) continue;
+        const tKind = targetStore.kind[tSlot] ?? 0;
+        const tId = targetStore.buildingId[tSlot] ?? 0;
+        const tx = targetStore.posX[tSlot] ?? 0;
+        const ty = targetStore.posY[tSlot] ?? 0;
+        const tz = targetStore.posZ[tSlot] ?? 0;
+        const tScaleX = getSlotScaleX(targetStore, tSlot, latCtx);
+        for (let si = 0; si < srcStations.length; si += 1) {
+          const item = srcStations[si]!;
+          const scaleX = latCtx.active ? Math.min(tScaleX, latCtx.scaleXAtY(item.pos.y)) : 1;
+          const dx = (item.pos.x - tx) * GRID_METRES * scaleX;
+          const dy = (item.pos.y - ty) * GRID_METRES;
+          const dz = (item.pos.z - tz) * LAYER_METRES;
+          const minDistSq =
+            item.kindCode === KIND_CODE.InterstellarLogisticsStation ||
+            tKind === KIND_CODE.InterstellarLogisticsStation
+              ? ILS_MIN_DIST_SQ
+              : PLS_PLS_MIN_DIST_SQ;
+          if (dx * dx + dy * dy + dz * dz < minDistSq) {
+            pushMergeDiag(
+              out,
+              DiagnosticCode.STATION_TOO_CLOSE,
+              [buildingRef(item.srcId)],
+              [buildingRef(tId)],
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // 5. Unified BELT_OVERLAP (BVH-localized target candidates + transformed source, skipping target-target)
   const sourceRecords = collectOverlapRecords(sourceBinding, "source", transform);
   let hasSourceBelt = false;
   const candidateTargetSlots = new Set<number>();

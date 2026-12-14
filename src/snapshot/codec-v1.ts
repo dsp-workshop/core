@@ -18,6 +18,8 @@ import {
   PORT_DIR,
   reserveBeltPoolCapacity,
   reserveDecodedStoreCapacities,
+  STATION_PORT_STRIDE,
+  STATION_STORAGE_STRIDE,
   slotOf,
 } from "../engine/factory-store.js";
 import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
@@ -31,7 +33,7 @@ const MAGIC_3 = 0x57; // 'W'
 const FORMAT_VERSION = 1;
 const FORMAT_FLAGS = 0;
 
-const HEADER_BYTES = 56;
+const HEADER_BYTES = 60;
 const DENSE_BYTES_PER_BUILDING = 59;
 const EDGE_BYTES = 12;
 const BELT_SIGNAL_BYTES = 10;
@@ -42,6 +44,9 @@ const MONITOR_BYTES = 38;
 const SPRAY_COATER_BYTES = 12;
 const DEPOT_MIN_BYTES = 6 + 30 * 2;
 const TANK_BYTES = 4;
+const STATION_HEADER_BYTES = 40;
+const STATION_STORE_ENTRY_BYTES = 16;
+const STATION_MIN_BYTES = STATION_HEADER_BYTES + 4 * STATION_STORE_ENTRY_BYTES;
 const CRC_BYTES = 4;
 
 const MAX_MONITOR_CARGO_BYTES = 120 * 60 * 10;
@@ -159,11 +164,18 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
   const sprayCoaterCount = store.sprayCoaterPool.count;
   const depotCount = store.depotPool.count;
   const tankCount = store.tankPool.count;
+  const stationCount = store.stationPool.count;
 
   let depotBytes = 0;
   for (let i = 0; i < depotCount; i += 1) {
     const cells = store.depotPool.cellCount[i] ?? 30;
     depotBytes += 6 + cells * 2;
+  }
+
+  let stationBytes = 0;
+  for (let i = 0; i < stationCount; i += 1) {
+    const storageCount = store.stationPool.storageCount[i] ?? 4;
+    stationBytes += STATION_HEADER_BYTES + storageCount * STATION_STORE_ENTRY_BYTES;
   }
 
   const totalBytes =
@@ -178,6 +190,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     sprayCoaterCount * SPRAY_COATER_BYTES +
     depotBytes +
     tankCount * TANK_BYTES +
+    stationBytes +
     CRC_BYTES;
 
   const out = new Uint8Array(totalBytes);
@@ -201,6 +214,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
   view.setUint32(44, sprayCoaterCount >>> 0, true);
   view.setUint32(48, depotCount >>> 0, true);
   view.setUint32(52, tankCount >>> 0, true);
+  view.setUint32(56, stationCount >>> 0, true);
 
   let pos = HEADER_BYTES;
 
@@ -413,6 +427,48 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     pos += TANK_BYTES;
   }
 
+  // LogisticsStations block
+  const stp = store.stationPool;
+  for (let i = 0; i < stationCount; i += 1) {
+    const storageCount = stp.storageCount[i] ?? 4;
+    view.setUint32(pos, (stp.ownerSlot[i] ?? 0) >>> 0, true);
+    out[pos + 4] = storageCount;
+    out[pos + 5] = stp.outputStackSize[i] ?? 0;
+    out[pos + 6] = stp.minDroneLoad[i] ?? 10;
+    out[pos + 7] = stp.minVesselLoad[i] ?? 100;
+    let boolFlags = 0;
+    if ((stp.droneAutoReplenish[i] ?? 0) !== 0) boolFlags |= 1 << 0;
+    if ((stp.includeOrbitalCollector[i] ?? 0) !== 0) boolFlags |= 1 << 1;
+    if ((stp.warperRequired[i] ?? 0) !== 0) boolFlags |= 1 << 2;
+    if ((stp.vesselAutoReplenish[i] ?? 0) !== 0) boolFlags |= 1 << 3;
+    out[pos + 8] = boolFlags;
+    out[pos + 9] = 0;
+    out[pos + 10] = 0;
+    out[pos + 11] = 0;
+    view.setFloat32(pos + 12, stp.maxChargePower[i] ?? 12, true);
+    view.setFloat32(pos + 16, stp.droneRange[i] ?? 180, true);
+    view.setFloat32(pos + 20, stp.vesselRange[i] ?? 0, true);
+    view.setFloat32(pos + 24, stp.warpDistance[i] ?? 12, true);
+    const base12 = i * STATION_PORT_STRIDE;
+    for (let p = 0; p < STATION_PORT_STRIDE; p += 1) {
+      view.setInt8(pos + 28 + p, stp.portBindings[base12 + p] ?? -1);
+    }
+    pos += STATION_HEADER_BYTES;
+    const base5 = i * STATION_STORAGE_STRIDE;
+    for (let s = 0; s < storageCount; s += 1) {
+      view.setUint16(pos, stp.storeItemId[base5 + s] ?? 0, true);
+      out[pos + 2] = stp.localModes[base5 + s] ?? 0;
+      out[pos + 3] = stp.remoteModes[base5 + s] ?? 0;
+      out[pos + 4] = stp.storeSandboxMode[base5 + s] ?? 0;
+      out[pos + 5] = 0;
+      out[pos + 6] = 0;
+      out[pos + 7] = 0;
+      view.setInt32(pos + 8, stp.storeMaxCount[base5 + s] ?? 0, true);
+      view.setFloat32(pos + 12, stp.storeSandboxProliferator[base5 + s] ?? 0, true);
+      pos += STATION_STORE_ENTRY_BYTES;
+    }
+  }
+
   // Trailing IEEE 802.3 CRC32
   const checksum = crc32(out, 0, totalBytes - CRC_BYTES);
   view.setUint32(totalBytes - CRC_BYTES, checksum, true);
@@ -482,6 +538,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   const sprayCoaterCount = view.getUint32(44, true);
   const depotCount = view.getUint32(48, true);
   const tankCount = view.getUint32(52, true);
+  const stationCount = view.getUint32(56, true);
 
   if (nextId < 1 || nextId > 0x7fffffff) {
     throw invalidBytes(`Invalid nextId in snapshot header: ${nextId}.`);
@@ -498,7 +555,8 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     monitorCount * MONITOR_BYTES +
     sprayCoaterCount * SPRAY_COATER_BYTES +
     depotCount * DEPOT_MIN_BYTES +
-    tankCount * TANK_BYTES;
+    tankCount * TANK_BYTES +
+    stationCount * STATION_MIN_BYTES;
 
   if (!Number.isSafeInteger(minPayloadBytes) || minPayloadBytes > payloadEnd) {
     throw invalidBytes("Snapshot header counts exceed available payload length.");
@@ -518,6 +576,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     sprayCoaters: sprayCoaterCount,
     depots: depotCount,
     tanks: tankCount,
+    stations: stationCount,
   });
 
   const expYawWire = new Float32Array(count);
@@ -588,6 +647,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   let actualSprayCoaters = 0;
   let actualDepots = 0;
   let actualTanks = 0;
+  let actualStations = 0;
   let actualBelts = 0;
 
   const specsMap = BUILDING_SPECS as Record<number, (typeof BUILDING_SPECS)[BuildingItemId]>;
@@ -756,6 +816,13 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         }
         actualTanks += 1;
         break;
+      case KIND_CODE.PlanetaryLogisticsStation:
+      case KIND_CODE.InterstellarLogisticsStation:
+        if (actualStations >= stationCount) {
+          throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+        }
+        actualStations += 1;
+        break;
     }
 
     store.kind[slot] = kindCode;
@@ -773,6 +840,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     actualSprayCoaters !== sprayCoaterCount ||
     actualDepots !== depotCount ||
     actualTanks !== tankCount ||
+    actualStations !== stationCount ||
     beltSignalCount > actualBelts
   ) {
     throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
@@ -1185,6 +1253,156 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       throw invalidBytes("Invalid storage tank record.");
     }
     seenSlots[slot] = 1;
+  }
+
+  // Read logistics stations
+  for (let i = 0; i < stationCount; i += 1) {
+    if (pos + STATION_HEADER_BYTES > payloadEnd) {
+      throw invalidBytes("Snapshot truncated in logistics stations section.");
+    }
+    const slot = view.getUint32(pos, true);
+    const storageCount = bytes[pos + 4] ?? 0;
+    const outputStackSize = bytes[pos + 5] ?? 0;
+    const minDroneLoad = bytes[pos + 6] ?? 0;
+    const minVesselLoad = bytes[pos + 7] ?? 0;
+    const boolFlags = bytes[pos + 8] ?? 0;
+    const res0 = bytes[pos + 9] ?? 0;
+    const res1 = bytes[pos + 10] ?? 0;
+    const res2 = bytes[pos + 11] ?? 0;
+    const maxChargePower = view.getFloat32(pos + 12, true);
+    const droneRange = view.getFloat32(pos + 16, true);
+    const vesselRange = view.getFloat32(pos + 20, true);
+    const warpDistance = view.getFloat32(pos + 24, true);
+
+    if (slot >= count || seenSlots[slot] !== 0 || res0 !== 0 || res1 !== 0 || res2 !== 0) {
+      throw invalidBytes("Invalid logistics station header in snapshot.");
+    }
+    const kindCode = store.kind[slot] ?? 0;
+    const isInterstellar = kindCode === KIND_CODE.InterstellarLogisticsStation;
+    const isPlanetary = kindCode === KIND_CODE.PlanetaryLogisticsStation;
+    if (!isInterstellar && !isPlanetary) {
+      throw invalidBytes("Logistics station record refers to a non-station slot.");
+    }
+    const expectedStorageCount = isInterstellar ? 5 : 4;
+    if (
+      storageCount !== expectedStorageCount ||
+      outputStackSize > 4 ||
+      minDroneLoad < 1 ||
+      minDroneLoad > 100 ||
+      minVesselLoad < 1 ||
+      minVesselLoad > 100 ||
+      (boolFlags & ~0b1111) !== 0 ||
+      !isFiniteF32(maxChargePower) ||
+      maxChargePower < (isInterstellar ? 30 : 6) ||
+      maxChargePower > (isInterstellar ? 300 : 60) ||
+      !isFiniteF32(droneRange) ||
+      droneRange < 1 ||
+      droneRange > 180 ||
+      !isFiniteF32(vesselRange) ||
+      (vesselRange !== 0 && (vesselRange < 1 || vesselRange > 60)) ||
+      !isFiniteF32(warpDistance) ||
+      warpDistance < Math.fround(0.2) ||
+      warpDistance > 60
+    ) {
+      throw invalidBytes("Invalid logistics station settings in snapshot.");
+    }
+    if (pos + STATION_HEADER_BYTES + storageCount * STATION_STORE_ENTRY_BYTES > payloadEnd) {
+      throw invalidBytes("Snapshot truncated in logistics station storage entries.");
+    }
+
+    seenSlots[slot] = 1;
+    const stIdx = store.sparseIndex[slot] ?? -1;
+    const stp = store.stationPool;
+    stp.outputStackSize[stIdx] = outputStackSize;
+    stp.minDroneLoad[stIdx] = minDroneLoad;
+    stp.minVesselLoad[stIdx] = minVesselLoad;
+    stp.droneAutoReplenish[stIdx] = (boolFlags & (1 << 0)) !== 0 ? 1 : 0;
+    stp.includeOrbitalCollector[stIdx] = (boolFlags & (1 << 1)) !== 0 ? 1 : 0;
+    stp.warperRequired[stIdx] = (boolFlags & (1 << 2)) !== 0 ? 1 : 0;
+    stp.vesselAutoReplenish[stIdx] = (boolFlags & (1 << 3)) !== 0 ? 1 : 0;
+    stp.maxChargePower[stIdx] = maxChargePower;
+    stp.droneRange[stIdx] = droneRange;
+    stp.vesselRange[stIdx] = vesselRange;
+    stp.warpDistance[stIdx] = warpDistance;
+
+    const maxBinding = isInterstellar ? 5 : 3;
+    const base12 = stIdx * STATION_PORT_STRIDE;
+    for (let p = 0; p < STATION_PORT_STRIDE; p += 1) {
+      const binding = view.getInt8(pos + 28 + p);
+      if (binding < -1 || binding > maxBinding) {
+        throw invalidBytes(`Invalid station port binding ${binding} at port ${p}.`);
+      }
+      if (binding >= 0 && (stp.portDirs[base12 + p] ?? PORT_DIR.None) !== PORT_DIR.Output) {
+        throw invalidBytes(
+          `Station port binding at port ${p} refers to a port without an output belt.`,
+        );
+      }
+      stp.portBindings[base12 + p] = binding;
+    }
+    pos += STATION_HEADER_BYTES;
+
+    const base5 = stIdx * STATION_STORAGE_STRIDE;
+    const maxCap = isInterstellar ? 20000 : 10000;
+    const seenItems = new Set<number>();
+    for (let s = 0; s < storageCount; s += 1) {
+      const itemId = view.getUint16(pos, true);
+      const localMode = bytes[pos + 2] ?? 0;
+      const remoteMode = bytes[pos + 3] ?? 0;
+      const sandboxMode = bytes[pos + 4] ?? 0;
+      const sr0 = bytes[pos + 5] ?? 0;
+      const sr1 = bytes[pos + 6] ?? 0;
+      const sr2 = bytes[pos + 7] ?? 0;
+      const maxCount = view.getInt32(pos + 8, true);
+      const sandboxProlif = view.getFloat32(pos + 12, true);
+      pos += STATION_STORE_ENTRY_BYTES;
+
+      if (
+        sr0 !== 0 ||
+        sr1 !== 0 ||
+        sr2 !== 0 ||
+        localMode > 2 ||
+        remoteMode > 2 ||
+        sandboxMode > 3 ||
+        !isFiniteF32(sandboxProlif) ||
+        sandboxProlif < 0 ||
+        sandboxProlif > 4
+      ) {
+        throw invalidBytes(`Invalid station storage entry ${s}.`);
+      }
+      if (itemId === 0) {
+        if (
+          maxCount !== 0 ||
+          localMode !== 0 ||
+          remoteMode !== 0 ||
+          sandboxMode !== 0 ||
+          sandboxProlif !== 0
+        ) {
+          throw invalidBytes(`Empty station storage entry ${s} has non-zero configuration.`);
+        }
+      } else {
+        if (!isValidItemId(itemId) || seenItems.has(itemId)) {
+          throw invalidBytes(`Invalid or duplicate station storage itemId ${itemId}.`);
+        }
+        seenItems.add(itemId);
+        if (maxCount < 0 || maxCount > maxCap) {
+          throw invalidBytes(`Station storage maxCount ${maxCount} out of range.`);
+        }
+        if (!isInterstellar && remoteMode !== 0) {
+          throw invalidBytes("Planetary logistics station cannot have non-zero remoteMode.");
+        }
+        if (sandboxMode !== 1 && sandboxMode !== 2 && sandboxProlif !== 0) {
+          throw invalidBytes(
+            `Station storage entry ${s} has sandboxProliferator without KeepFull/KeepHalf.`,
+          );
+        }
+      }
+      stp.storeItemId[base5 + s] = itemId;
+      stp.storeMaxCount[base5 + s] = maxCount;
+      stp.storeSandboxMode[base5 + s] = sandboxMode;
+      stp.storeSandboxProliferator[base5 + s] = sandboxProlif;
+      stp.localModes[base5 + s] = localMode;
+      stp.remoteModes[base5 + s] = remoteMode;
+    }
   }
 
   if (pos !== payloadEnd) {

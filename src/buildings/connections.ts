@@ -6,6 +6,7 @@ import {
   BELT_SORTER_CAPACITY,
   EDGE_KIND,
   type FactoryStore,
+  getPortPoolForKind,
   isValidItemId,
   KIND_CODE,
   PORT_DIR,
@@ -88,6 +89,9 @@ function getPortStrideForKindCode(kindCode: number): number {
       return 4;
     case KIND_CODE.Fractionator:
       return 3;
+    case KIND_CODE.PlanetaryLogisticsStation:
+    case KIND_CODE.InterstellarLogisticsStation:
+      return 12;
     default:
       return 0;
   }
@@ -103,14 +107,7 @@ function readPortState(
   if (sIdx < 0) {
     return { beltSlot: -1, dir: PORT_DIR.None, edgeId: -1 };
   }
-  const pool =
-    kindCode === KIND_CODE.Splitter
-      ? store.splitterPool
-      : kindCode === KIND_CODE.StorageTank
-        ? store.tankPool
-        : kindCode === KIND_CODE.Fractionator
-          ? store.fractionatorPool
-          : null;
+  const pool = getPortPoolForKind(store, kindCode);
   if (pool === null || !Number.isInteger(portIndex) || portIndex < 0 || portIndex >= pool.stride) {
     throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Port index ${portIndex} out of range.`);
   }

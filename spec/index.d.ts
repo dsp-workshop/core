@@ -30,16 +30,30 @@ export {
   type Building,
   type BuildingInitOptions,
   BuildingKind,
+  type CanCharge,
+  type CanChargeDraft,
+  type CanGridStore,
+  type CanGridStoreDraft,
+  type CanInterstellarTransport,
+  type CanInterstellarTransportDraft,
+  type CanPlanetaryTransport,
+  type CanPlanetaryTransportDraft,
   type CanProduce,
   type CanProduceDraft,
   type CanStack,
-  type CanStore,
-  type CanStoreDraft,
+  type CanStationStore,
+  type CanStationStoreDraft,
+  type FixedArrayDraft,
   type HasPorts,
   type HasSlots,
+  type LogisticsStation,
   type Port,
   type PowerNode,
   type Slot,
+  type StationStore,
+  type StationStoreDraft,
+  StationStoreSandboxMode,
+  TransportMode,
   type UprightBuilding,
   type UprightBuildingInitOptions,
 } from "./buildings/building.js";
@@ -57,6 +71,11 @@ export type {
 export type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
 export type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
 export type { Fractionator, FractionatorInitOptions } from "./buildings/fractionator.js";
+export type {
+  InterstellarLogisticsStation,
+  InterstellarLogisticsStationDraft,
+  InterstellarLogisticsStationInitOptions,
+} from "./buildings/interstellar-logistics-station.js";
 export type { Lab, LabDraft, LabInitOptions } from "./buildings/lab.js";
 export type {
   MiniatureParticleCollider,
@@ -68,6 +87,11 @@ export type {
   OilRefineryDraft,
   OilRefineryInitOptions,
 } from "./buildings/oil-refinery.js";
+export type {
+  PlanetaryLogisticsStation,
+  PlanetaryLogisticsStationDraft,
+  PlanetaryLogisticsStationInitOptions,
+} from "./buildings/planetary-logistics-station.js";
 export type {
   SatelliteSubstation,
   SatelliteSubstationInitOptions,

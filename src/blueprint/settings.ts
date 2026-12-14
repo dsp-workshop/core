@@ -13,6 +13,8 @@ import {
   KIND_CODE,
   PORT_DIR,
   SORTER_TARGET_KIND,
+  STATION_PORT_STRIDE,
+  STATION_STORAGE_STRIDE,
 } from "../engine/factory-store.js";
 import {
   BUILDING_SPECS,
@@ -32,6 +34,15 @@ const MONITOR_PARAMETER_COUNT = 128;
 const DEPOT_PARAMETER_COUNT = 110;
 const TANK_PARAMETER_COUNT = 2;
 const SPLITTER_PARAMETER_COUNT = 6;
+const STATION_PARAMETER_COUNT = 2048;
+const STATION_PORT_PARAM_OFFSET = 192;
+const STATION_SETTINGS_PARAM_OFFSET = 320;
+const STATION_WORK_ENERGY_SCALE = 1_000_000 / 60;
+const STATION_DRONE_COS_SCALE = 100_000_000;
+const STATION_VESSEL_LY_PARAM_SCALE = 24_000;
+const STATION_VESSEL_UNLIMITED_LY = 10_000;
+const STATION_WARP_AU_PARAM_SCALE = 40_000;
+const STATION_PROLIF_PARAM_SCALE = 100_000;
 const INT32_MIN = -2147483648;
 const INT32_MAX = 2147483647;
 const MAX_MONITOR_CARGO_BYTES = 72000;
@@ -482,7 +493,206 @@ function importStorageTankRecord(
   return slot;
 }
 
-/** Validates and imports a single {@link BlueprintBuilding} record into `store`. */
+function roundToIntAwayFromZero(d: number): number {
+  return d > 0 ? Math.trunc(d + 0.5) : Math.trunc(d - 0.5);
+}
+
+function importStationRecord(
+  store: FactoryStore,
+  record: BlueprintBuilding,
+  kindCode: number,
+  position: Vector3,
+): number {
+  const params = requireSafeBuildingPosAndParams(record);
+  if (params.length > 0 && params.length < STATION_PARAMETER_COUNT) {
+    throw invalidBlueprint(
+      `Native station ${record.index}: expected 0 or >= ${STATION_PARAMETER_COUNT} parameters, got ${params.length}.`,
+    );
+  }
+  const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+  const { slot } = addBuildingDirect(store, {
+    itemId: record.itemId,
+    position,
+    yaw,
+  });
+  if (params.length === 0) {
+    return slot;
+  }
+
+  const isInterstellar = kindCode === KIND_CODE.InterstellarLogisticsStation;
+  const storageCount = isInterstellar ? 5 : 4;
+  const maxCap = isInterstellar ? 20000 : 10000;
+  const stIdx = store.sparseIndex[slot] ?? -1;
+  const stp = store.stationPool;
+  const base5 = stIdx * STATION_STORAGE_STRIDE;
+
+  // Region 1: storage entries [0..191] (stride 6)
+  const seenItems = new Set<number>();
+  for (let l = 0; l < storageCount; l += 1) {
+    const pOff = l * 6;
+    const itemId = params[pOff] ?? 0;
+    if (itemId === 0) {
+      continue;
+    }
+    if (!Number.isInteger(itemId) || !isValidItemId(itemId)) {
+      throw invalidBlueprint(
+        `Native station ${record.index}: unsupported storage item ${itemId} at slot ${l}.`,
+      );
+    }
+    if (seenItems.has(itemId)) {
+      throw invalidBlueprint(
+        `Native station ${record.index}: duplicate storage item ${itemId} at slot ${l}.`,
+      );
+    }
+    seenItems.add(itemId);
+
+    const localLogic = params[pOff + 1] ?? 0;
+    const remoteLogic = params[pOff + 2] ?? 0;
+    const maxCount = params[pOff + 3] ?? 0;
+    const keepMode = params[pOff + 4] ?? 0;
+    const rawKeepInc = params[pOff + 5] ?? 0;
+
+    if (
+      localLogic < 0 ||
+      localLogic > 2 ||
+      remoteLogic < 0 ||
+      remoteLogic > 2 ||
+      maxCount < 0 ||
+      maxCount > maxCap ||
+      keepMode < 0 ||
+      keepMode > 3 ||
+      rawKeepInc < 0 ||
+      rawKeepInc > 4 * STATION_PROLIF_PARAM_SCALE
+    ) {
+      throw invalidBlueprint(
+        `Native station ${record.index}: invalid storage configuration at slot ${l}.`,
+      );
+    }
+
+    stp.storeItemId[base5 + l] = itemId;
+    stp.localModes[base5 + l] = localLogic;
+    stp.remoteModes[base5 + l] = isInterstellar ? remoteLogic : 0;
+    stp.storeMaxCount[base5 + l] = maxCount;
+    stp.storeSandboxMode[base5 + l] = keepMode;
+    stp.storeSandboxProliferator[base5 + l] =
+      keepMode === 1 || keepMode === 2 ? Math.fround(rawKeepInc / STATION_PROLIF_PARAM_SCALE) : 0;
+  }
+
+  // Region 3: runtime station settings [320..331] (ignored when [320] <= 0; [332..334] ignored)
+  const sOff = STATION_SETTINGS_PARAM_OFFSET;
+  const workEnergyPerTick = params[sOff] ?? 0;
+  if (workEnergyPerTick > 0) {
+    const rawMw = workEnergyPerTick / STATION_WORK_ENERGY_SCALE;
+    const minMw = isInterstellar ? 30 : 6;
+    const maxMw = isInterstellar ? 300 : 60;
+    if (rawMw < minMw - 0.01 || rawMw > maxMw + 0.01) {
+      throw invalidBlueprint(
+        `Native station ${record.index}: workEnergyPerTick ${workEnergyPerTick} out of valid charging power range.`,
+      );
+    }
+    stp.maxChargePower[stIdx] = Math.fround(Math.max(minMw, Math.min(maxMw, rawMw)));
+
+    const rawDroneCos = params[sOff + 1] ?? -STATION_DRONE_COS_SCALE;
+    const clampedCos = Math.max(-1, Math.min(1, rawDroneCos / STATION_DRONE_COS_SCALE));
+    const deg = Math.round((Math.acos(clampedCos) * 180) / Math.PI);
+    stp.droneRange[stIdx] = Math.max(1, Math.min(180, deg));
+
+    const minDroneLoad = params[sOff + 6] ?? 0;
+    if (minDroneLoad > 0) {
+      if (minDroneLoad > 100) {
+        throw invalidBlueprint(
+          `Native station ${record.index}: invalid minDroneLoad ${minDroneLoad}.`,
+        );
+      }
+      stp.minDroneLoad[stIdx] = minDroneLoad;
+    }
+
+    const pilerCount = params[sOff + 8] ?? 0;
+    if (pilerCount < 0 || pilerCount > 4) {
+      throw invalidBlueprint(
+        `Native station ${record.index}: invalid outputStackSize ${pilerCount}.`,
+      );
+    }
+    stp.outputStackSize[stIdx] = pilerCount;
+
+    const droneAuto = params[sOff + 10] ?? 0;
+    if (droneAuto !== 0 && droneAuto !== 1) {
+      throw invalidBlueprint(
+        `Native station ${record.index}: invalid droneAutoReplenish ${droneAuto}.`,
+      );
+    }
+    stp.droneAutoReplenish[stIdx] = droneAuto;
+
+    if (isInterstellar) {
+      const rawShipRange = params[sOff + 2] ?? 0;
+      if (rawShipRange > 0) {
+        const ly = rawShipRange / STATION_VESSEL_LY_PARAM_SCALE;
+        if (ly >= 9999) {
+          stp.vesselRange[stIdx] = 0;
+        } else if (ly < 1 - 1e-3 || ly > 60 + 1e-3) {
+          throw invalidBlueprint(
+            `Native station ${record.index}: invalid vesselRange parameter ${rawShipRange}.`,
+          );
+        } else {
+          stp.vesselRange[stIdx] = Math.fround(Math.max(1, Math.min(60, ly)));
+        }
+      }
+
+      const rawOrbital = params[sOff + 3] ?? 0;
+      if (rawOrbital === 1) {
+        stp.includeOrbitalCollector[stIdx] = 1;
+      } else if (rawOrbital === -1) {
+        stp.includeOrbitalCollector[stIdx] = 0;
+      } else if (rawOrbital !== 0) {
+        throw invalidBlueprint(
+          `Native station ${record.index}: invalid includeOrbitalCollector flag ${rawOrbital}.`,
+        );
+      }
+
+      const rawWarpDist = params[sOff + 4] ?? 0;
+      if (rawWarpDist > 0) {
+        const au = rawWarpDist / STATION_WARP_AU_PARAM_SCALE;
+        if (au < 0.2 - 1e-3 || au > 60 + 1e-3) {
+          throw invalidBlueprint(
+            `Native station ${record.index}: invalid warpDistance parameter ${rawWarpDist}.`,
+          );
+        }
+        stp.warpDistance[stIdx] = Math.fround(Math.max(0.2, Math.min(60, au)));
+      }
+
+      const rawWarperReq = params[sOff + 5] ?? 0;
+      if (rawWarperReq === 1) {
+        stp.warperRequired[stIdx] = 1;
+      } else if (rawWarperReq === -1) {
+        stp.warperRequired[stIdx] = 0;
+      } else if (rawWarperReq !== 0) {
+        throw invalidBlueprint(
+          `Native station ${record.index}: invalid warperRequired flag ${rawWarperReq}.`,
+        );
+      }
+
+      const minVesselLoad = params[sOff + 7] ?? 0;
+      if (minVesselLoad > 0) {
+        if (minVesselLoad > 100) {
+          throw invalidBlueprint(
+            `Native station ${record.index}: invalid minVesselLoad ${minVesselLoad}.`,
+          );
+        }
+        stp.minVesselLoad[stIdx] = minVesselLoad;
+      }
+
+      const shipAuto = params[sOff + 11] ?? 0;
+      if (shipAuto !== 0 && shipAuto !== 1) {
+        throw invalidBlueprint(
+          `Native station ${record.index}: invalid vesselAutoReplenish ${shipAuto}.`,
+        );
+      }
+      stp.vesselAutoReplenish[stIdx] = shipAuto;
+    }
+  }
+
+  return slot;
+}
 export function importBuildingFromRecord(store: FactoryStore, record: BlueprintBuilding): number {
   const rawItemId = record.itemId;
   const rawModelIndex = record.modelIndex;
@@ -600,6 +810,12 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
 
     case ItemId.StorageTank:
       return importStorageTankRecord(store, record, position);
+
+    case ItemId.PlanetaryLogisticsStation:
+      return importStationRecord(store, record, KIND_CODE.PlanetaryLogisticsStation, position);
+
+    case ItemId.InterstellarLogisticsStation:
+      return importStationRecord(store, record, KIND_CODE.InterstellarLogisticsStation, position);
 
     case ItemId.TeslaTower:
     case ItemId.WirelessPowerTower:
@@ -737,6 +953,58 @@ export function restoreSplitterSettingsFromRecords(
           sp.priorityFilterPresetId[sIdx] ?? 0,
           true,
         );
+      }
+    }
+  }
+}
+
+/**
+ * Restores logistics station output port bindings (`parameters[192..239]`) after belt connections
+ * have been established.
+ */
+export function restoreStationSettingsFromRecords(
+  store: FactoryStore,
+  records: readonly BlueprintBuilding[],
+  slotByIndex: Int32Array,
+): void {
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i];
+    if (
+      record === undefined ||
+      (record.itemId !== ItemId.PlanetaryLogisticsStation &&
+        record.itemId !== ItemId.InterstellarLogisticsStation)
+    ) {
+      continue;
+    }
+    const params = record.parameters;
+    if (params.length < STATION_PARAMETER_COUNT) {
+      continue;
+    }
+    const slot = slotByIndex[i] ?? -1;
+    const stIdx = slot >= 0 ? (store.sparseIndex[slot] ?? -1) : -1;
+    if (stIdx < 0) continue;
+
+    const isInterstellar = record.itemId === ItemId.InterstellarLogisticsStation;
+    const maxStorageIdx = isInterstellar ? 6 : 4;
+    const stp = store.stationPool;
+    const base12 = stIdx * STATION_PORT_STRIDE;
+
+    for (let m = 0; m < STATION_PORT_STRIDE; m += 1) {
+      const pOff = STATION_PORT_PARAM_OFFSET + m * 4;
+      const rawDir = params[pOff] ?? 0;
+      const rawStorageIdx = params[pOff + 1] ?? 0;
+      if (rawDir < 0 || rawDir > 2) {
+        throw invalidBlueprint(
+          `Native station ${record.index}: invalid port direction ${rawDir} at port ${m}.`,
+        );
+      }
+      if (rawStorageIdx < 0 || rawStorageIdx > maxStorageIdx) {
+        throw invalidBlueprint(
+          `Native station ${record.index}: invalid port storageIdx ${rawStorageIdx} at port ${m}.`,
+        );
+      }
+      if (rawStorageIdx > 0 && (stp.portDirs[base12 + m] ?? PORT_DIR.None) === PORT_DIR.Output) {
+        stp.portBindings[base12 + m] = rawStorageIdx - 1;
       }
     }
   }
@@ -935,6 +1203,66 @@ export function exportBuildingToRecord(
       const outOn = (flags & BUILDING_FLAGS.TANK_OUTPUT_ENABLED) !== 0;
       const inOn = (flags & BUILDING_FLAGS.TANK_INPUT_ENABLED) !== 0;
       parameters = Int32Array.of(outOn ? 1 : -1, inOn ? 1 : -1);
+      break;
+    }
+
+    case KIND_CODE.PlanetaryLogisticsStation:
+    case KIND_CODE.InterstellarLogisticsStation: {
+      const isInterstellar = kindCode === KIND_CODE.InterstellarLogisticsStation;
+      const stp = store.stationPool;
+      const p = new Int32Array(STATION_PARAMETER_COUNT);
+      if (sIdx >= 0) {
+        const storageCount = stp.storageCount[sIdx] ?? (isInterstellar ? 5 : 4);
+        const base5 = sIdx * STATION_STORAGE_STRIDE;
+        for (let l = 0; l < storageCount; l += 1) {
+          const pOff = l * 6;
+          p[pOff] = stp.storeItemId[base5 + l] ?? 0;
+          p[pOff + 1] = stp.localModes[base5 + l] ?? 0;
+          p[pOff + 2] = isInterstellar ? (stp.remoteModes[base5 + l] ?? 0) : 0;
+          p[pOff + 3] = stp.storeMaxCount[base5 + l] ?? 0;
+          p[pOff + 4] = stp.storeSandboxMode[base5 + l] ?? 0;
+          p[pOff + 5] = Math.round(
+            (stp.storeSandboxProliferator[base5 + l] ?? 0) * STATION_PROLIF_PARAM_SCALE,
+          );
+        }
+
+        const base12 = sIdx * STATION_PORT_STRIDE;
+        for (let m = 0; m < STATION_PORT_STRIDE; m += 1) {
+          const pOff = STATION_PORT_PARAM_OFFSET + m * 4;
+          const dir = stp.portDirs[base12 + m] ?? PORT_DIR.None;
+          if (dir === PORT_DIR.Input) {
+            p[pOff] = 2; // Native IODir.Input
+            p[pOff + 1] = 0;
+          } else if (dir === PORT_DIR.Output) {
+            p[pOff] = 1; // Native IODir.Output
+            const binding = stp.portBindings[base12 + m] ?? -1;
+            p[pOff + 1] = binding >= 0 ? binding + 1 : 0;
+          }
+        }
+
+        const sOff = STATION_SETTINGS_PARAM_OFFSET;
+        const mw = stp.maxChargePower[sIdx] ?? (isInterstellar ? 60 : 12);
+        p[sOff] = Math.round(mw * STATION_WORK_ENERGY_SCALE);
+        const droneDeg = stp.droneRange[sIdx] ?? 180;
+        p[sOff + 1] = roundToIntAwayFromZero(
+          Math.cos((droneDeg * Math.PI) / 180) * STATION_DRONE_COS_SCALE,
+        );
+        const vesselLy = stp.vesselRange[sIdx] ?? 0;
+        p[sOff + 2] = Math.round(
+          (vesselLy === 0 ? STATION_VESSEL_UNLIMITED_LY : vesselLy) * STATION_VESSEL_LY_PARAM_SCALE,
+        );
+        p[sOff + 3] = (stp.includeOrbitalCollector[sIdx] ?? 0) !== 0 ? 1 : -1;
+        const warpAu = stp.warpDistance[sIdx] ?? 12;
+        p[sOff + 4] = Math.round(warpAu * STATION_WARP_AU_PARAM_SCALE);
+        p[sOff + 5] = (stp.warperRequired[sIdx] ?? 1) !== 0 ? 1 : -1;
+        p[sOff + 6] = stp.minDroneLoad[sIdx] ?? 10;
+        p[sOff + 7] = stp.minVesselLoad[sIdx] ?? 100;
+        p[sOff + 8] = stp.outputStackSize[sIdx] ?? 0;
+        p[sOff + 9] = 0;
+        p[sOff + 10] = stp.droneAutoReplenish[sIdx] ?? 0;
+        p[sOff + 11] = isInterstellar ? (stp.vesselAutoReplenish[sIdx] ?? 0) : 0;
+      }
+      parameters = p;
       break;
     }
 

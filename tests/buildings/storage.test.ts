@@ -68,8 +68,8 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
           d.stack(depot, lower);
         }
         depot.bannedCount = i * 3;
-        depot.setFilter(0, ItemId.IronIngot);
-        depot.setFilter(29, ItemId.CopperIngot);
+        depot.filterIds[0] = ItemId.IronIngot;
+        depot.filterIds[29] = ItemId.CopperIngot;
       }
 
       // 9th combined layer exceeds limit 8
@@ -115,7 +115,7 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
         upperDepot.bannedCount = 31;
       }, FactoryErrorCode.OUT_OF_RANGE);
       expectFactoryError(() => {
-        upperDepot.setFilter(30, ItemId.Coal);
+        upperDepot.filterIds[30] = ItemId.Coal;
       }, FactoryErrorCode.OUT_OF_RANGE);
 
       upperDepotSlotPos = slotWorldPos(ItemId.DepotMkI, upperDepot.position, upperDepot.yaw, 2);
@@ -166,7 +166,7 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
       const dTop = d.getBuilding(ids[7] ?? 0);
       if (dTop?.kind !== BuildingKind.DepotMkII) throw new Error("Expected DepotMkII");
       dTop.bannedCount = 60;
-      dTop.setFilter(59, ItemId.TitaniumAlloy);
+      dTop.filterIds[59] = ItemId.TitaniumAlloy;
       expect(dTop.slots.length).toBe(12);
 
       const d9 = d.add({ itemId: ItemId.DepotMkII, position: { x: 10, y: 0, z: 24 } });

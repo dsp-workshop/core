@@ -60,6 +60,24 @@ import {
   setProductionItemId,
   setSorterFilterId,
   setSorterItemId,
+  setStationDroneAutoReplenish,
+  setStationDroneRange,
+  setStationIncludeOrbitalCollector,
+  setStationLocalMode,
+  setStationMaxChargePower,
+  setStationMinDroneLoad,
+  setStationMinVesselLoad,
+  setStationOutputStackSize,
+  setStationPortBinding,
+  setStationRemoteMode,
+  setStationStoreItemId,
+  setStationStoreMaxCount,
+  setStationStoreSandboxMode,
+  setStationStoreSandboxProliferator,
+  setStationVesselAutoReplenish,
+  setStationVesselRange,
+  setStationWarpDistance,
+  setStationWarperRequired,
   setTankInputEnabled,
   setTankOutputEnabled,
 } from "./buildings/validators.js";
@@ -76,6 +94,7 @@ import type {
   Factory,
   FactoryDraft,
   FactoryView,
+  FixedArrayDraft,
   HasPorts,
   HasSlots,
   Lab,
@@ -86,11 +105,15 @@ import type {
   SorterEndpoint,
   Splitter,
   SplitterLayout,
+  StationStore,
+  StationStoreDraft,
+  StationStoreSandboxMode,
   StorageTank,
   TrafficMonitorComparison,
   TrafficMonitorSandboxMode,
   TrafficMonitorSoundFalloff,
   TrafficMonitorTrigger,
+  TransportMode,
 } from "./contracts.js";
 import { cloneFactoryStoreView } from "./engine/clone.js";
 import { createFactoryColumns } from "./engine/columns-view.js";
@@ -103,11 +126,14 @@ import {
   CODE_TO_KIND,
   createFactoryStore,
   type FactoryStore,
+  getPortPoolForKind,
   KIND_CODE,
   PORT_DIR,
   requireSlot,
   SLOT_DIR,
   SORTER_TARGET_KIND,
+  STATION_PORT_STRIDE,
+  STATION_STORAGE_STRIDE,
   slotOf,
 } from "./engine/factory-store.js";
 import { mergeIntoDraft } from "./engine/merge.js";
@@ -140,6 +166,139 @@ const READ_SORTER_ENDS_CACHE = new WeakMap<
   BaseBuildingHandle,
   { readonly input: SorterEndpoint; readonly output: SorterEndpoint }
 >();
+const READ_STATION_STORAGE_CACHE = new WeakMap<BaseBuildingHandle, readonly StationStore[]>();
+const DRAFT_STATION_STORAGE_CACHE = new WeakMap<BaseBuildingHandle, readonly StationStoreDraft[]>();
+const DRAFT_FILTER_IDS_CACHE = new WeakMap<
+  BaseBuildingHandle,
+  FixedArrayDraft<ItemId | undefined>
+>();
+const DRAFT_PORT_BINDINGS_CACHE = new WeakMap<
+  BaseBuildingHandle,
+  FixedArrayDraft<number | undefined>
+>();
+const DRAFT_LOCAL_MODES_CACHE = new WeakMap<BaseBuildingHandle, FixedArrayDraft<TransportMode>>();
+const DRAFT_REMOTE_MODES_CACHE = new WeakMap<BaseBuildingHandle, FixedArrayDraft<TransportMode>>();
+
+const BLOCKED_ARRAY_MUTATORS: ReadonlySet<string | symbol> = new Set([
+  "push",
+  "pop",
+  "shift",
+  "unshift",
+  "splice",
+  "reverse",
+  "sort",
+  "fill",
+  "copyWithin",
+]);
+
+function parseCanonicalIntKey(prop: string | symbol): number | undefined {
+  if (typeof prop !== "string" || prop === "") return undefined;
+  const n = Number(prop);
+  if (Number.isInteger(n) && String(n) === prop) {
+    return n;
+  }
+  return undefined;
+}
+
+function createFixedArrayDraftProxy<T>(
+  length: number,
+  getAt: (index: number) => T,
+  setAt: (index: number, value: T) => void,
+  assertLive: () => void,
+  assertEditable: () => void,
+): FixedArrayDraft<T> {
+  const target: T[] = new Array(length);
+  return new Proxy(target, {
+    get(t, prop, receiver) {
+      if (BLOCKED_ARRAY_MUTATORS.has(prop)) {
+        return () => {
+          throw new FactoryError(
+            FactoryErrorCode.INVALID_STATE,
+            `Method "${String(prop)}" is not allowed on a FixedArrayDraft.`,
+          );
+        };
+      }
+      if (prop === "length") {
+        assertLive();
+        return length;
+      }
+      if (prop === Symbol.iterator) {
+        return function* () {
+          assertLive();
+          for (let i = 0; i < length; i += 1) {
+            yield getAt(i);
+          }
+        };
+      }
+      const idx = parseCanonicalIntKey(prop);
+      if (idx !== undefined && idx >= 0 && idx < length) {
+        assertLive();
+        return getAt(idx);
+      }
+      assertLive();
+      return Reflect.get(t, prop, receiver);
+    },
+    set(_t, prop, value) {
+      assertEditable();
+      if (prop === "length") {
+        throw new FactoryError(FactoryErrorCode.INVALID_STATE, "Cannot resize a FixedArrayDraft.");
+      }
+      const idx = parseCanonicalIntKey(prop);
+      if (idx !== undefined) {
+        setAt(idx, value as T);
+        return true;
+      }
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_STATE,
+        `Cannot assign property "${String(prop)}" on a FixedArrayDraft.`,
+      );
+    },
+    has(t, prop) {
+      const idx = parseCanonicalIntKey(prop);
+      if (idx !== undefined) {
+        return idx >= 0 && idx < length;
+      }
+      return Reflect.has(t, prop);
+    },
+    ownKeys() {
+      const keys: string[] = new Array(length + 1);
+      for (let i = 0; i < length; i += 1) {
+        keys[i] = String(i);
+      }
+      keys[length] = "length";
+      return keys;
+    },
+    getOwnPropertyDescriptor(t, prop) {
+      if (prop === "length") {
+        assertLive();
+        return { value: length, writable: true, enumerable: false, configurable: false };
+      }
+      const idx = parseCanonicalIntKey(prop);
+      if (idx !== undefined && idx >= 0 && idx < length) {
+        assertLive();
+        return {
+          value: getAt(idx),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(t, prop);
+    },
+    deleteProperty() {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_STATE,
+        "Cannot delete elements from a FixedArrayDraft.",
+      );
+    },
+    defineProperty() {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_STATE,
+        "Cannot define properties on a FixedArrayDraft.",
+      );
+    },
+  }) as unknown as FixedArrayDraft<T>;
+}
 
 const EMPTY_HANDLES: readonly never[] = Object.freeze([]);
 const EMPTY_SLOTS: readonly Slot[] = EMPTY_HANDLES;
@@ -469,12 +628,8 @@ function readPortBelt(thisArg: unknown, expectedDir: number): ConveyorBelt | und
   const sIdx = store.sparseIndex[slot] ?? -1;
   if (sIdx < 0) return undefined;
   const kindCode = store.kind[slot] ?? 0;
-  const pool =
-    kindCode === KIND_CODE.Splitter
-      ? store.splitterPool
-      : kindCode === KIND_CODE.StorageTank
-        ? store.tankPool
-        : store.fractionatorPool;
+  const pool = getPortPoolForKind(store, kindCode);
+  if (pool === null) return undefined;
   const off = sIdx * pool.stride + PortHandle.indexOf(p);
   if (pool.portDirs[off] !== expectedDir) return undefined;
   const beltSlot = pool.portBeltSlots[off] ?? -1;
@@ -850,6 +1005,40 @@ class DepotMkIIDraftHandle extends DepotMkIIReadHandle {}
 
 class StorageTankReadHandle extends UprightBuildingHandle {}
 class StorageTankDraftHandle extends StorageTankReadHandle {}
+
+class StationStoreHandle {
+  #owner: BaseBuildingHandle;
+  #storeIndex: number;
+
+  constructor(owner: BaseBuildingHandle, storeIndex: number) {
+    this.#owner = owner;
+    this.#storeIndex = storeIndex;
+    Object.freeze(this);
+  }
+
+  static require(obj: unknown): StationStoreHandle {
+    if (obj !== null && typeof obj === "object" && #storeIndex in obj) {
+      return obj as StationStoreHandle;
+    }
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected a StationStore handle.");
+  }
+
+  static ownerOf(s: StationStoreHandle): BaseBuildingHandle {
+    return s.#owner;
+  }
+
+  static indexOf(s: StationStoreHandle): number {
+    return s.#storeIndex;
+  }
+}
+
+class StationStoreDraftHandle extends StationStoreHandle {}
+
+class LogisticsStationReadHandle extends UprightBuildingHandle {}
+class PlanetaryLogisticsStationReadHandle extends LogisticsStationReadHandle {}
+class PlanetaryLogisticsStationDraftHandle extends PlanetaryLogisticsStationReadHandle {}
+class InterstellarLogisticsStationReadHandle extends LogisticsStationReadHandle {}
+class InterstellarLogisticsStationDraftHandle extends InterstellarLogisticsStationReadHandle {}
 
 Object.defineProperties(BaseBuildingHandle.prototype, {
   isRemoved: {
@@ -1566,16 +1755,40 @@ function applyDepotDraftProps(proto: object): void {
         setDepotBannedCount(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
       },
     },
-    setFilter: {
+    filterIds: {
       enumerable: true,
-      value(this: unknown, index: number, filterId: ItemId | undefined): void {
+      get(this: unknown): FixedArrayDraft<ItemId | undefined> {
         const h = BaseBuildingHandle.require(this);
-        setDepotCellFilter(
-          BaseBuildingHandle.requireSession(h),
-          BaseBuildingHandle.idOf(h),
-          index,
-          filterId,
+        BaseBuildingHandle.requireLiveSlot(h);
+        let cached = DRAFT_FILTER_IDS_CACHE.get(h);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const store = BaseBuildingHandle.storeOf(h);
+        const session = BaseBuildingHandle.requireSession(h);
+        const id = BaseBuildingHandle.idOf(h);
+        const cells = BaseBuildingHandle.kindOf(h) === BuildingKind.DepotMkI ? 30 : 60;
+        cached = createFixedArrayDraftProxy<ItemId | undefined>(
+          cells,
+          (index) => {
+            const slot = BaseBuildingHandle.requireLiveSlot(h);
+            const dIdx = store.sparseIndex[slot] ?? -1;
+            const f = dIdx >= 0 ? (store.depotPool.cellFilters[dIdx * 60 + index] ?? 0) : 0;
+            return f === 0 ? undefined : (f as ItemId);
+          },
+          (index, value) => {
+            setDepotCellFilter(session, id, index, value);
+          },
+          () => {
+            BaseBuildingHandle.requireLiveSlot(h);
+          },
+          () => {
+            session.assertOpen();
+            BaseBuildingHandle.requireLiveSlot(h);
+          },
         );
+        DRAFT_FILTER_IDS_CACHE.set(h, cached);
+        return cached;
       },
     },
   });
@@ -1662,6 +1875,598 @@ Object.defineProperties(StorageTankDraftHandle.prototype, {
   },
 });
 
+function readStationStoreOffset(thisArg: unknown): {
+  readonly store: FactoryStore;
+  readonly off: number;
+} {
+  const sh = StationStoreHandle.require(thisArg);
+  const owner = StationStoreHandle.ownerOf(sh);
+  const store = BaseBuildingHandle.storeOf(owner);
+  const slot = BaseBuildingHandle.requireLiveSlot(owner);
+  const stIdx = store.sparseIndex[slot] ?? -1;
+  return { store, off: stIdx * STATION_STORAGE_STRIDE + StationStoreHandle.indexOf(sh) };
+}
+
+Object.defineProperties(StationStoreHandle.prototype, {
+  itemId: {
+    enumerable: true,
+    get(this: unknown): ItemId | undefined {
+      const { store, off } = readStationStoreOffset(this);
+      const id = off >= 0 ? (store.stationPool.storeItemId[off] ?? 0) : 0;
+      return id === 0 ? undefined : (id as ItemId);
+    },
+  },
+  maxCount: {
+    enumerable: true,
+    get(this: unknown): number {
+      const { store, off } = readStationStoreOffset(this);
+      return off >= 0 ? (store.stationPool.storeMaxCount[off] ?? 0) : 0;
+    },
+  },
+  sandboxMode: {
+    enumerable: true,
+    get(this: unknown): StationStoreSandboxMode {
+      const { store, off } = readStationStoreOffset(this);
+      return (
+        off >= 0 ? (store.stationPool.storeSandboxMode[off] ?? 0) : 0
+      ) as StationStoreSandboxMode;
+    },
+  },
+  sandboxProliferator: {
+    enumerable: true,
+    get(this: unknown): number {
+      const { store, off } = readStationStoreOffset(this);
+      return off >= 0 ? (store.stationPool.storeSandboxProliferator[off] ?? 0) : 0;
+    },
+  },
+});
+
+Object.defineProperties(StationStoreDraftHandle.prototype, {
+  itemId: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(StationStoreHandle.prototype, "itemId")?.get,
+    set(this: unknown, v: ItemId | undefined) {
+      const sh = StationStoreHandle.require(this);
+      const owner = StationStoreHandle.ownerOf(sh);
+      setStationStoreItemId(
+        BaseBuildingHandle.requireSession(owner),
+        BaseBuildingHandle.idOf(owner),
+        StationStoreHandle.indexOf(sh),
+        v,
+      );
+    },
+  },
+  maxCount: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(StationStoreHandle.prototype, "maxCount")?.get,
+    set(this: unknown, v: number) {
+      const sh = StationStoreHandle.require(this);
+      const owner = StationStoreHandle.ownerOf(sh);
+      setStationStoreMaxCount(
+        BaseBuildingHandle.requireSession(owner),
+        BaseBuildingHandle.idOf(owner),
+        StationStoreHandle.indexOf(sh),
+        v,
+      );
+    },
+  },
+  sandboxMode: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(StationStoreHandle.prototype, "sandboxMode")?.get,
+    set(this: unknown, v: StationStoreSandboxMode) {
+      const sh = StationStoreHandle.require(this);
+      const owner = StationStoreHandle.ownerOf(sh);
+      setStationStoreSandboxMode(
+        BaseBuildingHandle.requireSession(owner),
+        BaseBuildingHandle.idOf(owner),
+        StationStoreHandle.indexOf(sh),
+        v,
+      );
+    },
+  },
+  sandboxProliferator: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(StationStoreHandle.prototype, "sandboxProliferator")?.get,
+    set(this: unknown, v: number) {
+      const sh = StationStoreHandle.require(this);
+      const owner = StationStoreHandle.ownerOf(sh);
+      setStationStoreSandboxProliferator(
+        BaseBuildingHandle.requireSession(owner),
+        BaseBuildingHandle.idOf(owner),
+        StationStoreHandle.indexOf(sh),
+        v,
+      );
+    },
+  },
+});
+Object.freeze(StationStoreHandle.prototype);
+Object.freeze(StationStoreDraftHandle.prototype);
+
+function getStationStorageReadArray(
+  owner: BaseBuildingHandle,
+  count: number,
+): readonly StationStore[] {
+  let cached = READ_STATION_STORAGE_CACHE.get(owner);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const arr: StationStore[] = new Array(count);
+  for (let i = 0; i < count; i += 1) {
+    arr[i] = new StationStoreHandle(owner, i) as unknown as StationStore;
+  }
+  cached = Object.freeze(arr);
+  READ_STATION_STORAGE_CACHE.set(owner, cached);
+  return cached;
+}
+
+function getStationStorageDraftArray(
+  owner: BaseBuildingHandle,
+  count: number,
+): readonly StationStoreDraft[] {
+  let cached = DRAFT_STATION_STORAGE_CACHE.get(owner);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const arr: StationStoreDraft[] = new Array(count);
+  for (let i = 0; i < count; i += 1) {
+    arr[i] = new StationStoreDraftHandle(owner, i) as unknown as StationStoreDraft;
+  }
+  cached = Object.freeze(arr);
+  DRAFT_STATION_STORAGE_CACHE.set(owner, cached);
+  return cached;
+}
+
+Object.defineProperties(LogisticsStationReadHandle.prototype, {
+  ports: {
+    enumerable: true,
+    get(this: unknown): readonly Port[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getPortArray(resolveEndpointOwner(h), STATION_PORT_STRIDE);
+    },
+  },
+  maxChargePower: {
+    enumerable: true,
+    get(this: unknown): number {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      return stIdx >= 0 ? (store.stationPool.maxChargePower[stIdx] ?? 12) : 12;
+    },
+  },
+  storage: {
+    enumerable: true,
+    get(this: unknown): readonly StationStore[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      const count =
+        BaseBuildingHandle.kindOf(h) === BuildingKind.InterstellarLogisticsStation ? 5 : 4;
+      return getStationStorageReadArray(resolveEndpointOwner(h), count);
+    },
+  },
+  portBindings: {
+    enumerable: true,
+    get(this: unknown): readonly (number | undefined)[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      const out: (number | undefined)[] = new Array(STATION_PORT_STRIDE);
+      const base12 = stIdx * STATION_PORT_STRIDE;
+      for (let i = 0; i < STATION_PORT_STRIDE; i += 1) {
+        const b = stIdx >= 0 ? (store.stationPool.portBindings[base12 + i] ?? -1) : -1;
+        out[i] = b < 0 ? undefined : b;
+      }
+      return Object.freeze(out);
+    },
+  },
+  outputStackSize: {
+    enumerable: true,
+    get(this: unknown): number | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      const v = stIdx >= 0 ? (store.stationPool.outputStackSize[stIdx] ?? 0) : 0;
+      return v === 0 ? undefined : v;
+    },
+  },
+  localModes: {
+    enumerable: true,
+    get(this: unknown): readonly TransportMode[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      const count =
+        BaseBuildingHandle.kindOf(h) === BuildingKind.InterstellarLogisticsStation ? 5 : 4;
+      const out: TransportMode[] = new Array(count);
+      const base5 = stIdx * STATION_STORAGE_STRIDE;
+      for (let i = 0; i < count; i += 1) {
+        out[i] = (stIdx >= 0 ? (store.stationPool.localModes[base5 + i] ?? 0) : 0) as TransportMode;
+      }
+      return Object.freeze(out);
+    },
+  },
+  droneRange: {
+    enumerable: true,
+    get(this: unknown): number {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      return stIdx >= 0 ? (store.stationPool.droneRange[stIdx] ?? 180) : 180;
+    },
+  },
+  minDroneLoad: {
+    enumerable: true,
+    get(this: unknown): number {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      return stIdx >= 0 ? (store.stationPool.minDroneLoad[stIdx] ?? 10) : 10;
+    },
+  },
+  droneAutoReplenish: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      return stIdx >= 0 ? (store.stationPool.droneAutoReplenish[stIdx] ?? 0) !== 0 : false;
+    },
+  },
+});
+
+Object.defineProperties(InterstellarLogisticsStationReadHandle.prototype, {
+  remoteModes: {
+    enumerable: true,
+    get(this: unknown): readonly TransportMode[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      const out: TransportMode[] = new Array(5);
+      const base5 = stIdx * STATION_STORAGE_STRIDE;
+      for (let i = 0; i < 5; i += 1) {
+        out[i] = (
+          stIdx >= 0 ? (store.stationPool.remoteModes[base5 + i] ?? 0) : 0
+        ) as TransportMode;
+      }
+      return Object.freeze(out);
+    },
+  },
+  vesselRange: {
+    enumerable: true,
+    get(this: unknown): number | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      const v = stIdx >= 0 ? (store.stationPool.vesselRange[stIdx] ?? 0) : 0;
+      return v === 0 ? undefined : v;
+    },
+  },
+  includeOrbitalCollector: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      return stIdx >= 0 ? (store.stationPool.includeOrbitalCollector[stIdx] ?? 1) !== 0 : true;
+    },
+  },
+  warpDistance: {
+    enumerable: true,
+    get(this: unknown): number {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      return stIdx >= 0 ? (store.stationPool.warpDistance[stIdx] ?? 12) : 12;
+    },
+  },
+  warperRequired: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      return stIdx >= 0 ? (store.stationPool.warperRequired[stIdx] ?? 1) !== 0 : true;
+    },
+  },
+  minVesselLoad: {
+    enumerable: true,
+    get(this: unknown): number {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      return stIdx >= 0 ? (store.stationPool.minVesselLoad[stIdx] ?? 100) : 100;
+    },
+  },
+  vesselAutoReplenish: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      return stIdx >= 0 ? (store.stationPool.vesselAutoReplenish[stIdx] ?? 0) !== 0 : false;
+    },
+  },
+});
+
+function applyStationSharedDraftProps(proto: object, storageCount: number): void {
+  Object.defineProperties(proto, {
+    maxChargePower: {
+      enumerable: true,
+      get: Object.getOwnPropertyDescriptor(LogisticsStationReadHandle.prototype, "maxChargePower")
+        ?.get,
+      set(this: unknown, v: number) {
+        const h = BaseBuildingHandle.require(this);
+        setStationMaxChargePower(
+          BaseBuildingHandle.requireSession(h),
+          BaseBuildingHandle.idOf(h),
+          v,
+        );
+      },
+    },
+    storage: {
+      enumerable: true,
+      get(this: unknown): readonly StationStoreDraft[] {
+        const h = BaseBuildingHandle.require(this);
+        BaseBuildingHandle.requireLiveSlot(h);
+        return getStationStorageDraftArray(h, storageCount);
+      },
+    },
+    portBindings: {
+      enumerable: true,
+      get(this: unknown): FixedArrayDraft<number | undefined> {
+        const h = BaseBuildingHandle.require(this);
+        BaseBuildingHandle.requireLiveSlot(h);
+        let cached = DRAFT_PORT_BINDINGS_CACHE.get(h);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const store = BaseBuildingHandle.storeOf(h);
+        const session = BaseBuildingHandle.requireSession(h);
+        const id = BaseBuildingHandle.idOf(h);
+        cached = createFixedArrayDraftProxy<number | undefined>(
+          STATION_PORT_STRIDE,
+          (index) => {
+            const slot = BaseBuildingHandle.requireLiveSlot(h);
+            const stIdx = store.sparseIndex[slot] ?? -1;
+            const b =
+              stIdx >= 0
+                ? (store.stationPool.portBindings[stIdx * STATION_PORT_STRIDE + index] ?? -1)
+                : -1;
+            return b < 0 ? undefined : b;
+          },
+          (index, value) => {
+            setStationPortBinding(session, id, index, value);
+          },
+          () => {
+            BaseBuildingHandle.requireLiveSlot(h);
+          },
+          () => {
+            session.assertOpen();
+            BaseBuildingHandle.requireLiveSlot(h);
+          },
+        );
+        DRAFT_PORT_BINDINGS_CACHE.set(h, cached);
+        return cached;
+      },
+    },
+    outputStackSize: {
+      enumerable: true,
+      get: Object.getOwnPropertyDescriptor(LogisticsStationReadHandle.prototype, "outputStackSize")
+        ?.get,
+      set(this: unknown, v: number | undefined) {
+        const h = BaseBuildingHandle.require(this);
+        setStationOutputStackSize(
+          BaseBuildingHandle.requireSession(h),
+          BaseBuildingHandle.idOf(h),
+          v,
+        );
+      },
+    },
+    localModes: {
+      enumerable: true,
+      get(this: unknown): FixedArrayDraft<TransportMode> {
+        const h = BaseBuildingHandle.require(this);
+        BaseBuildingHandle.requireLiveSlot(h);
+        let cached = DRAFT_LOCAL_MODES_CACHE.get(h);
+        if (cached !== undefined) {
+          return cached;
+        }
+        const store = BaseBuildingHandle.storeOf(h);
+        const session = BaseBuildingHandle.requireSession(h);
+        const id = BaseBuildingHandle.idOf(h);
+        cached = createFixedArrayDraftProxy<TransportMode>(
+          storageCount,
+          (index) => {
+            const slot = BaseBuildingHandle.requireLiveSlot(h);
+            const stIdx = store.sparseIndex[slot] ?? -1;
+            return (
+              stIdx >= 0
+                ? (store.stationPool.localModes[stIdx * STATION_STORAGE_STRIDE + index] ?? 0)
+                : 0
+            ) as TransportMode;
+          },
+          (index, value) => {
+            setStationLocalMode(session, id, index, value);
+          },
+          () => {
+            BaseBuildingHandle.requireLiveSlot(h);
+          },
+          () => {
+            session.assertOpen();
+            BaseBuildingHandle.requireLiveSlot(h);
+          },
+        );
+        DRAFT_LOCAL_MODES_CACHE.set(h, cached);
+        return cached;
+      },
+    },
+    droneRange: {
+      enumerable: true,
+      get: Object.getOwnPropertyDescriptor(LogisticsStationReadHandle.prototype, "droneRange")?.get,
+      set(this: unknown, v: number) {
+        const h = BaseBuildingHandle.require(this);
+        setStationDroneRange(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+      },
+    },
+    minDroneLoad: {
+      enumerable: true,
+      get: Object.getOwnPropertyDescriptor(LogisticsStationReadHandle.prototype, "minDroneLoad")
+        ?.get,
+      set(this: unknown, v: number) {
+        const h = BaseBuildingHandle.require(this);
+        setStationMinDroneLoad(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+      },
+    },
+    droneAutoReplenish: {
+      enumerable: true,
+      get: Object.getOwnPropertyDescriptor(
+        LogisticsStationReadHandle.prototype,
+        "droneAutoReplenish",
+      )?.get,
+      set(this: unknown, v: boolean) {
+        const h = BaseBuildingHandle.require(this);
+        setStationDroneAutoReplenish(
+          BaseBuildingHandle.requireSession(h),
+          BaseBuildingHandle.idOf(h),
+          v,
+        );
+      },
+    },
+  });
+}
+
+applyStationSharedDraftProps(PlanetaryLogisticsStationDraftHandle.prototype, 4);
+applyStationSharedDraftProps(InterstellarLogisticsStationDraftHandle.prototype, 5);
+
+Object.defineProperties(InterstellarLogisticsStationDraftHandle.prototype, {
+  remoteModes: {
+    enumerable: true,
+    get(this: unknown): FixedArrayDraft<TransportMode> {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      let cached = DRAFT_REMOTE_MODES_CACHE.get(h);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const store = BaseBuildingHandle.storeOf(h);
+      const session = BaseBuildingHandle.requireSession(h);
+      const id = BaseBuildingHandle.idOf(h);
+      cached = createFixedArrayDraftProxy<TransportMode>(
+        5,
+        (index) => {
+          const slot = BaseBuildingHandle.requireLiveSlot(h);
+          const stIdx = store.sparseIndex[slot] ?? -1;
+          return (
+            stIdx >= 0
+              ? (store.stationPool.remoteModes[stIdx * STATION_STORAGE_STRIDE + index] ?? 0)
+              : 0
+          ) as TransportMode;
+        },
+        (index, value) => {
+          setStationRemoteMode(session, id, index, value);
+        },
+        () => {
+          BaseBuildingHandle.requireLiveSlot(h);
+        },
+        () => {
+          session.assertOpen();
+          BaseBuildingHandle.requireLiveSlot(h);
+        },
+      );
+      DRAFT_REMOTE_MODES_CACHE.set(h, cached);
+      return cached;
+    },
+  },
+  vesselRange: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(
+      InterstellarLogisticsStationReadHandle.prototype,
+      "vesselRange",
+    )?.get,
+    set(this: unknown, v: number | undefined) {
+      const h = BaseBuildingHandle.require(this);
+      setStationVesselRange(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  includeOrbitalCollector: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(
+      InterstellarLogisticsStationReadHandle.prototype,
+      "includeOrbitalCollector",
+    )?.get,
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setStationIncludeOrbitalCollector(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+  warpDistance: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(
+      InterstellarLogisticsStationReadHandle.prototype,
+      "warpDistance",
+    )?.get,
+    set(this: unknown, v: number) {
+      const h = BaseBuildingHandle.require(this);
+      setStationWarpDistance(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  warperRequired: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(
+      InterstellarLogisticsStationReadHandle.prototype,
+      "warperRequired",
+    )?.get,
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setStationWarperRequired(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  minVesselLoad: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(
+      InterstellarLogisticsStationReadHandle.prototype,
+      "minVesselLoad",
+    )?.get,
+    set(this: unknown, v: number) {
+      const h = BaseBuildingHandle.require(this);
+      setStationMinVesselLoad(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  vesselAutoReplenish: {
+    enumerable: true,
+    get: Object.getOwnPropertyDescriptor(
+      InterstellarLogisticsStationReadHandle.prototype,
+      "vesselAutoReplenish",
+    )?.get,
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setStationVesselAutoReplenish(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+});
+
 type BuildingHandleCtor = new (
   viewBinding: FactoryViewBinding,
   id: number,
@@ -1689,6 +2494,8 @@ const READ_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.fr
   [BuildingKind.DepotMkI]: DepotMkIReadHandle,
   [BuildingKind.DepotMkII]: DepotMkIIReadHandle,
   [BuildingKind.StorageTank]: StorageTankReadHandle,
+  [BuildingKind.PlanetaryLogisticsStation]: PlanetaryLogisticsStationReadHandle,
+  [BuildingKind.InterstellarLogisticsStation]: InterstellarLogisticsStationReadHandle,
 });
 
 const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.freeze({
@@ -1710,6 +2517,8 @@ const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.f
   [BuildingKind.DepotMkI]: DepotMkIDraftHandle,
   [BuildingKind.DepotMkII]: DepotMkIIDraftHandle,
   [BuildingKind.StorageTank]: StorageTankDraftHandle,
+  [BuildingKind.PlanetaryLogisticsStation]: PlanetaryLogisticsStationDraftHandle,
+  [BuildingKind.InterstellarLogisticsStation]: InterstellarLogisticsStationDraftHandle,
 });
 
 for (const proto of [
@@ -1718,6 +2527,7 @@ for (const proto of [
   ProductionReadHandle.prototype,
   PowerNodeReadHandle.prototype,
   DepotReadHandle.prototype,
+  LogisticsStationReadHandle.prototype,
   ...Object.values(READ_CTORS).map((c) => c.prototype),
   ...Object.values(DRAFT_CTORS).map((c) => c.prototype),
 ]) {

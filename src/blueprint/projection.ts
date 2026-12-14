@@ -38,6 +38,7 @@ import {
   importBuildingFromRecord,
   invalidBlueprint,
   restoreSplitterSettingsFromRecords,
+  restoreStationSettingsFromRecords,
 } from "./settings.js";
 import {
   applyVerticalBeltOffsetsOnExport,
@@ -452,6 +453,7 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
   importConnectionsAndStacks(store, records, slotByIndex);
   normalizeVerticalBeltsOnImport(store);
   restoreSplitterSettingsFromRecords(store, records, slotByIndex);
+  restoreStationSettingsFromRecords(store, records, slotByIndex);
 
   store.stateVersion = 1;
   store.revision = 0;

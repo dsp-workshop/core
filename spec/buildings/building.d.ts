@@ -15,6 +15,11 @@ import type { ConveyorBelt, ConveyorBeltDraft, ConveyorBeltInitOptions } from ".
 import type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./depot-mk-i.js";
 import type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./depot-mk-ii.js";
 import type { Fractionator, FractionatorInitOptions } from "./fractionator.js";
+import type {
+  InterstellarLogisticsStation,
+  InterstellarLogisticsStationDraft,
+  InterstellarLogisticsStationInitOptions,
+} from "./interstellar-logistics-station.js";
 import type { Lab, LabDraft, LabInitOptions } from "./lab.js";
 import type {
   MiniatureParticleCollider,
@@ -22,6 +27,11 @@ import type {
   MiniatureParticleColliderInitOptions,
 } from "./miniature-particle-collider.js";
 import type { OilRefinery, OilRefineryDraft, OilRefineryInitOptions } from "./oil-refinery.js";
+import type {
+  PlanetaryLogisticsStation,
+  PlanetaryLogisticsStationDraft,
+  PlanetaryLogisticsStationInitOptions,
+} from "./planetary-logistics-station.js";
 import type {
   SatelliteSubstation,
   SatelliteSubstationInitOptions,
@@ -59,6 +69,8 @@ export declare const BuildingKind: {
   readonly DepotMkI: "DepotMkI";
   readonly DepotMkII: "DepotMkII";
   readonly StorageTank: "StorageTank";
+  readonly PlanetaryLogisticsStation: "PlanetaryLogisticsStation";
+  readonly InterstellarLogisticsStation: "InterstellarLogisticsStation";
 };
 
 /** Discriminated string literal union of supported {@link BuildingKind} values. */
@@ -164,32 +176,218 @@ export interface CanProduceDraft extends CanProduce {
   forceAcceleration: boolean;
 }
 
-/** Read-only capability for buildings with cell-based cargo storage. */
-export interface CanStore {
+/**
+ * Fixed-length mutable indexed array view valid only inside an active `editFactory` session.
+ *
+ * Supports reading, iteration, non-mutating array helpers, and validated element assignment
+ * (`arr[index] = value`); structural resizing operations (`push`, `pop`, `splice`, `length = ...`)
+ * are disallowed.
+ */
+export interface FixedArrayDraft<T> extends ReadonlyArray<T> {
+  [index: number]: T;
+}
+
+/** Read-only capability for buildings with cell-based grid cargo storage. */
+export interface CanGridStore {
   /** Number of trailing inventory cells blocked from automation (`0..filterIds.length`). */
   readonly bannedCount: number;
   /** Per-cell item filter ID array (`30` cells for Mk.I, `60` cells for Mk.II), with `undefined` for unfiltered cells. */
   readonly filterIds: readonly (ItemId | undefined)[];
 }
 
-/** Mutable capability for buildings with cell-based cargo storage inside an active `editFactory` session. */
-export interface CanStoreDraft extends CanStore {
+/** Mutable capability for buildings with cell-based grid cargo storage inside an active `editFactory` session. */
+export interface CanGridStoreDraft extends CanGridStore {
   /** Number of trailing inventory cells blocked from automation (`0..filterIds.length`). */
   bannedCount: number;
+  /** Mutable fixed-length per-cell item filter ID array (`0..filterIds.length - 1`; assign `undefined` to clear). */
+  readonly filterIds: FixedArrayDraft<ItemId | undefined>;
+}
 
+/** Read-only capability for logistics buildings with configurable maximum charging power. */
+export interface CanCharge {
+  /** Maximum charging power in MW (`6..60` default `12` for planetary stations; `30..300` default `60` for interstellar stations). */
+  readonly maxChargePower: number;
+}
+
+/** Mutable capability for logistics buildings with configurable maximum charging power inside an active `editFactory` session. */
+export interface CanChargeDraft extends CanCharge {
+  /** Maximum charging power in MW (`6..60` default `12` for planetary stations; `30..300` default `60` for interstellar stations). */
+  maxChargePower: number;
+}
+
+/** Logistics transport mode for a station storage entry. */
+export declare const TransportMode: {
+  /** Hold items in storage without dispatching or requesting transports (`0`). */
+  readonly Storage: 0;
+  /** Supply stored items to matching demanding stations (`1`). */
+  readonly Supply: 1;
+  /** Request items from matching supplying stations (`2`). */
+  readonly Demand: 2;
+};
+
+/** Union of valid {@link TransportMode} values. */
+export type TransportMode = (typeof TransportMode)[keyof typeof TransportMode];
+
+/** Sandbox inventory lock mode for a station storage entry. */
+export declare const StationStoreSandboxMode: {
+  /** Normal operation without sandbox locking (`0`). */
+  readonly Disabled: 0;
+  /** Keep storage full at its configured capacity (`1`). */
+  readonly KeepFull: 1;
+  /** Keep storage half full at half its configured capacity (`2`). */
+  readonly KeepHalf: 2;
+  /** Keep storage empty by continuously clearing incoming items (`3`). */
+  readonly KeepEmpty: 3;
+};
+
+/** Union of valid {@link StationStoreSandboxMode} values. */
+export type StationStoreSandboxMode =
+  (typeof StationStoreSandboxMode)[keyof typeof StationStoreSandboxMode];
+
+/** Direction-agnostic read-only handle for a single station storage entry. */
+export interface StationStore {
+  /** Stored item identifier, or `undefined` if this storage entry is unconfigured. */
+  readonly itemId: ItemId | undefined;
+  /** Maximum storage capacity (`0..10000` for planetary, `0..20000` for interstellar; `0` when unconfigured). */
+  readonly maxCount: number;
+  /** Sandbox inventory lock mode (defaults to {@link StationStoreSandboxMode.Disabled}). */
+  readonly sandboxMode: StationStoreSandboxMode;
+  /** Average sandbox proliferator points per item in `0..4` (defaults to `0`). */
+  readonly sandboxProliferator: number;
+}
+
+/** Mutable {@link StationStore} handle valid only inside an active `editFactory` session. */
+export interface StationStoreDraft extends StationStore {
   /**
-   * Sets or clears the item filter for an individual inventory cell.
+   * Stored item identifier, or `undefined` to clear this storage entry (must be unique across all
+   * storage entries of the owning station).
    *
-   * @param index - Zero-based inventory cell index in `0..filterIds.length - 1`.
-   * @param filterId - Item filter identifier, or `undefined` to clear.
+   * Assigning an item to an empty entry initializes `maxCount` to the station's base capacity
+   * (`5000` for planetary, `10000` for interstellar) and sets its transport modes to
+   * {@link TransportMode.Supply}. Assigning `undefined` clears `maxCount`, resets `sandboxMode`
+   * and `sandboxProliferator`, resets transport modes to {@link TransportMode.Storage}, and clears
+   * any output port bindings referencing this entry.
    */
-  setFilter(index: number, filterId: ItemId | undefined): void;
+  itemId: ItemId | undefined;
+  /** Maximum storage capacity (`0..10000` for planetary, `0..20000` for interstellar; requires non-undefined `itemId`). */
+  maxCount: number;
+  /**
+   * Sandbox inventory lock mode (requires non-undefined `itemId`).
+   * Setting `Disabled` or `KeepEmpty` resets `sandboxProliferator` to `0`.
+   */
+  sandboxMode: StationStoreSandboxMode;
+  /** Average sandbox proliferator points per item in `0..4` (requires `KeepFull` or `KeepHalf`). */
+  sandboxProliferator: number;
+}
+
+/** Read-only capability for buildings with station-style bulk item storage, output port bindings, and stacked belt output. */
+export interface CanStationStore {
+  /** Fixed-length array of station storage entries (`4` for planetary, `5` for interstellar). */
+  readonly storage: readonly StationStore[];
+  /**
+   * Fixed 12-element output port binding array mapping each belt port (`0..11`) to a zero-based
+   * storage index (`0..3` for planetary; `0..5` for interstellar where `5` binds the dedicated
+   * Space Warper buffer), or `undefined` if unbound.
+   */
+  readonly portBindings: readonly (number | undefined)[];
+  /** Fixed cargo stack count for belt outputs (`1..4`), or `undefined` to follow researched technology cap (defaults to `undefined`). */
+  readonly outputStackSize: number | undefined;
+}
+
+/** Mutable capability for buildings with station-style bulk item storage inside an active `editFactory` session. */
+export interface CanStationStoreDraft extends CanStationStore {
+  /** Fixed-length array of mutable station storage handles (`4` for planetary, `5` for interstellar). */
+  readonly storage: readonly StationStoreDraft[];
+  /**
+   * Mutable fixed 12-element output port binding array (`0..11`).
+   *
+   * Assigning a non-undefined index (`0..3` for planetary; `0..5` for interstellar where `5`
+   * binds the dedicated Space Warper buffer) requires a connected output belt on `ports[index]`.
+   * Assigning `undefined` clears the binding; disconnecting the port's output belt automatically
+   * clears its binding.
+   */
+  readonly portBindings: FixedArrayDraft<number | undefined>;
+  /** Fixed cargo stack count for belt outputs (`1..4`), or `undefined` to follow researched technology cap (defaults to `undefined`). */
+  outputStackSize: number | undefined;
+}
+
+/** Read-only capability for planetary drone logistics transport. */
+export interface CanPlanetaryTransport {
+  /** Local planetary transport mode per storage entry (same length as `storage`). */
+  readonly localModes: readonly TransportMode[];
+  /** Maximum transport range of logistics drones in degrees (`1..180`, defaults to `180`). */
+  readonly droneRange: number;
+  /** Minimum load percentage required to dispatch logistics drones (`1..100`, integer, defaults to `10`). */
+  readonly minDroneLoad: number;
+  /** Whether idle logistics drones automatically replenish up to station capacity (defaults to `false`). */
+  readonly droneAutoReplenish: boolean;
+}
+
+/** Mutable capability for planetary drone logistics transport inside an active `editFactory` session. */
+export interface CanPlanetaryTransportDraft extends CanPlanetaryTransport {
+  /**
+   * Mutable local planetary transport mode array per storage entry (same length as `storage`).
+   *
+   * Assigning `localModes[index]` throws {@link FactoryError} (`INVALID_STATE`) if
+   * `storage[index].itemId` is `undefined`.
+   */
+  readonly localModes: FixedArrayDraft<TransportMode>;
+  /** Maximum transport range of logistics drones in degrees (`1..180`, defaults to `180`). */
+  droneRange: number;
+  /** Minimum load percentage required to dispatch logistics drones (`1..100`, integer, defaults to `10`). */
+  minDroneLoad: number;
+  /** Whether idle logistics drones automatically replenish up to station capacity (defaults to `false`). */
+  droneAutoReplenish: boolean;
+}
+
+/** Read-only capability for interstellar vessel logistics transport. */
+export interface CanInterstellarTransport {
+  /** Remote interstellar transport mode per storage entry (same length as `storage`). */
+  readonly remoteModes: readonly TransportMode[];
+  /** Maximum transport range of logistics vessels in light-years (`1..60`), or `undefined` for unlimited (defaults to `undefined`). */
+  readonly vesselRange: number | undefined;
+  /** Whether logistics vessels may collect cargo from orbital collectors (defaults to `true`). */
+  readonly includeOrbitalCollector: boolean;
+  /** Minimum distance in AU at which logistics vessels engage space warpers (`0.2..60`, defaults to `12`). */
+  readonly warpDistance: number;
+  /** Whether space warpers are strictly required for interstellar trips beyond `warpDistance` (defaults to `true`). */
+  readonly warperRequired: boolean;
+  /** Minimum load percentage required to dispatch logistics vessels (`1..100`, integer, defaults to `100`). */
+  readonly minVesselLoad: number;
+  /** Whether idle logistics vessels automatically replenish up to station capacity (defaults to `false`). */
+  readonly vesselAutoReplenish: boolean;
+}
+
+/** Mutable capability for interstellar vessel logistics transport inside an active `editFactory` session. */
+export interface CanInterstellarTransportDraft extends CanInterstellarTransport {
+  /**
+   * Mutable remote interstellar transport mode array per storage entry (same length as `storage`).
+   *
+   * Assigning `remoteModes[index]` throws {@link FactoryError} (`INVALID_STATE`) if
+   * `storage[index].itemId` is `undefined`.
+   */
+  readonly remoteModes: FixedArrayDraft<TransportMode>;
+  /** Maximum transport range of logistics vessels in light-years (`1..60`), or `undefined` for unlimited (defaults to `undefined`). */
+  vesselRange: number | undefined;
+  /** Whether logistics vessels may collect cargo from orbital collectors (defaults to `true`). */
+  includeOrbitalCollector: boolean;
+  /** Minimum distance in AU at which logistics vessels engage space warpers (`0.2..60`, defaults to `12`). */
+  warpDistance: number;
+  /** Whether space warpers are strictly required for interstellar trips beyond `warpDistance` (defaults to `true`). */
+  warperRequired: boolean;
+  /** Minimum load percentage required to dispatch logistics vessels (`1..100`, integer, defaults to `100`). */
+  minVesselLoad: number;
+  /** Whether idle logistics vessels automatically replenish up to station capacity (defaults to `false`). */
+  vesselAutoReplenish: boolean;
 }
 
 /** Discriminated union of all power-transmitting and power-supplying node buildings. */
 export type PowerNode = TeslaTower | WirelessPowerTower | SatelliteSubstation;
 
-/** Discriminated union of all 18 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Discriminated union of all ground logistics station buildings. */
+export type LogisticsStation = PlanetaryLogisticsStation | InterstellarLogisticsStation;
+
+/** Discriminated union of all 20 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -208,10 +406,12 @@ export type AnyBuilding =
   | SatelliteSubstation
   | DepotMkI
   | DepotMkII
-  | StorageTank;
+  | StorageTank
+  | PlanetaryLogisticsStation
+  | InterstellarLogisticsStation;
 
 /**
- * Discriminated union of all 18 concrete building handles returned inside {@link FactoryDraft},
+ * Discriminated union of all 20 concrete building handles returned inside {@link FactoryDraft},
  * exposing mutable `*Draft` interfaces for buildings with configurable properties and read-only
  * interfaces for buildings without mutable per-building configuration.
  */
@@ -233,9 +433,11 @@ export type AnyBuildingDraft =
   | SatelliteSubstation
   | DepotMkIDraft
   | DepotMkIIDraft
-  | StorageTankDraft;
+  | StorageTankDraft
+  | PlanetaryLogisticsStationDraft
+  | InterstellarLogisticsStationDraft;
 
-/** Discriminated union of all 18 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 20 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -254,4 +456,6 @@ export type BuildingInitOptions =
   | SatelliteSubstationInitOptions
   | DepotMkIInitOptions
   | DepotMkIIInitOptions
-  | StorageTankInitOptions;
+  | StorageTankInitOptions
+  | PlanetaryLogisticsStationInitOptions
+  | InterstellarLogisticsStationInitOptions;

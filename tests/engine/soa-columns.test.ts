@@ -98,11 +98,11 @@ describe("FactoryError and math utilities", () => {
 });
 
 describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
-  it("supports all 30 building item IDs across 18 kinds with Math.fround alignment", () => {
+  it("supports all 32 building item IDs across 20 kinds with Math.fround alignment", () => {
     const store = createFactoryStore();
     const columns = createFactoryColumns(store);
     const allIds = Object.keys(BUILDING_SPECS).map(Number) as BuildingItemId[];
-    expect(allIds).toHaveLength(30);
+    expect(allIds).toHaveLength(32);
 
     const createdIds: number[] = [];
     for (let i = 0; i < allIds.length; i += 1) {
@@ -146,8 +146,8 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
       }
     }
 
-    expect(columns.count).toBe(30);
-    expect(columns.buildingId.length).toBe(30);
+    expect(columns.count).toBe(32);
+    expect(columns.buildingId.length).toBe(32);
     expect(columns.posX.buffer).toBe(store.posX.buffer);
     expect(columns.itemId.buffer).toBe(store.itemId.buffer);
     expect(columns.variant.buffer).toBe(store.variant.buffer);
@@ -170,8 +170,7 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
   it("rejects unsupported buildings and non-finite coordinates or zero quaternions", () => {
     const store = createFactoryStore();
     for (const badItemId of [
-      ItemId.PlanetaryLogisticsStation,
-      ItemId.InterstellarLogisticsStation,
+      ItemId.OrbitalCollector,
       ItemId.WindTurbine,
       ItemId.SignalTower,
       ItemId.BattlefieldAnalysisBase,

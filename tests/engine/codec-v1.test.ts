@@ -229,18 +229,18 @@ describe("DSPW v1 binary codec", () => {
 
     // 9. Duplicate buildingId in dense block (first buildingId overwritten to 2)
     const dupId = valid.slice();
-    new DataView(dupId.buffer).setInt32(56, 2, true);
+    new DataView(dupId.buffer).setInt32(60, 2, true);
     expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(dupId)));
 
     // 10. Out-of-range stackBottomSlot
     const badStack = valid.slice();
-    const stackBottomOffset = 56 + 2 * 51; // buildingId(4)+itemId(2)+variant(1)+9*f32(36)+flags(4)+recipe(2)+filter(2)=51
+    const stackBottomOffset = 60 + 2 * 51; // buildingId(4)+itemId(2)+variant(1)+9*f32(36)+flags(4)+recipe(2)+filter(2)=51
     new DataView(badStack.buffer).setInt32(stackBottomOffset, 99, true);
     expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badStack)));
 
-    // 11. Unsupported itemId injected into snapshot (e.g. 2103 PLS)
+    // 11. Unsupported itemId injected into snapshot (e.g. 2105 OrbitalCollector)
     const badItem = valid.slice();
-    new DataView(badItem.buffer).setUint16(56 + 2 * 4, ItemId.PlanetaryLogisticsStation, true);
+    new DataView(badItem.buffer).setUint16(60 + 2 * 4, ItemId.OrbitalCollector, true);
     expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badItem)));
 
     // 12. nextId = 0x80000000 (exceeds INT32_MAX)
@@ -249,7 +249,7 @@ describe("DSPW v1 binary codec", () => {
     expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badNextId)));
 
     // 13. Corrupt edge offset on BeltToBelt (must be 0)
-    const edgeStart = 56 + 2 * 59;
+    const edgeStart = 60 + 2 * 59;
     const badEdgeOffset = valid.slice();
     new DataView(badEdgeOffset.buffer).setInt8(edgeStart + 3, 5);
     expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badEdgeOffset)));
@@ -277,7 +277,7 @@ describe("DSPW v1 binary codec", () => {
       d.add({ itemId: ItemId.TrafficMonitor, position: { x: 0, y: 0, z: 0 } });
     });
     const monBytes = encodeFactoryStoreV1(monStore);
-    const monStart = 56 + 59;
+    const monStart = 60 + 59;
 
     const badCargo = monBytes.slice();
     new DataView(badCargo.buffer).setInt32(monStart + 30, 72001, true);
@@ -293,7 +293,7 @@ describe("DSPW v1 binary codec", () => {
       d.add({ itemId: ItemId.Splitter, layout: 0, position: { x: 0, y: 0, z: 0 } });
     });
     const spBytes = encodeFactoryStoreV1(spStore);
-    const spStart = 56 + 59;
+    const spStart = 60 + 59;
 
     const badPresets = spBytes.slice();
     badPresets[spStart + 6] = 16;
@@ -313,15 +313,15 @@ describe("DSPW v1 binary codec", () => {
       });
     });
     const sBytes = encodeFactoryStoreV1(sStore);
-    const sStart = 56 + 59;
+    const sStart = 60 + 59;
 
     const badQuat = sBytes.slice();
     new DataView(badQuat.buffer).setFloat32(sStart + 16, 0, true); // inRotW = 0 -> zero norm
     expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badQuat)));
 
     const badSorterYaw = sBytes.slice();
-    // dense yaw offset for count=1: 56 + buildingId(4)+itemId(2)+variant(1)+pos(12)+endPos(12) = 87
-    new DataView(badSorterYaw.buffer).setFloat32(56 + 31, 90, true);
+    // dense yaw offset for count=1: 60 + buildingId(4)+itemId(2)+variant(1)+pos(12)+endPos(12) = 91
+    new DataView(badSorterYaw.buffer).setFloat32(60 + 31, 90, true);
     expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badSorterYaw)));
 
     // Depot sparse corruption (invalid cell filter itemId = 9999)
@@ -331,7 +331,7 @@ describe("DSPW v1 binary codec", () => {
       d.setDepotCellFilter(dep, 0, ItemId.IronIngot);
     });
     const depBytes = encodeFactoryStoreV1(depStore);
-    const depStart = 56 + 59;
+    const depStart = 60 + 59;
 
     const badCellFilter = depBytes.slice();
     new DataView(badCellFilter.buffer).setUint16(depStart + 6, 9999, true);

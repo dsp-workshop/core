@@ -28,6 +28,8 @@ export declare const DiagnosticCode: {
   readonly SORTER_TOO_SKEW: "SORTER_TOO_SKEW";
   /** Sorter endpoint lies too far from its target conveyor belt centerline. */
   readonly SORTER_BELT_TOO_FAR: "SORTER_BELT_TOO_FAR";
+  /** Logistics station lies closer than the minimum native spacing (`15 m` PLS–PLS, `29 m` involving ILS). */
+  readonly STATION_TOO_CLOSE: "STATION_TOO_CLOSE";
 };
 
 /** Discriminated string literal union of all {@link DiagnosticCode} values. */

@@ -19,6 +19,8 @@ import {
   removeBuildingSlotDirect,
   requireSlot,
   restoreBuildingSnapshotAtSlot,
+  STATION_PORT_STRIDE,
+  STATION_STORAGE_STRIDE,
   slotOf,
   stackDirect,
   unstackDirect,
@@ -51,6 +53,19 @@ export type MonitorNumericField =
   | "outerFalloff"
   | "sandboxMode"
   | "digitalSignalChannel";
+
+export type StationScalarField =
+  | "maxChargePower"
+  | "outputStackSize"
+  | "droneRange"
+  | "minDroneLoad"
+  | "droneAutoReplenish"
+  | "vesselRange"
+  | "includeOrbitalCollector"
+  | "warpDistance"
+  | "warperRequired"
+  | "minVesselLoad"
+  | "vesselAutoReplenish";
 
 type PatchOp =
   | {
@@ -103,6 +118,29 @@ type PatchOp =
       readonly filterId: number;
     }
   | {
+      readonly op: "setStationScalar";
+      readonly buildingId: number;
+      readonly field: StationScalarField;
+      readonly value: number;
+    }
+  | {
+      readonly op: "setStationStore";
+      readonly buildingId: number;
+      readonly storeIndex: number;
+      readonly itemId: number;
+      readonly maxCount: number;
+      readonly sandboxMode: number;
+      readonly sandboxProliferator: number;
+      readonly localMode: number;
+      readonly remoteMode: number;
+    }
+  | {
+      readonly op: "setStationPortBinding";
+      readonly buildingId: number;
+      readonly portIndex: number;
+      readonly binding: number;
+    }
+  | {
       readonly op: "connectEdge";
       readonly edgeKind: EdgeKind;
       readonly fromId: number;
@@ -148,17 +186,24 @@ function estimateOpBytes(op: PatchOp): number {
     case "removeBuilding":
       return 24;
     case "restoreBuilding":
-      return 128 + (op.snapshot.depotCellFilters ? op.snapshot.depotCellFilters.byteLength : 0);
+      return (
+        128 +
+        (op.snapshot.depotCellFilters ? op.snapshot.depotCellFilters.byteLength : 0) +
+        (op.snapshot.stationSettings ? 160 : 0)
+      );
     case "setDenseField":
     case "setMonitorField":
     case "setDepotBannedCount":
     case "setDepotCellFilter":
+    case "setStationScalar":
+    case "setStationPortBinding":
     case "stackLink":
     case "unstackLink":
       return 32;
     case "setBeltSignal":
     case "setSplitterPriority":
       return 48;
+    case "setStationStore":
     case "connectEdge":
     case "disconnectEdge":
       return 64;
@@ -319,6 +364,78 @@ function writeMonitorField(
       return;
     case "digitalSignalChannel":
       mp.digitalSignalChannel[mIdx] = value;
+      return;
+  }
+}
+
+function readStationScalar(store: FactoryStore, stIdx: number, field: StationScalarField): number {
+  const stp = store.stationPool;
+  switch (field) {
+    case "maxChargePower":
+      return stp.maxChargePower[stIdx] ?? 12;
+    case "outputStackSize":
+      return stp.outputStackSize[stIdx] ?? 0;
+    case "droneRange":
+      return stp.droneRange[stIdx] ?? 180;
+    case "minDroneLoad":
+      return stp.minDroneLoad[stIdx] ?? 10;
+    case "droneAutoReplenish":
+      return stp.droneAutoReplenish[stIdx] ?? 0;
+    case "vesselRange":
+      return stp.vesselRange[stIdx] ?? 0;
+    case "includeOrbitalCollector":
+      return stp.includeOrbitalCollector[stIdx] ?? 0;
+    case "warpDistance":
+      return stp.warpDistance[stIdx] ?? 12;
+    case "warperRequired":
+      return stp.warperRequired[stIdx] ?? 1;
+    case "minVesselLoad":
+      return stp.minVesselLoad[stIdx] ?? 100;
+    case "vesselAutoReplenish":
+      return stp.vesselAutoReplenish[stIdx] ?? 0;
+  }
+}
+
+function writeStationScalar(
+  store: FactoryStore,
+  stIdx: number,
+  field: StationScalarField,
+  value: number,
+): void {
+  const stp = store.stationPool;
+  switch (field) {
+    case "maxChargePower":
+      stp.maxChargePower[stIdx] = value;
+      return;
+    case "outputStackSize":
+      stp.outputStackSize[stIdx] = value;
+      return;
+    case "droneRange":
+      stp.droneRange[stIdx] = value;
+      return;
+    case "minDroneLoad":
+      stp.minDroneLoad[stIdx] = value;
+      return;
+    case "droneAutoReplenish":
+      stp.droneAutoReplenish[stIdx] = value;
+      return;
+    case "vesselRange":
+      stp.vesselRange[stIdx] = value;
+      return;
+    case "includeOrbitalCollector":
+      stp.includeOrbitalCollector[stIdx] = value;
+      return;
+    case "warpDistance":
+      stp.warpDistance[stIdx] = value;
+      return;
+    case "warperRequired":
+      stp.warperRequired[stIdx] = value;
+      return;
+    case "minVesselLoad":
+      stp.minVesselLoad[stIdx] = value;
+      return;
+    case "vesselAutoReplenish":
+      stp.vesselAutoReplenish[stIdx] = value;
       return;
   }
 }
@@ -587,6 +704,70 @@ function applyOp(
         });
       }
       store.depotPool.cellFilters[offset] = op.filterId;
+      deltaOut?.onUpdate(op.buildingId);
+      return;
+    }
+
+    case "setStationScalar": {
+      const slot = requireSlot(store, op.buildingId);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      if (stIdx < 0) return;
+      if (inverseOut !== null) {
+        inverseOut.push({
+          op: "setStationScalar",
+          buildingId: op.buildingId,
+          field: op.field,
+          value: readStationScalar(store, stIdx, op.field),
+        });
+      }
+      writeStationScalar(store, stIdx, op.field, op.value);
+      deltaOut?.onUpdate(op.buildingId);
+      return;
+    }
+
+    case "setStationStore": {
+      const slot = requireSlot(store, op.buildingId);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      if (stIdx < 0) return;
+      const stp = store.stationPool;
+      const off = stIdx * STATION_STORAGE_STRIDE + op.storeIndex;
+      if (inverseOut !== null) {
+        inverseOut.push({
+          op: "setStationStore",
+          buildingId: op.buildingId,
+          storeIndex: op.storeIndex,
+          itemId: stp.storeItemId[off] ?? 0,
+          maxCount: stp.storeMaxCount[off] ?? 0,
+          sandboxMode: stp.storeSandboxMode[off] ?? 0,
+          sandboxProliferator: stp.storeSandboxProliferator[off] ?? 0,
+          localMode: stp.localModes[off] ?? 0,
+          remoteMode: stp.remoteModes[off] ?? 0,
+        });
+      }
+      stp.storeItemId[off] = op.itemId;
+      stp.storeMaxCount[off] = op.maxCount;
+      stp.storeSandboxMode[off] = op.sandboxMode;
+      stp.storeSandboxProliferator[off] = op.sandboxProliferator;
+      stp.localModes[off] = op.localMode;
+      stp.remoteModes[off] = op.remoteMode;
+      deltaOut?.onUpdate(op.buildingId);
+      return;
+    }
+
+    case "setStationPortBinding": {
+      const slot = requireSlot(store, op.buildingId);
+      const stIdx = store.sparseIndex[slot] ?? -1;
+      if (stIdx < 0) return;
+      const off = stIdx * STATION_PORT_STRIDE + op.portIndex;
+      if (inverseOut !== null) {
+        inverseOut.push({
+          op: "setStationPortBinding",
+          buildingId: op.buildingId,
+          portIndex: op.portIndex,
+          binding: store.stationPool.portBindings[off] ?? -1,
+        });
+      }
+      store.stationPool.portBindings[off] = op.binding;
       deltaOut?.onUpdate(op.buildingId);
       return;
     }
@@ -961,6 +1142,126 @@ export class EditSession {
     this.delta.onUpdate(buildingId);
   }
 
+  setStationScalar(buildingId: number, field: StationScalarField, nextValue: number): void {
+    this.assertOpen();
+    const slot = requireSlot(this.store, buildingId);
+    const kindCode = this.store.kind[slot] ?? 0;
+    if (
+      kindCode !== KIND_CODE.PlanetaryLogisticsStation &&
+      kindCode !== KIND_CODE.InterstellarLogisticsStation
+    ) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Building is not a logistics station.",
+      );
+    }
+    const stIdx = this.store.sparseIndex[slot] ?? -1;
+    const prev = readStationScalar(this.store, stIdx, field);
+    if (Object.is(prev, nextValue)) {
+      return;
+    }
+    this.undoOps.push({
+      op: "setStationScalar",
+      buildingId,
+      field,
+      value: prev,
+    });
+    writeStationScalar(this.store, stIdx, field, nextValue);
+    this.delta.onUpdate(buildingId);
+  }
+
+  setStationStore(
+    buildingId: number,
+    storeIndex: number,
+    next: {
+      readonly itemId: number;
+      readonly maxCount: number;
+      readonly sandboxMode: number;
+      readonly sandboxProliferator: number;
+      readonly localMode: number;
+      readonly remoteMode: number;
+    },
+  ): void {
+    this.assertOpen();
+    const slot = requireSlot(this.store, buildingId);
+    const kindCode = this.store.kind[slot] ?? 0;
+    if (
+      kindCode !== KIND_CODE.PlanetaryLogisticsStation &&
+      kindCode !== KIND_CODE.InterstellarLogisticsStation
+    ) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Building is not a logistics station.",
+      );
+    }
+    const stIdx = this.store.sparseIndex[slot] ?? -1;
+    const stp = this.store.stationPool;
+    const off = stIdx * STATION_STORAGE_STRIDE + storeIndex;
+    const prevItemId = stp.storeItemId[off] ?? 0;
+    const prevMaxCount = stp.storeMaxCount[off] ?? 0;
+    const prevSandboxMode = stp.storeSandboxMode[off] ?? 0;
+    const prevSandboxProlif = stp.storeSandboxProliferator[off] ?? 0;
+    const prevLocalMode = stp.localModes[off] ?? 0;
+    const prevRemoteMode = stp.remoteModes[off] ?? 0;
+    if (
+      prevItemId === next.itemId &&
+      prevMaxCount === next.maxCount &&
+      prevSandboxMode === next.sandboxMode &&
+      Object.is(prevSandboxProlif, next.sandboxProliferator) &&
+      prevLocalMode === next.localMode &&
+      prevRemoteMode === next.remoteMode
+    ) {
+      return;
+    }
+    this.undoOps.push({
+      op: "setStationStore",
+      buildingId,
+      storeIndex,
+      itemId: prevItemId,
+      maxCount: prevMaxCount,
+      sandboxMode: prevSandboxMode,
+      sandboxProliferator: prevSandboxProlif,
+      localMode: prevLocalMode,
+      remoteMode: prevRemoteMode,
+    });
+    stp.storeItemId[off] = next.itemId;
+    stp.storeMaxCount[off] = next.maxCount;
+    stp.storeSandboxMode[off] = next.sandboxMode;
+    stp.storeSandboxProliferator[off] = next.sandboxProliferator;
+    stp.localModes[off] = next.localMode;
+    stp.remoteModes[off] = next.remoteMode;
+    this.delta.onUpdate(buildingId);
+  }
+
+  setStationPortBinding(buildingId: number, portIndex: number, binding: number): void {
+    this.assertOpen();
+    const slot = requireSlot(this.store, buildingId);
+    const kindCode = this.store.kind[slot] ?? 0;
+    if (
+      kindCode !== KIND_CODE.PlanetaryLogisticsStation &&
+      kindCode !== KIND_CODE.InterstellarLogisticsStation
+    ) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Building is not a logistics station.",
+      );
+    }
+    const stIdx = this.store.sparseIndex[slot] ?? -1;
+    const off = stIdx * STATION_PORT_STRIDE + portIndex;
+    const prev = this.store.stationPool.portBindings[off] ?? -1;
+    if (prev === binding) {
+      return;
+    }
+    this.undoOps.push({
+      op: "setStationPortBinding",
+      buildingId,
+      portIndex,
+      binding: prev,
+    });
+    this.store.stationPool.portBindings[off] = binding;
+    this.delta.onUpdate(buildingId);
+  }
+
   connect(
     edgeKind: EdgeKind,
     fromId: number,
@@ -1049,6 +1350,11 @@ export class EditSession {
     const toId = this.store.buildingId[toSlot] ?? 0;
 
     const splitterSnapshot = this.captureSplitterPrioritySnapshotIfPort(edgeKind, fromSlot, toSlot);
+    const stationBindingSnapshot = this.captureStationPortBindingSnapshotIfPort(
+      edgeKind,
+      fromSlot,
+      fromIndex,
+    );
     disconnectEdgeDirect(this.store, edgeId);
 
     let preferred: number | undefined;
@@ -1060,6 +1366,9 @@ export class EditSession {
 
     if (splitterSnapshot !== null) {
       this.undoOps.push(splitterSnapshot);
+    }
+    if (stationBindingSnapshot !== null) {
+      this.undoOps.push(stationBindingSnapshot);
     }
     this.undoOps.push({
       op: "connectEdge",
@@ -1205,6 +1514,35 @@ export class EditSession {
       priorityFilterId: this.store.filterId[splitterSlot] ?? 0,
       priorityPresets: sp.priorityPresets[sIdx] ?? 0,
       priorityFilterPresetId: sp.priorityFilterPresetId[sIdx] ?? 0,
+    };
+  }
+
+  private captureStationPortBindingSnapshotIfPort(
+    edgeKind: EdgeKind,
+    fromSlot: number,
+    fromIndex: number,
+  ): PatchOp | null {
+    if (edgeKind !== EDGE_KIND.PortToBelt) {
+      return null;
+    }
+    const kindCode = this.store.kind[fromSlot] ?? 0;
+    if (
+      kindCode !== KIND_CODE.PlanetaryLogisticsStation &&
+      kindCode !== KIND_CODE.InterstellarLogisticsStation
+    ) {
+      return null;
+    }
+    const stIdx = this.store.sparseIndex[fromSlot] ?? -1;
+    if (stIdx < 0) return null;
+    const prev = this.store.stationPool.portBindings[stIdx * STATION_PORT_STRIDE + fromIndex] ?? -1;
+    if (prev < 0) {
+      return null;
+    }
+    return {
+      op: "setStationPortBinding",
+      buildingId: this.store.buildingId[fromSlot] ?? 0,
+      portIndex: fromIndex,
+      binding: prev,
     };
   }
 }

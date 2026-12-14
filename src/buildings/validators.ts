@@ -8,7 +8,10 @@ import {
   isValidSignalIconId,
   isValidToneId,
   KIND_CODE,
+  PORT_DIR,
   requireSlot,
+  STATION_PORT_STRIDE,
+  STATION_STORAGE_STRIDE,
 } from "../engine/factory-store.js";
 import {
   BUILDING_SPECS,
@@ -356,7 +359,7 @@ export function setTankOutputEnabled(session: EditSession, id: number, enabled: 
   session.setDenseField(id, "flags", next, false);
 }
 
-/** Updates `CanStore` `bannedCount` (`0..30` or `0..60`). */
+/** Updates `CanGridStore` `bannedCount` (`0..30` or `0..60`). */
 export function setDepotBannedCount(session: EditSession, id: number, count: number): void {
   session.assertOpen();
   requireSlot(session.store, id);
@@ -366,7 +369,7 @@ export function setDepotBannedCount(session: EditSession, id: number, count: num
   session.setDepotBannedCount(id, count);
 }
 
-/** Updates an individual `CanStore` cell filter (`filterId = undefined` clears). */
+/** Updates an individual `CanGridStore` cell filter (`filterId = undefined` clears). */
 export function setDepotCellFilter(
   session: EditSession,
   id: number,
@@ -684,4 +687,407 @@ export function setMonitorDigitalSignalChannel(
     "digitalSignalChannel",
     checkIntRange(channel, 0, 999, "digitalSignalChannel"),
   );
+}
+
+// ============================================================================
+// LogisticsStation validators
+// ============================================================================
+
+function requireStationContext(
+  session: EditSession,
+  id: number,
+  requireInterstellar = false,
+): { readonly slot: number; readonly stIdx: number; readonly isInterstellar: boolean } {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  const kindCode = store.kind[slot] ?? 0;
+  const isInterstellar = kindCode === KIND_CODE.InterstellarLogisticsStation;
+  if (!isInterstellar && kindCode !== KIND_CODE.PlanetaryLogisticsStation) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not a logistics station.",
+    );
+  }
+  if (requireInterstellar && !isInterstellar) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Operation requires an interstellar logistics station.",
+    );
+  }
+  const stIdx = store.sparseIndex[slot] ?? -1;
+  if (stIdx < 0) {
+    throw new FactoryError(FactoryErrorCode.INVALID_STATE, "Station state missing.");
+  }
+  return { slot, stIdx, isInterstellar };
+}
+
+function checkFiniteRange(value: number, min: number, max: number, name: string): number {
+  if (typeof value !== "number") {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, `${name} must be a number.`);
+  }
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new FactoryError(
+      FactoryErrorCode.OUT_OF_RANGE,
+      `${name} (${value}) out of range [${min}..${max}].`,
+    );
+  }
+  return Math.fround(value);
+}
+
+function checkBoolean(value: boolean, name: string): number {
+  if (typeof value !== "boolean") {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, `${name} must be a boolean.`);
+  }
+  return value ? 1 : 0;
+}
+
+export function setStationMaxChargePower(session: EditSession, id: number, mw: number): void {
+  const { isInterstellar } = requireStationContext(session, id);
+  const min = isInterstellar ? 30 : 6;
+  const max = isInterstellar ? 300 : 60;
+  session.setStationScalar(id, "maxChargePower", checkFiniteRange(mw, min, max, "maxChargePower"));
+}
+
+export function setStationOutputStackSize(
+  session: EditSession,
+  id: number,
+  count: number | undefined,
+): void {
+  requireStationContext(session, id);
+  if (count === undefined) {
+    session.setStationScalar(id, "outputStackSize", 0);
+    return;
+  }
+  session.setStationScalar(id, "outputStackSize", checkIntRange(count, 1, 4, "outputStackSize"));
+}
+
+export function setStationDroneRange(session: EditSession, id: number, degrees: number): void {
+  requireStationContext(session, id);
+  session.setStationScalar(id, "droneRange", checkFiniteRange(degrees, 1, 180, "droneRange"));
+}
+
+export function setStationMinDroneLoad(session: EditSession, id: number, pct: number): void {
+  requireStationContext(session, id);
+  session.setStationScalar(id, "minDroneLoad", checkIntRange(pct, 1, 100, "minDroneLoad"));
+}
+
+export function setStationDroneAutoReplenish(
+  session: EditSession,
+  id: number,
+  enabled: boolean,
+): void {
+  requireStationContext(session, id);
+  session.setStationScalar(id, "droneAutoReplenish", checkBoolean(enabled, "droneAutoReplenish"));
+}
+
+export function setStationVesselRange(
+  session: EditSession,
+  id: number,
+  lightYears: number | undefined,
+): void {
+  requireStationContext(session, id, true);
+  if (lightYears === undefined) {
+    session.setStationScalar(id, "vesselRange", 0);
+    return;
+  }
+  session.setStationScalar(id, "vesselRange", checkFiniteRange(lightYears, 1, 60, "vesselRange"));
+}
+
+export function setStationIncludeOrbitalCollector(
+  session: EditSession,
+  id: number,
+  enabled: boolean,
+): void {
+  requireStationContext(session, id, true);
+  session.setStationScalar(
+    id,
+    "includeOrbitalCollector",
+    checkBoolean(enabled, "includeOrbitalCollector"),
+  );
+}
+
+export function setStationWarpDistance(session: EditSession, id: number, au: number): void {
+  requireStationContext(session, id, true);
+  session.setStationScalar(id, "warpDistance", checkFiniteRange(au, 0.2, 60, "warpDistance"));
+}
+
+export function setStationWarperRequired(
+  session: EditSession,
+  id: number,
+  required: boolean,
+): void {
+  requireStationContext(session, id, true);
+  session.setStationScalar(id, "warperRequired", checkBoolean(required, "warperRequired"));
+}
+
+export function setStationMinVesselLoad(session: EditSession, id: number, pct: number): void {
+  requireStationContext(session, id, true);
+  session.setStationScalar(id, "minVesselLoad", checkIntRange(pct, 1, 100, "minVesselLoad"));
+}
+
+export function setStationVesselAutoReplenish(
+  session: EditSession,
+  id: number,
+  enabled: boolean,
+): void {
+  requireStationContext(session, id, true);
+  session.setStationScalar(id, "vesselAutoReplenish", checkBoolean(enabled, "vesselAutoReplenish"));
+}
+
+export function setStationStoreItemId(
+  session: EditSession,
+  id: number,
+  storeIndex: number,
+  itemId: number | undefined,
+): void {
+  const { stIdx, isInterstellar } = requireStationContext(session, id);
+  const stp = session.store.stationPool;
+  const count = stp.storageCount[stIdx] ?? (isInterstellar ? 5 : 4);
+  checkIntRange(storeIndex, 0, count - 1, "storage index");
+
+  const base5 = stIdx * STATION_STORAGE_STRIDE;
+  const off = base5 + storeIndex;
+  const prevItemId = stp.storeItemId[off] ?? 0;
+
+  if (itemId === undefined) {
+    session.setStationStore(id, storeIndex, {
+      itemId: 0,
+      maxCount: 0,
+      sandboxMode: 0,
+      sandboxProliferator: 0,
+      localMode: 0,
+      remoteMode: 0,
+    });
+    const base12 = stIdx * STATION_PORT_STRIDE;
+    for (let p = 0; p < STATION_PORT_STRIDE; p += 1) {
+      if ((stp.portBindings[base12 + p] ?? -1) === storeIndex) {
+        session.setStationPortBinding(id, p, -1);
+      }
+    }
+    return;
+  }
+
+  if (typeof itemId !== "number" || !Number.isInteger(itemId) || !isValidItemId(itemId)) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, `Unknown itemId: ${String(itemId)}.`);
+  }
+  if (prevItemId === itemId) {
+    return;
+  }
+  for (let i = 0; i < count; i += 1) {
+    if (i !== storeIndex && (stp.storeItemId[base5 + i] ?? 0) === itemId) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_STATE,
+        `Item ${itemId} is already assigned to storage entry ${i} on this station.`,
+      );
+    }
+  }
+
+  if (prevItemId === 0) {
+    session.setStationStore(id, storeIndex, {
+      itemId,
+      maxCount: isInterstellar ? 10000 : 5000,
+      sandboxMode: 0,
+      sandboxProliferator: 0,
+      localMode: 1,
+      remoteMode: isInterstellar ? 1 : 0,
+    });
+    return;
+  }
+
+  session.setStationStore(id, storeIndex, {
+    itemId,
+    maxCount: stp.storeMaxCount[off] ?? (isInterstellar ? 10000 : 5000),
+    sandboxMode: stp.storeSandboxMode[off] ?? 0,
+    sandboxProliferator: stp.storeSandboxProliferator[off] ?? 0,
+    localMode: stp.localModes[off] ?? 1,
+    remoteMode: stp.remoteModes[off] ?? (isInterstellar ? 1 : 0),
+  });
+}
+
+export function setStationStoreMaxCount(
+  session: EditSession,
+  id: number,
+  storeIndex: number,
+  maxCount: number,
+): void {
+  const { stIdx, isInterstellar } = requireStationContext(session, id);
+  const stp = session.store.stationPool;
+  const count = stp.storageCount[stIdx] ?? (isInterstellar ? 5 : 4);
+  checkIntRange(storeIndex, 0, count - 1, "storage index");
+
+  const off = stIdx * STATION_STORAGE_STRIDE + storeIndex;
+  const curItemId = stp.storeItemId[off] ?? 0;
+  if (curItemId === 0) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_STATE,
+      "Cannot set maxCount on an empty station storage entry.",
+    );
+  }
+  const limit = isInterstellar ? 20000 : 10000;
+  const validMax = checkIntRange(maxCount, 0, limit, "maxCount");
+  session.setStationStore(id, storeIndex, {
+    itemId: curItemId,
+    maxCount: validMax,
+    sandboxMode: stp.storeSandboxMode[off] ?? 0,
+    sandboxProliferator: stp.storeSandboxProliferator[off] ?? 0,
+    localMode: stp.localModes[off] ?? 0,
+    remoteMode: stp.remoteModes[off] ?? 0,
+  });
+}
+
+export function setStationStoreSandboxMode(
+  session: EditSession,
+  id: number,
+  storeIndex: number,
+  mode: number,
+): void {
+  const { stIdx, isInterstellar } = requireStationContext(session, id);
+  const stp = session.store.stationPool;
+  const count = stp.storageCount[stIdx] ?? (isInterstellar ? 5 : 4);
+  checkIntRange(storeIndex, 0, count - 1, "storage index");
+
+  const off = stIdx * STATION_STORAGE_STRIDE + storeIndex;
+  const curItemId = stp.storeItemId[off] ?? 0;
+  if (curItemId === 0) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_STATE,
+      "Cannot set sandboxMode on an empty station storage entry.",
+    );
+  }
+  const validMode = checkIntRange(mode, 0, 3, "sandboxMode");
+  const nextProlif =
+    validMode === 1 || validMode === 2 ? (stp.storeSandboxProliferator[off] ?? 0) : 0;
+  session.setStationStore(id, storeIndex, {
+    itemId: curItemId,
+    maxCount: stp.storeMaxCount[off] ?? 0,
+    sandboxMode: validMode,
+    sandboxProliferator: nextProlif,
+    localMode: stp.localModes[off] ?? 0,
+    remoteMode: stp.remoteModes[off] ?? 0,
+  });
+}
+
+export function setStationStoreSandboxProliferator(
+  session: EditSession,
+  id: number,
+  storeIndex: number,
+  value: number,
+): void {
+  const { stIdx, isInterstellar } = requireStationContext(session, id);
+  const stp = session.store.stationPool;
+  const count = stp.storageCount[stIdx] ?? (isInterstellar ? 5 : 4);
+  checkIntRange(storeIndex, 0, count - 1, "storage index");
+
+  const off = stIdx * STATION_STORAGE_STRIDE + storeIndex;
+  const curItemId = stp.storeItemId[off] ?? 0;
+  if (curItemId === 0) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_STATE,
+      "Cannot set sandboxProliferator on an empty station storage entry.",
+    );
+  }
+  const curMode = stp.storeSandboxMode[off] ?? 0;
+  if (curMode !== 1 && curMode !== 2) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_STATE,
+      "sandboxProliferator requires sandboxMode KeepFull or KeepHalf.",
+    );
+  }
+  const validVal = checkFiniteRange(value, 0, 4, "sandboxProliferator");
+  session.setStationStore(id, storeIndex, {
+    itemId: curItemId,
+    maxCount: stp.storeMaxCount[off] ?? 0,
+    sandboxMode: curMode,
+    sandboxProliferator: validVal,
+    localMode: stp.localModes[off] ?? 0,
+    remoteMode: stp.remoteModes[off] ?? 0,
+  });
+}
+
+export function setStationLocalMode(
+  session: EditSession,
+  id: number,
+  storeIndex: number,
+  mode: number,
+): void {
+  const { stIdx, isInterstellar } = requireStationContext(session, id);
+  const stp = session.store.stationPool;
+  const count = stp.storageCount[stIdx] ?? (isInterstellar ? 5 : 4);
+  checkIntRange(storeIndex, 0, count - 1, "localModes index");
+
+  const off = stIdx * STATION_STORAGE_STRIDE + storeIndex;
+  const curItemId = stp.storeItemId[off] ?? 0;
+  if (curItemId === 0) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_STATE,
+      "Cannot set localModes on an empty station storage entry.",
+    );
+  }
+  const validMode = checkIntRange(mode, 0, 2, "localMode");
+  session.setStationStore(id, storeIndex, {
+    itemId: curItemId,
+    maxCount: stp.storeMaxCount[off] ?? 0,
+    sandboxMode: stp.storeSandboxMode[off] ?? 0,
+    sandboxProliferator: stp.storeSandboxProliferator[off] ?? 0,
+    localMode: validMode,
+    remoteMode: stp.remoteModes[off] ?? 0,
+  });
+}
+
+export function setStationRemoteMode(
+  session: EditSession,
+  id: number,
+  storeIndex: number,
+  mode: number,
+): void {
+  const { stIdx } = requireStationContext(session, id, true);
+  const stp = session.store.stationPool;
+  const count = stp.storageCount[stIdx] ?? 5;
+  checkIntRange(storeIndex, 0, count - 1, "remoteModes index");
+
+  const off = stIdx * STATION_STORAGE_STRIDE + storeIndex;
+  const curItemId = stp.storeItemId[off] ?? 0;
+  if (curItemId === 0) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_STATE,
+      "Cannot set remoteModes on an empty station storage entry.",
+    );
+  }
+  const validMode = checkIntRange(mode, 0, 2, "remoteMode");
+  session.setStationStore(id, storeIndex, {
+    itemId: curItemId,
+    maxCount: stp.storeMaxCount[off] ?? 0,
+    sandboxMode: stp.storeSandboxMode[off] ?? 0,
+    sandboxProliferator: stp.storeSandboxProliferator[off] ?? 0,
+    localMode: stp.localModes[off] ?? 0,
+    remoteMode: validMode,
+  });
+}
+
+export function setStationPortBinding(
+  session: EditSession,
+  id: number,
+  portIndex: number,
+  binding: number | undefined,
+): void {
+  const { stIdx, isInterstellar } = requireStationContext(session, id);
+  checkIntRange(portIndex, 0, STATION_PORT_STRIDE - 1, "portBindings index");
+
+  if (binding === undefined) {
+    session.setStationPortBinding(id, portIndex, -1);
+    return;
+  }
+
+  const maxBinding = isInterstellar ? 5 : 3;
+  const validBinding = checkIntRange(binding, 0, maxBinding, "portBinding");
+  const stp = session.store.stationPool;
+  const dir = stp.portDirs[stIdx * STATION_PORT_STRIDE + portIndex] ?? PORT_DIR.None;
+  if (dir !== PORT_DIR.Output) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_STATE,
+      "Assigning a station port binding requires a connected output belt on that port.",
+    );
+  }
+  session.setStationPortBinding(id, portIndex, validBinding);
 }

@@ -227,15 +227,15 @@ function buildAll18KindsFactory(): Factory {
     });
     d.stack(depBase, spTop);
     depBase.bannedCount = 6;
-    depBase.setFilter(0, ItemId.IronIngot);
-    depBase.setFilter(29, ItemId.CopperIngot);
+    depBase.filterIds[0] = ItemId.IronIngot;
+    depBase.filterIds[29] = ItemId.CopperIngot;
 
     // 4. DepotMkII (2 stacked)
     const dep2a = d.add({ itemId: ItemId.DepotMkII, position: { x: 10, y: 0, z: 0 }, yaw: 180 });
     const dep2b = d.add({ itemId: ItemId.DepotMkII, position: { x: 10, y: 0, z: 3 }, yaw: 180 });
     d.stack(dep2b, dep2a);
     dep2a.bannedCount = 15;
-    dep2b.setFilter(59, ItemId.Magnet);
+    dep2b.filterIds[59] = ItemId.Magnet;
 
     // 5. StorageTank (2 stacked + ports + input/output flags)
     const tank0 = d.add({ itemId: ItemId.StorageTank, position: { x: 18, y: 0, z: 0 }, yaw: 0 });
@@ -671,8 +671,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
 
   it("enforces UNSUPPORTED_BUILDING for non-v1 items, unknown ids, and wrong modelIndex", () => {
     const unsupportedCases: Array<[number, number]> = [
-      [2103, 49],
-      [2104, 50],
+      [2105, 117],
       [2203, 45],
       [3007, 452],
       [3009, 453],

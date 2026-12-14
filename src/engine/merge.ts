@@ -17,7 +17,9 @@ import {
   EDGE_KIND,
   type EdgeKind,
   KIND_CODE,
+  PORT_DIR,
   restoreBuildingSnapshotAtSlot,
+  STATION_PORT_STRIDE,
 } from "./factory-store.js";
 import type { FactoryViewBinding } from "./view.js";
 
@@ -239,6 +241,11 @@ export function mergeIntoDraft(
 
   const stackLinks: { readonly topIdx: number; readonly bottomIdx: number }[] = [];
   const splitterPriorities: CapturedSplitterPriority[] = [];
+  const stationPortBindings: {
+    readonly dstIdx: number;
+    readonly portIndex: number;
+    readonly binding: number;
+  }[] = [];
 
   for (let i = 0; i < selectedSlots.length; i += 1) {
     const srcSlot = selectedSlots[i]!;
@@ -250,7 +257,28 @@ export function mergeIntoDraft(
       }
     }
 
-    if ((source.kind[srcSlot] ?? 0) === KIND_CODE.Splitter) {
+    const srcKind = source.kind[srcSlot] ?? 0;
+    if (
+      srcKind === KIND_CODE.PlanetaryLogisticsStation ||
+      srcKind === KIND_CODE.InterstellarLogisticsStation
+    ) {
+      const srcStIdx = source.sparseIndex[srcSlot] ?? -1;
+      if (srcStIdx >= 0) {
+        const sstp = source.stationPool;
+        const base12 = srcStIdx * STATION_PORT_STRIDE;
+        for (let p = 0; p < STATION_PORT_STRIDE; p += 1) {
+          const binding = sstp.portBindings[base12 + p] ?? -1;
+          if (binding < 0) continue;
+          if ((sstp.portDirs[base12 + p] ?? 0) !== PORT_DIR.Output) continue;
+          const beltSlot = sstp.portBeltSlots[base12 + p] ?? -1;
+          if (beltSlot >= 0 && (srcToIdx[beltSlot] ?? -1) >= 0) {
+            stationPortBindings.push({ dstIdx: i, portIndex: p, binding });
+          }
+        }
+      }
+    }
+
+    if (srcKind === KIND_CODE.Splitter) {
       const srcSIdx = source.sparseIndex[srcSlot] ?? -1;
       if (srcSIdx >= 0) {
         const ssp = source.splitterPool;
@@ -410,6 +438,12 @@ export function mergeIntoDraft(
       priorityPresets: s.priorityPresets,
       priorityFilterPresetId: s.priorityFilterPresetId,
     });
+  }
+
+  for (let i = 0; i < stationPortBindings.length; i += 1) {
+    const sb = stationPortBindings[i]!;
+    const targetId = createdIds[sb.dstIdx]!;
+    session.setStationPortBinding(targetId, sb.portIndex, sb.binding);
   }
 
   session.dirtyGeometry = true;

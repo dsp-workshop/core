@@ -45,8 +45,6 @@ const NON_V1_FIXTURE_IDS = new Set([
   "power/power-chain-wireless",
   "power/power-chain-satellite",
   "logistics-storage/storage-mkii-filtered-stack",
-  "logistics-storage/pls-full-config",
-  "logistics-storage/ils-full-config",
   "basic/native-sample",
 ]);
 
@@ -120,7 +118,7 @@ describe("diagnostics calibration parity", () => {
     }
   });
 
-  it("produces zero false-positive diagnostics across all 91 valid real-game blueprints and expected edge diagnostics for the 3 negative fixtures", () => {
+  it("produces zero false-positive diagnostics across all 93 valid real-game blueprints and expected edge diagnostics for the 3 negative fixtures", () => {
     const researchRoot = path.resolve(import.meta.dirname, "..", "..", "..", "research");
     const manifestPath = path.join(researchRoot, "fixtures", "blueprints", "manifest.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as FixtureManifest;
@@ -161,7 +159,7 @@ describe("diagnostics calibration parity", () => {
       }
     }
 
-    expect(checked).toBe(94);
+    expect(checked).toBe(96);
     expect(validFailures, JSON.stringify(validFailures, null, 2)).toEqual([]);
   });
 });

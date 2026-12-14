@@ -149,16 +149,130 @@ export interface CanProduceDraft extends CanProduce {
   forceAcceleration: boolean;
 }
 
-/** Read-only capability for buildings with cell-based cargo storage. */
-export interface CanStore {
+/** Read-only capability for buildings with cell-based grid cargo storage. */
+export interface CanGridStore {
   readonly bannedCount: number;
   readonly filterIds: readonly (ItemId | undefined)[];
 }
 
-/** Mutable capability for buildings with cell-based cargo storage inside an active `editFactory` session. */
-export interface CanStoreDraft extends CanStore {
+/**
+ * Fixed-length mutable indexed array view valid only inside an active `editFactory` session.
+ */
+export interface FixedArrayDraft<T> extends ReadonlyArray<T> {
+  [index: number]: T;
+}
+
+/** Mutable capability for buildings with cell-based grid cargo storage inside an active `editFactory` session. */
+export interface CanGridStoreDraft extends CanGridStore {
   bannedCount: number;
-  setFilter(index: number, filterId: ItemId | undefined): void;
+  readonly filterIds: FixedArrayDraft<ItemId | undefined>;
+}
+
+/** Read-only capability for logistics buildings with configurable maximum charging power. */
+export interface CanCharge {
+  readonly maxChargePower: number;
+}
+
+/** Mutable capability for logistics buildings with configurable maximum charging power inside an active `editFactory` session. */
+export interface CanChargeDraft extends CanCharge {
+  maxChargePower: number;
+}
+
+/** Logistics transport mode for a station storage entry. */
+export const TransportMode = Object.freeze({
+  /** Hold items in storage without dispatching or requesting transports (`0`). */
+  Storage: 0,
+  /** Supply stored items to matching demanding stations (`1`). */
+  Supply: 1,
+  /** Request items from matching supplying stations (`2`). */
+  Demand: 2,
+} as const);
+
+/** Union of valid {@link TransportMode} values. */
+export type TransportMode = (typeof TransportMode)[keyof typeof TransportMode];
+
+/** Sandbox inventory lock mode for a station storage entry. */
+export const StationStoreSandboxMode = Object.freeze({
+  /** Normal operation without sandbox locking (`0`). */
+  Disabled: 0,
+  /** Keep storage full at its configured capacity (`1`). */
+  KeepFull: 1,
+  /** Keep storage half full at half its configured capacity (`2`). */
+  KeepHalf: 2,
+  /** Keep storage empty by continuously clearing incoming items (`3`). */
+  KeepEmpty: 3,
+} as const);
+
+/** Union of valid {@link StationStoreSandboxMode} values. */
+export type StationStoreSandboxMode =
+  (typeof StationStoreSandboxMode)[keyof typeof StationStoreSandboxMode];
+
+/** Direction-agnostic read-only handle for a single station storage entry. */
+export interface StationStore {
+  readonly itemId: ItemId | undefined;
+  readonly maxCount: number;
+  readonly sandboxMode: StationStoreSandboxMode;
+  readonly sandboxProliferator: number;
+}
+
+/** Mutable {@link StationStore} handle valid only inside an active `editFactory` session. */
+export interface StationStoreDraft extends StationStore {
+  itemId: ItemId | undefined;
+  maxCount: number;
+  sandboxMode: StationStoreSandboxMode;
+  sandboxProliferator: number;
+}
+
+/** Read-only capability for buildings with station-style bulk item storage, output port bindings, and stacked belt output. */
+export interface CanStationStore {
+  readonly storage: readonly StationStore[];
+  readonly portBindings: readonly (number | undefined)[];
+  readonly outputStackSize: number | undefined;
+}
+
+/** Mutable capability for buildings with station-style bulk item storage inside an active `editFactory` session. */
+export interface CanStationStoreDraft extends CanStationStore {
+  readonly storage: readonly StationStoreDraft[];
+  readonly portBindings: FixedArrayDraft<number | undefined>;
+  outputStackSize: number | undefined;
+}
+
+/** Read-only capability for planetary drone logistics transport. */
+export interface CanPlanetaryTransport {
+  readonly localModes: readonly TransportMode[];
+  readonly droneRange: number;
+  readonly minDroneLoad: number;
+  readonly droneAutoReplenish: boolean;
+}
+
+/** Mutable capability for planetary drone logistics transport inside an active `editFactory` session. */
+export interface CanPlanetaryTransportDraft extends CanPlanetaryTransport {
+  readonly localModes: FixedArrayDraft<TransportMode>;
+  droneRange: number;
+  minDroneLoad: number;
+  droneAutoReplenish: boolean;
+}
+
+/** Read-only capability for interstellar vessel logistics transport. */
+export interface CanInterstellarTransport {
+  readonly remoteModes: readonly TransportMode[];
+  readonly vesselRange: number | undefined;
+  readonly includeOrbitalCollector: boolean;
+  readonly warpDistance: number;
+  readonly warperRequired: boolean;
+  readonly minVesselLoad: number;
+  readonly vesselAutoReplenish: boolean;
+}
+
+/** Mutable capability for interstellar vessel logistics transport inside an active `editFactory` session. */
+export interface CanInterstellarTransportDraft extends CanInterstellarTransport {
+  readonly remoteModes: FixedArrayDraft<TransportMode>;
+  vesselRange: number | undefined;
+  includeOrbitalCollector: boolean;
+  warpDistance: number;
+  warperRequired: boolean;
+  minVesselLoad: number;
+  vesselAutoReplenish: boolean;
 }
 
 /** Signal icon and numeric value displayed on a {@link ConveyorBelt} segment. */
@@ -477,7 +591,7 @@ export interface DepotMkIInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only Mk.I storage depot (30 inventory cells, 12 external sorter slots per layer, stackable up to 8 layers). */
-export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanStore {
+export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanGridStore {
   readonly kind: typeof BuildingKind.DepotMkI;
   readonly itemId: typeof ItemId.DepotMkI;
   readonly stackBottom: DepotMkI | Splitter | undefined;
@@ -485,7 +599,7 @@ export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanStore 
 }
 
 /** Mutable {@link DepotMkI} handle valid only inside an active `editFactory` session. */
-export interface DepotMkIDraft extends Omit<DepotMkI, keyof CanStore>, CanStoreDraft {}
+export interface DepotMkIDraft extends Omit<DepotMkI, keyof CanGridStore>, CanGridStoreDraft {}
 
 /** Creation options for adding a {@link DepotMkII} via {@link FactoryDraft.add}. */
 export interface DepotMkIIInitOptions extends UprightBuildingInitOptions {
@@ -493,7 +607,7 @@ export interface DepotMkIIInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only Mk.II storage depot (60 inventory cells, 12 external sorter slots per layer, stackable up to 8 layers). */
-export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanStore {
+export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanGridStore {
   readonly kind: typeof BuildingKind.DepotMkII;
   readonly itemId: typeof ItemId.DepotMkII;
   readonly stackBottom: DepotMkII | undefined;
@@ -501,7 +615,7 @@ export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanStore
 }
 
 /** Mutable {@link DepotMkII} handle valid only inside an active `editFactory` session. */
-export interface DepotMkIIDraft extends Omit<DepotMkII, keyof CanStore>, CanStoreDraft {}
+export interface DepotMkIIDraft extends Omit<DepotMkII, keyof CanGridStore>, CanGridStoreDraft {}
 
 /** Creation options for adding a {@link StorageTank} via {@link FactoryDraft.add}. */
 export interface StorageTankInitOptions extends UprightBuildingInitOptions {
@@ -524,7 +638,67 @@ export interface StorageTankDraft extends StorageTank {
   outputEnabled: boolean;
 }
 
-/** Discriminated union of all 18 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Creation options for adding a {@link PlanetaryLogisticsStation} via {@link FactoryDraft.add}. */
+export interface PlanetaryLogisticsStationInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.PlanetaryLogisticsStation;
+}
+
+/** Read-only planetary logistics station (4 bulk storage entries, 12 ground conveyor belt ports). */
+export interface PlanetaryLogisticsStation
+  extends UprightBuilding,
+    HasPorts,
+    CanCharge,
+    CanStationStore,
+    CanPlanetaryTransport {
+  readonly kind: typeof BuildingKind.PlanetaryLogisticsStation;
+  readonly itemId: typeof ItemId.PlanetaryLogisticsStation;
+}
+
+/** Mutable {@link PlanetaryLogisticsStation} handle valid only inside an active `editFactory` session. */
+export interface PlanetaryLogisticsStationDraft
+  extends Omit<
+      PlanetaryLogisticsStation,
+      keyof CanCharge | keyof CanStationStore | keyof CanPlanetaryTransport
+    >,
+    CanChargeDraft,
+    CanStationStoreDraft,
+    CanPlanetaryTransportDraft {}
+
+/** Creation options for adding an {@link InterstellarLogisticsStation} via {@link FactoryDraft.add}. */
+export interface InterstellarLogisticsStationInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.InterstellarLogisticsStation;
+}
+
+/** Read-only interstellar logistics station (5 bulk storage entries, dedicated Space Warper buffer, 12 ground belt ports). */
+export interface InterstellarLogisticsStation
+  extends UprightBuilding,
+    HasPorts,
+    CanCharge,
+    CanStationStore,
+    CanPlanetaryTransport,
+    CanInterstellarTransport {
+  readonly kind: typeof BuildingKind.InterstellarLogisticsStation;
+  readonly itemId: typeof ItemId.InterstellarLogisticsStation;
+}
+
+/** Mutable {@link InterstellarLogisticsStation} handle valid only inside an active `editFactory` session. */
+export interface InterstellarLogisticsStationDraft
+  extends Omit<
+      InterstellarLogisticsStation,
+      | keyof CanCharge
+      | keyof CanStationStore
+      | keyof CanPlanetaryTransport
+      | keyof CanInterstellarTransport
+    >,
+    CanChargeDraft,
+    CanStationStoreDraft,
+    CanPlanetaryTransportDraft,
+    CanInterstellarTransportDraft {}
+
+/** Discriminated union of all ground logistics station buildings. */
+export type LogisticsStation = PlanetaryLogisticsStation | InterstellarLogisticsStation;
+
+/** Discriminated union of all 20 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -543,9 +717,11 @@ export type AnyBuilding =
   | SatelliteSubstation
   | DepotMkI
   | DepotMkII
-  | StorageTank;
+  | StorageTank
+  | PlanetaryLogisticsStation
+  | InterstellarLogisticsStation;
 
-/** Discriminated union of all 18 concrete building handles returned inside {@link FactoryDraft}. */
+/** Discriminated union of all 20 concrete building handles returned inside {@link FactoryDraft}. */
 export type AnyBuildingDraft =
   | ConveyorBeltDraft
   | SorterDraft
@@ -564,9 +740,11 @@ export type AnyBuildingDraft =
   | SatelliteSubstation
   | DepotMkIDraft
   | DepotMkIIDraft
-  | StorageTankDraft;
+  | StorageTankDraft
+  | PlanetaryLogisticsStationDraft
+  | InterstellarLogisticsStationDraft;
 
-/** Discriminated union of all 18 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 20 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -585,7 +763,9 @@ export type BuildingInitOptions =
   | SatelliteSubstationInitOptions
   | DepotMkIInitOptions
   | DepotMkIIInitOptions
-  | StorageTankInitOptions;
+  | StorageTankInitOptions
+  | PlanetaryLogisticsStationInitOptions
+  | InterstellarLogisticsStationInitOptions;
 
 /** Rigid-body placement options for merging or diagnosing a `source` factory view onto a `target`. */
 export interface MergeOptions {
@@ -616,6 +796,8 @@ export interface FactoryDraft {
   add(options: DepotMkIInitOptions): DepotMkIDraft;
   add(options: DepotMkIIInitOptions): DepotMkIIDraft;
   add(options: StorageTankInitOptions): StorageTankDraft;
+  add(options: PlanetaryLogisticsStationInitOptions): PlanetaryLogisticsStationDraft;
+  add(options: InterstellarLogisticsStationInitOptions): InterstellarLogisticsStationDraft;
   add(options: BuildingInitOptions): AnyBuildingDraft;
   remove(building: Building | number): boolean;
   connect(from: ConveyorBelt, to: ConveyorBelt): void;
@@ -715,6 +897,7 @@ export const DiagnosticCode = Object.freeze({
   SORTER_TOO_FAR: "SORTER_TOO_FAR",
   SORTER_TOO_SKEW: "SORTER_TOO_SKEW",
   SORTER_BELT_TOO_FAR: "SORTER_BELT_TOO_FAR",
+  STATION_TOO_CLOSE: "STATION_TOO_CLOSE",
 } as const);
 
 /** Optional planetary latitude evaluation settings for `diagnoseFactory`. */

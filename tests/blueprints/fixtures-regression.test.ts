@@ -54,8 +54,6 @@ const NON_V1_FIXTURE_IDS = new Set([
   "power/power-chain-wireless",
   "power/power-chain-satellite",
   "logistics-storage/storage-mkii-filtered-stack",
-  "logistics-storage/pls-full-config",
-  "logistics-storage/ils-full-config",
 ]);
 
 /**
@@ -296,6 +294,48 @@ function assertFactorySemanticsMatch(
       expect(resolveCargoBelt(b2)?.id ?? null).toBe(resolveCargoBelt(b1)?.id ?? null);
       expect(resolveProliferatorBelt(b2)?.id ?? null).toBe(resolveProliferatorBelt(b1)?.id ?? null);
     } else if (
+      (b1.kind === BuildingKind.PlanetaryLogisticsStation ||
+        b1.kind === BuildingKind.InterstellarLogisticsStation) &&
+      b2.kind === b1.kind
+    ) {
+      expect(b2.maxChargePower).toBe(b1.maxChargePower);
+      expect(b2.outputStackSize).toBe(b1.outputStackSize);
+      expect(b2.droneRange).toBe(b1.droneRange);
+      expect(b2.minDroneLoad).toBe(b1.minDroneLoad);
+      expect(b2.droneAutoReplenish).toBe(b1.droneAutoReplenish);
+      expect(b2.localModes).toEqual(b1.localModes);
+      expect(b2.portBindings).toEqual(b1.portBindings);
+      expect(
+        b2.storage.map((s) => ({
+          itemId: s.itemId,
+          maxCount: s.maxCount,
+          sandboxMode: s.sandboxMode,
+          sandboxProliferator: s.sandboxProliferator,
+        })),
+      ).toEqual(
+        b1.storage.map((s) => ({
+          itemId: s.itemId,
+          maxCount: s.maxCount,
+          sandboxMode: s.sandboxMode,
+          sandboxProliferator: s.sandboxProliferator,
+        })),
+      );
+      expect(b2.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`)).toEqual(
+        b1.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`),
+      );
+      if (
+        b1.kind === BuildingKind.InterstellarLogisticsStation &&
+        b2.kind === BuildingKind.InterstellarLogisticsStation
+      ) {
+        expect(b2.remoteModes).toEqual(b1.remoteModes);
+        expect(b2.vesselRange).toBe(b1.vesselRange);
+        expect(b2.includeOrbitalCollector).toBe(b1.includeOrbitalCollector);
+        expect(b2.warpDistance).toBe(b1.warpDistance);
+        expect(b2.warperRequired).toBe(b1.warperRequired);
+        expect(b2.minVesselLoad).toBe(b1.minVesselLoad);
+        expect(b2.vesselAutoReplenish).toBe(b1.vesselAutoReplenish);
+      }
+    } else if (
       (b1.kind === BuildingKind.AssemblingMachine ||
         b1.kind === BuildingKind.Smelter ||
         b1.kind === BuildingKind.ChemicalPlant ||
@@ -313,7 +353,7 @@ function assertFactorySemanticsMatch(
 }
 
 describe.skipIf(!hasFixtures)("Real-game 101 blueprint fixtures regression suite", () => {
-  it("accounts for all 101 fixtures (6 non-v1 + 1 synthetic invalid model + 94 supported captures)", () => {
+  it("accounts for all 101 fixtures (4 non-v1 + 1 synthetic invalid model + 96 supported captures)", () => {
     expect(manifest).not.toBeNull();
     if (!manifest) return;
 
@@ -326,9 +366,9 @@ describe.skipIf(!hasFixtures)("Real-game 101 blueprint fixtures regression suite
       (s) => !NON_V1_FIXTURE_IDS.has(s.id) && !CONSTRUCTED_INVALID_MODEL_FIXTURE_IDS.has(s.id),
     );
 
-    expect(nonV1Samples).toHaveLength(6);
+    expect(nonV1Samples).toHaveLength(4);
     expect(invalidModelSamples).toHaveLength(1);
-    expect(supportedSamples).toHaveLength(94);
+    expect(supportedSamples).toHaveLength(96);
 
     for (const sample of [...nonV1Samples, ...invalidModelSamples]) {
       const raw = fs.readFileSync(path.join(researchRoot, sample.path), "utf8");

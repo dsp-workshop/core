@@ -37,6 +37,8 @@ export const BuildingKind = Object.freeze({
   DepotMkI: "DepotMkI",
   DepotMkII: "DepotMkII",
   StorageTank: "StorageTank",
+  PlanetaryLogisticsStation: "PlanetaryLogisticsStation",
+  InterstellarLogisticsStation: "InterstellarLogisticsStation",
 } as const);
 
 /** Discriminated string literal union of supported {@link BuildingKind} values. */
@@ -62,6 +64,8 @@ export const KIND_CODE = Object.freeze({
   DepotMkI: 15,
   DepotMkII: 16,
   StorageTank: 17,
+  PlanetaryLogisticsStation: 18,
+  InterstellarLogisticsStation: 19,
 } as const);
 
 export type KindCode = (typeof KIND_CODE)[keyof typeof KIND_CODE];
@@ -85,6 +89,8 @@ export const CODE_TO_KIND: readonly BuildingKind[] = Object.freeze([
   BuildingKind.DepotMkI,
   BuildingKind.DepotMkII,
   BuildingKind.StorageTank,
+  BuildingKind.PlanetaryLogisticsStation,
+  BuildingKind.InterstellarLogisticsStation,
 ]);
 
 export const KIND_TO_CODE: Readonly<Record<BuildingKind, KindCode>> = KIND_CODE;
@@ -243,6 +249,31 @@ export interface MonitorPool {
   digitalSignalChannel: Uint16Array;
 }
 
+export const STATION_PORT_STRIDE = 12;
+export const STATION_STORAGE_STRIDE = 5;
+
+export interface StationPool extends PortPool {
+  storageCount: Uint8Array;
+  storeItemId: Uint16Array;
+  storeMaxCount: Int32Array;
+  storeSandboxMode: Uint8Array;
+  storeSandboxProliferator: Float32Array;
+  localModes: Uint8Array;
+  remoteModes: Uint8Array;
+  portBindings: Int8Array;
+  maxChargePower: Float32Array;
+  outputStackSize: Uint8Array;
+  droneRange: Float32Array;
+  minDroneLoad: Uint8Array;
+  droneAutoReplenish: Uint8Array;
+  vesselRange: Float32Array;
+  includeOrbitalCollector: Uint8Array;
+  warpDistance: Float32Array;
+  warperRequired: Uint8Array;
+  minVesselLoad: Uint8Array;
+  vesselAutoReplenish: Uint8Array;
+}
+
 export interface SprayCoaterPool {
   count: number;
   capacity: number;
@@ -321,6 +352,7 @@ export interface FactoryStore {
   tankPool: PortPool;
   productionPool: SlotPool;
   fractionatorPool: PortPool;
+  stationPool: StationPool;
 }
 
 export interface BuildingAddInput {
@@ -354,6 +386,27 @@ export interface MonitorSettingsSnapshot {
   readonly digitalSignalChannel: number;
 }
 
+export interface StationSettingsSnapshot {
+  readonly storageCount: number;
+  readonly storeItemId: Uint16Array;
+  readonly storeMaxCount: Int32Array;
+  readonly storeSandboxMode: Uint8Array;
+  readonly storeSandboxProliferator: Float32Array;
+  readonly localModes: Uint8Array;
+  readonly remoteModes: Uint8Array;
+  readonly maxChargePower: number;
+  readonly outputStackSize: number;
+  readonly droneRange: number;
+  readonly minDroneLoad: number;
+  readonly droneAutoReplenish: number;
+  readonly vesselRange: number;
+  readonly includeOrbitalCollector: number;
+  readonly warpDistance: number;
+  readonly warperRequired: number;
+  readonly minVesselLoad: number;
+  readonly vesselAutoReplenish: number;
+}
+
 export interface BuildingSnapshot {
   readonly buildingId: number;
   readonly gen: number;
@@ -381,6 +434,7 @@ export interface BuildingSnapshot {
   readonly monitorSettings?: MonitorSettingsSnapshot;
   readonly depotBannedCount?: number;
   readonly depotCellFilters?: Uint16Array;
+  readonly stationSettings?: StationSettingsSnapshot;
 }
 
 function createInt32Filled(length: number, value: number): Int32Array {
@@ -550,6 +604,31 @@ function createMonitorPool(capacity: number): MonitorPool {
   };
 }
 
+function createStationPool(capacity: number): StationPool {
+  return {
+    ...createPortPool(capacity, STATION_PORT_STRIDE),
+    storageCount: new Uint8Array(capacity),
+    storeItemId: new Uint16Array(capacity * STATION_STORAGE_STRIDE),
+    storeMaxCount: new Int32Array(capacity * STATION_STORAGE_STRIDE),
+    storeSandboxMode: new Uint8Array(capacity * STATION_STORAGE_STRIDE),
+    storeSandboxProliferator: new Float32Array(capacity * STATION_STORAGE_STRIDE),
+    localModes: new Uint8Array(capacity * STATION_STORAGE_STRIDE),
+    remoteModes: new Uint8Array(capacity * STATION_STORAGE_STRIDE),
+    portBindings: new Int8Array(capacity * STATION_PORT_STRIDE).fill(-1),
+    maxChargePower: new Float32Array(capacity),
+    outputStackSize: new Uint8Array(capacity),
+    droneRange: new Float32Array(capacity),
+    minDroneLoad: new Uint8Array(capacity),
+    droneAutoReplenish: new Uint8Array(capacity),
+    vesselRange: new Float32Array(capacity),
+    includeOrbitalCollector: new Uint8Array(capacity),
+    warpDistance: new Float32Array(capacity),
+    warperRequired: new Uint8Array(capacity),
+    minVesselLoad: new Uint8Array(capacity),
+    vesselAutoReplenish: new Uint8Array(capacity),
+  };
+}
+
 function createSprayCoaterPool(capacity: number): SprayCoaterPool {
   return {
     count: 0,
@@ -618,6 +697,7 @@ export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryS
     tankPool: createPortPool(16, 4),
     productionPool: createSlotPool(16),
     fractionatorPool: createPortPool(16, 3),
+    stationPool: createStationPool(16),
   };
 }
 
@@ -705,6 +785,7 @@ export function createFactoryStoreForClone(
     tankPool: createPortPool(16, 4),
     productionPool: createSlotPool(16),
     fractionatorPool: createPortPool(16, 3),
+    stationPool: createStationPool(16),
   };
 }
 
@@ -749,6 +830,7 @@ export function reserveDecodedStoreCapacities(
     readonly sprayCoaters: number;
     readonly depots: number;
     readonly tanks: number;
+    readonly stations: number;
   },
 ): void {
   if (counts.edges > store.edgeCapacity) {
@@ -781,6 +863,9 @@ export function reserveDecodedStoreCapacities(
   }
   if (counts.tanks > store.tankPool.capacity) {
     store.tankPool = createPortPool(counts.tanks, 4);
+  }
+  if (counts.stations > store.stationPool.capacity) {
+    store.stationPool = createStationPool(counts.stations);
   }
 }
 
@@ -827,6 +912,12 @@ export function allocDecodedSparseEntry(
       return;
     case KIND_CODE.Fractionator:
       allocPortEntry(store.fractionatorPool, store, slot);
+      return;
+    case KIND_CODE.PlanetaryLogisticsStation:
+      allocStationEntry(store, slot, false);
+      return;
+    case KIND_CODE.InterstellarLogisticsStation:
+      allocStationEntry(store, slot, true);
       return;
     case KIND_CODE.AssemblingMachine:
     case KIND_CODE.Smelter:
@@ -1108,6 +1199,37 @@ function ensureMonitorPoolCapacity(pool: MonitorPool, needed: number): void {
   pool.capacity = cap;
 }
 
+function ensureStationPoolCapacity(pool: StationPool, needed: number): void {
+  const prevCap = pool.capacity;
+  ensurePortPoolCapacity(pool, needed);
+  if (pool.capacity === prevCap) {
+    return;
+  }
+  const cap = pool.capacity;
+  pool.storageCount = growUint8(pool.storageCount, cap);
+  pool.storeItemId = growUint16(pool.storeItemId, cap * STATION_STORAGE_STRIDE);
+  pool.storeMaxCount = growInt32(pool.storeMaxCount, cap * STATION_STORAGE_STRIDE);
+  pool.storeSandboxMode = growUint8(pool.storeSandboxMode, cap * STATION_STORAGE_STRIDE);
+  pool.storeSandboxProliferator = growFloat32(
+    pool.storeSandboxProliferator,
+    cap * STATION_STORAGE_STRIDE,
+  );
+  pool.localModes = growUint8(pool.localModes, cap * STATION_STORAGE_STRIDE);
+  pool.remoteModes = growUint8(pool.remoteModes, cap * STATION_STORAGE_STRIDE);
+  pool.portBindings = growInt8(pool.portBindings, cap * STATION_PORT_STRIDE, -1);
+  pool.maxChargePower = growFloat32(pool.maxChargePower, cap);
+  pool.outputStackSize = growUint8(pool.outputStackSize, cap);
+  pool.droneRange = growFloat32(pool.droneRange, cap);
+  pool.minDroneLoad = growUint8(pool.minDroneLoad, cap);
+  pool.droneAutoReplenish = growUint8(pool.droneAutoReplenish, cap);
+  pool.vesselRange = growFloat32(pool.vesselRange, cap);
+  pool.includeOrbitalCollector = growUint8(pool.includeOrbitalCollector, cap);
+  pool.warpDistance = growFloat32(pool.warpDistance, cap);
+  pool.warperRequired = growUint8(pool.warperRequired, cap);
+  pool.minVesselLoad = growUint8(pool.minVesselLoad, cap);
+  pool.vesselAutoReplenish = growUint8(pool.vesselAutoReplenish, cap);
+}
+
 function ensureSprayCoaterPoolCapacity(pool: SprayCoaterPool, needed: number): void {
   if (needed <= pool.capacity) {
     return;
@@ -1329,6 +1451,44 @@ function allocMonitorEntry(store: FactoryStore, slot: number): number {
   return idx;
 }
 
+function allocStationEntry(store: FactoryStore, slot: number, isInterstellar: boolean): number {
+  const pool = store.stationPool;
+  const idx = pool.count;
+  ensureStationPoolCapacity(pool, idx + 1);
+  pool.count = idx + 1;
+  pool.ownerSlot[idx] = slot;
+  const base12 = idx * STATION_PORT_STRIDE;
+  for (let i = 0; i < STATION_PORT_STRIDE; i += 1) {
+    pool.portBeltSlots[base12 + i] = -1;
+    pool.portDirs[base12 + i] = PORT_DIR.None;
+    pool.portEdges[base12 + i] = -1;
+    pool.portBindings[base12 + i] = -1;
+  }
+  const base5 = idx * STATION_STORAGE_STRIDE;
+  for (let i = 0; i < STATION_STORAGE_STRIDE; i += 1) {
+    pool.storeItemId[base5 + i] = 0;
+    pool.storeMaxCount[base5 + i] = 0;
+    pool.storeSandboxMode[base5 + i] = 0;
+    pool.storeSandboxProliferator[base5 + i] = 0;
+    pool.localModes[base5 + i] = 0;
+    pool.remoteModes[base5 + i] = 0;
+  }
+  pool.storageCount[idx] = isInterstellar ? 5 : 4;
+  pool.maxChargePower[idx] = isInterstellar ? 60 : 12;
+  pool.outputStackSize[idx] = 0;
+  pool.droneRange[idx] = 180;
+  pool.minDroneLoad[idx] = 10;
+  pool.droneAutoReplenish[idx] = 0;
+  pool.vesselRange[idx] = 0;
+  pool.includeOrbitalCollector[idx] = isInterstellar ? 1 : 0;
+  pool.warpDistance[idx] = 12;
+  pool.warperRequired[idx] = 1;
+  pool.minVesselLoad[idx] = 100;
+  pool.vesselAutoReplenish[idx] = 0;
+  store.sparseIndex[slot] = idx;
+  return idx;
+}
+
 function allocSprayCoaterEntry(store: FactoryStore, slot: number): number {
   const pool = store.sprayCoaterPool;
   const idx = pool.count;
@@ -1529,6 +1689,44 @@ function freeMonitorPoolEntry(store: FactoryStore, idx: number): void {
   pool.ownerSlot[last] = -1;
 }
 
+function freeStationPoolEntry(store: FactoryStore, idx: number): void {
+  const pool = store.stationPool;
+  const last = pool.count - 1;
+  pool.count = last;
+  if (idx !== last) {
+    const movedOwner = pool.ownerSlot[last] ?? -1;
+    pool.ownerSlot[idx] = movedOwner;
+    copyPortEntry(pool, idx, last);
+    const dst12 = idx * STATION_PORT_STRIDE;
+    const src12 = last * STATION_PORT_STRIDE;
+    pool.portBindings.copyWithin(dst12, src12, src12 + STATION_PORT_STRIDE);
+    const dst5 = idx * STATION_STORAGE_STRIDE;
+    const src5 = last * STATION_STORAGE_STRIDE;
+    pool.storeItemId.copyWithin(dst5, src5, src5 + STATION_STORAGE_STRIDE);
+    pool.storeMaxCount.copyWithin(dst5, src5, src5 + STATION_STORAGE_STRIDE);
+    pool.storeSandboxMode.copyWithin(dst5, src5, src5 + STATION_STORAGE_STRIDE);
+    pool.storeSandboxProliferator.copyWithin(dst5, src5, src5 + STATION_STORAGE_STRIDE);
+    pool.localModes.copyWithin(dst5, src5, src5 + STATION_STORAGE_STRIDE);
+    pool.remoteModes.copyWithin(dst5, src5, src5 + STATION_STORAGE_STRIDE);
+    pool.storageCount[idx] = pool.storageCount[last] ?? 4;
+    pool.maxChargePower[idx] = pool.maxChargePower[last] ?? 12;
+    pool.outputStackSize[idx] = pool.outputStackSize[last] ?? 0;
+    pool.droneRange[idx] = pool.droneRange[last] ?? 180;
+    pool.minDroneLoad[idx] = pool.minDroneLoad[last] ?? 10;
+    pool.droneAutoReplenish[idx] = pool.droneAutoReplenish[last] ?? 0;
+    pool.vesselRange[idx] = pool.vesselRange[last] ?? 0;
+    pool.includeOrbitalCollector[idx] = pool.includeOrbitalCollector[last] ?? 0;
+    pool.warpDistance[idx] = pool.warpDistance[last] ?? 12;
+    pool.warperRequired[idx] = pool.warperRequired[last] ?? 1;
+    pool.minVesselLoad[idx] = pool.minVesselLoad[last] ?? 100;
+    pool.vesselAutoReplenish[idx] = pool.vesselAutoReplenish[last] ?? 0;
+    if (movedOwner >= 0) {
+      store.sparseIndex[movedOwner] = idx;
+    }
+  }
+  pool.ownerSlot[last] = -1;
+}
+
 function freeSprayCoaterPoolEntry(store: FactoryStore, idx: number): void {
   const pool = store.sprayCoaterPool;
   const last = pool.count - 1;
@@ -1551,6 +1749,9 @@ export function getPortPoolForKind(store: FactoryStore, kindCode: number): PortP
       return store.tankPool;
     case KIND_CODE.Fractionator:
       return store.fractionatorPool;
+    case KIND_CODE.PlanetaryLogisticsStation:
+    case KIND_CODE.InterstellarLogisticsStation:
+      return store.stationPool;
     default:
       return null;
   }
@@ -1609,6 +1810,10 @@ function updateSparseOwnerSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.Fractionator:
       store.fractionatorPool.ownerSlot[sIdx] = slot;
       return;
+    case KIND_CODE.PlanetaryLogisticsStation:
+    case KIND_CODE.InterstellarLogisticsStation:
+      store.stationPool.ownerSlot[sIdx] = slot;
+      return;
     case KIND_CODE.AssemblingMachine:
     case KIND_CODE.Smelter:
     case KIND_CODE.ChemicalPlant:
@@ -1654,6 +1859,10 @@ function freeSparseEntryForSlot(store: FactoryStore, slot: number): void {
       return;
     case KIND_CODE.Fractionator:
       freePortPoolEntry(store, store.fractionatorPool, sIdx);
+      return;
+    case KIND_CODE.PlanetaryLogisticsStation:
+    case KIND_CODE.InterstellarLogisticsStation:
+      freeStationPoolEntry(store, sIdx);
       return;
     case KIND_CODE.AssemblingMachine:
     case KIND_CODE.Smelter:
@@ -2093,6 +2302,12 @@ export function addBuildingDirect(
     case KIND_CODE.Fractionator:
       allocPortEntry(store.fractionatorPool, store, slot);
       break;
+    case KIND_CODE.PlanetaryLogisticsStation:
+      allocStationEntry(store, slot, false);
+      break;
+    case KIND_CODE.InterstellarLogisticsStation:
+      allocStationEntry(store, slot, true);
+      break;
     case KIND_CODE.AssemblingMachine:
     case KIND_CODE.Smelter:
     case KIND_CODE.ChemicalPlant:
@@ -2287,6 +2502,40 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
     };
   }
 
+  if (
+    (kindCode === KIND_CODE.PlanetaryLogisticsStation ||
+      kindCode === KIND_CODE.InterstellarLogisticsStation) &&
+    sIdx >= 0
+  ) {
+    const stp = store.stationPool;
+    const storageCount =
+      stp.storageCount[sIdx] ?? (kindCode === KIND_CODE.InterstellarLogisticsStation ? 5 : 4);
+    const base5 = sIdx * STATION_STORAGE_STRIDE;
+    return {
+      ...base,
+      stationSettings: {
+        storageCount,
+        storeItemId: stp.storeItemId.slice(base5, base5 + storageCount),
+        storeMaxCount: stp.storeMaxCount.slice(base5, base5 + storageCount),
+        storeSandboxMode: stp.storeSandboxMode.slice(base5, base5 + storageCount),
+        storeSandboxProliferator: stp.storeSandboxProliferator.slice(base5, base5 + storageCount),
+        localModes: stp.localModes.slice(base5, base5 + storageCount),
+        remoteModes: stp.remoteModes.slice(base5, base5 + storageCount),
+        maxChargePower: stp.maxChargePower[sIdx] ?? 12,
+        outputStackSize: stp.outputStackSize[sIdx] ?? 0,
+        droneRange: stp.droneRange[sIdx] ?? 180,
+        minDroneLoad: stp.minDroneLoad[sIdx] ?? 10,
+        droneAutoReplenish: stp.droneAutoReplenish[sIdx] ?? 0,
+        vesselRange: stp.vesselRange[sIdx] ?? 0,
+        includeOrbitalCollector: stp.includeOrbitalCollector[sIdx] ?? 0,
+        warpDistance: stp.warpDistance[sIdx] ?? 12,
+        warperRequired: stp.warperRequired[sIdx] ?? 1,
+        minVesselLoad: stp.minVesselLoad[sIdx] ?? 100,
+        vesselAutoReplenish: stp.vesselAutoReplenish[sIdx] ?? 0,
+      },
+    };
+  }
+
   return base;
 }
 
@@ -2404,6 +2653,34 @@ export function restoreBuildingSnapshotAtSlot(
     case KIND_CODE.Fractionator:
       allocPortEntry(store.fractionatorPool, store, destSlot);
       break;
+    case KIND_CODE.PlanetaryLogisticsStation:
+    case KIND_CODE.InterstellarLogisticsStation: {
+      const isInterstellar = snapshot.kindCode === KIND_CODE.InterstellarLogisticsStation;
+      const stIdx = allocStationEntry(store, destSlot, isInterstellar);
+      const ss = snapshot.stationSettings;
+      if (ss !== undefined) {
+        const stp = store.stationPool;
+        const base5 = stIdx * STATION_STORAGE_STRIDE;
+        stp.storeItemId.set(ss.storeItemId, base5);
+        stp.storeMaxCount.set(ss.storeMaxCount, base5);
+        stp.storeSandboxMode.set(ss.storeSandboxMode, base5);
+        stp.storeSandboxProliferator.set(ss.storeSandboxProliferator, base5);
+        stp.localModes.set(ss.localModes, base5);
+        stp.remoteModes.set(ss.remoteModes, base5);
+        stp.maxChargePower[stIdx] = ss.maxChargePower;
+        stp.outputStackSize[stIdx] = ss.outputStackSize;
+        stp.droneRange[stIdx] = ss.droneRange;
+        stp.minDroneLoad[stIdx] = ss.minDroneLoad;
+        stp.droneAutoReplenish[stIdx] = ss.droneAutoReplenish;
+        stp.vesselRange[stIdx] = ss.vesselRange;
+        stp.includeOrbitalCollector[stIdx] = ss.includeOrbitalCollector;
+        stp.warpDistance[stIdx] = ss.warpDistance;
+        stp.warperRequired[stIdx] = ss.warperRequired;
+        stp.minVesselLoad[stIdx] = ss.minVesselLoad;
+        stp.vesselAutoReplenish[stIdx] = ss.vesselAutoReplenish;
+      }
+      break;
+    }
     case KIND_CODE.AssemblingMachine:
     case KIND_CODE.Smelter:
     case KIND_CODE.ChemicalPlant:
@@ -3136,8 +3413,15 @@ export function disconnectEdgeDirect(store: FactoryStore, edgeId: number): boole
         portPool.portDirs[off] = PORT_DIR.None;
         portPool.portEdges[off] = -1;
       }
-      if ((store.kind[fromSlot] ?? 0) === KIND_CODE.Splitter) {
+      const fromKind = store.kind[fromSlot] ?? 0;
+      if (fromKind === KIND_CODE.Splitter) {
         clearSplitterPriorityOnPortDetach(store, fromSlot, fromIndex);
+      } else if (
+        (fromKind === KIND_CODE.PlanetaryLogisticsStation ||
+          fromKind === KIND_CODE.InterstellarLogisticsStation) &&
+        pIdx >= 0
+      ) {
+        store.stationPool.portBindings[pIdx * STATION_PORT_STRIDE + fromIndex] = -1;
       }
       const toB = store.sparseIndex[toSlot] ?? -1;
       if (toB >= 0) {

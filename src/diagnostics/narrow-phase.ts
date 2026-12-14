@@ -54,7 +54,7 @@ export const BELT_COLLIDER_RADIUS = 0.23;
 export const BELT_COLLIDER_OFFSET_Y = 0.2;
 const SAT_EPS = 1e-6;
 const PORT_APPROACH_MIN_FORWARD = Math.fround(0.64278761); // cos(50 deg)
-const PORT_APPROACH_MAX_ALONG_M = 1.25;
+const PORT_APPROACH_MAX_ALONG_M = 1.26;
 const PORT_APPROACH_MIN_ALONG_M = -0.02;
 const PORT_APPROACH_MAX_LATERAL_M_SQ = 0.23 * 0.23;
 
@@ -711,7 +711,11 @@ export function matchBeltToFacilityPort(
     const ly = oy - fy * along;
     const lz = oz - fz * along;
     const latSq = lx * lx + ly * ly + lz * lz;
-    if (along >= -0.02 && along <= 1.25 && latSq <= 0.01 * GRID_METRES * GRID_METRES) {
+    if (
+      along >= PORT_APPROACH_MIN_ALONG_M &&
+      along <= PORT_APPROACH_MAX_ALONG_M &&
+      latSq <= 0.01 * GRID_METRES * GRID_METRES
+    ) {
       const outAligned =
         beltDirWorld === null ||
         Math.abs(beltDirWorld.x * fx + beltDirWorld.y * fy + beltDirWorld.z * fz) >=

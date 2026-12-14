@@ -1,9 +1,9 @@
 import type { ItemId } from "../catalog/items.js";
 import type {
   BuildingKind,
+  CanGridStore,
+  CanGridStoreDraft,
   CanStack,
-  CanStore,
-  CanStoreDraft,
   HasSlots,
   UprightBuilding,
   UprightBuildingInitOptions,
@@ -22,7 +22,7 @@ export interface DepotMkIInitOptions extends UprightBuildingInitOptions {
  * May stack directly onto another {@link DepotMkI} or onto a {@link Splitter} with matching yaw;
  * the combined stack height cannot exceed 8 layers.
  */
-export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanStore {
+export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanGridStore {
   /** Fixed building kind tag (`"DepotMkI"`). */
   readonly kind: typeof BuildingKind.DepotMkI;
   /** Fixed Mk.I storage depot item identifier. */
@@ -34,4 +34,4 @@ export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanStore 
 }
 
 /** Mutable {@link DepotMkI} handle valid only inside an active `editFactory` session. */
-export interface DepotMkIDraft extends Omit<DepotMkI, keyof CanStore>, CanStoreDraft {}
+export interface DepotMkIDraft extends Omit<DepotMkI, keyof CanGridStore>, CanGridStoreDraft {}

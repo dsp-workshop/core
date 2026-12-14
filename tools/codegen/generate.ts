@@ -179,6 +179,8 @@ const BUILDING_KINDS = [
   "DepotMkI",
   "DepotMkII",
   "StorageTank",
+  "PlanetaryLogisticsStation",
+  "InterstellarLogisticsStation",
 ] as const;
 
 type BuildingKindName = (typeof BUILDING_KINDS)[number];
@@ -213,10 +215,15 @@ const ALLOWED_BUILDING_KIND_BY_ITEM_ID = new Map<number, BuildingKindName>([
   [2212, "SatelliteSubstation"],
   [2101, "DepotMkI"],
   [2102, "DepotMkII"],
+  [2103, "PlanetaryLogisticsStation"],
+  [2104, "InterstellarLogisticsStation"],
   [2106, "StorageTank"],
 ]);
 
-const EXCLUDED_PREFAB_IDS = new Set<number>([2103, 2104, 3007, 3009]);
+const EXCLUDED_PREFAB_IDS = new Set<number>([
+  2040, 2107, 2203, 2204, 2205, 2206, 2207, 2208, 2209, 2210, 2211, 2213, 2301, 2306, 2307, 2311,
+  2312, 2316, 2401, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010,
+]);
 
 const STANDARD_PALETTE_ENTRIES: readonly (readonly [string, number])[] = [
   ["White", 2],
@@ -987,7 +994,7 @@ function generateCatalogSource(catalog: RawCatalog): string {
   out.push("  });");
   out.push("");
 
-  // BUILDING_SPECS (30 supported buildings, excluding 2103/2104/3007/3009)
+  // BUILDING_SPECS (32 supported buildings, excluding 3007/3009)
   out.push(
     "export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = freezeDeep({",
   );

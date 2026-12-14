@@ -57,6 +57,12 @@ function readSorterEndPos(store: FactoryStore, slot: number, end: "in" | "out"):
 function getPortStride(kindCode: number): number {
   if (kindCode === KIND_CODE.Splitter || kindCode === KIND_CODE.StorageTank) return 4;
   if (kindCode === KIND_CODE.Fractionator) return 3;
+  if (
+    kindCode === KIND_CODE.PlanetaryLogisticsStation ||
+    kindCode === KIND_CODE.InterstellarLogisticsStation
+  ) {
+    return 12;
+  }
   return 0;
 }
 

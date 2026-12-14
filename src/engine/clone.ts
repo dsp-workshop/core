@@ -8,7 +8,10 @@ import {
   type EdgeKind,
   type FactoryStore,
   KIND_CODE,
+  PORT_DIR,
   restoreBuildingSnapshotAtSlot,
+  STATION_PORT_STRIDE,
+  STATION_STORAGE_STRIDE,
 } from "./factory-store.js";
 import type { FactoryViewBinding } from "./view.js";
 
@@ -283,6 +286,58 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
   if (source.fractionatorPool.count > 0)
     dst.fractionatorPool = copyPortPool(source.fractionatorPool);
 
+  const sstp = source.stationPool;
+  if (sstp.count > 0) {
+    const cap = Math.max(16, sstp.count);
+    const base = copyPortPool(sstp);
+    dst.stationPool = {
+      ...base,
+      storageCount: new Uint8Array(cap),
+      storeItemId: new Uint16Array(cap * STATION_STORAGE_STRIDE),
+      storeMaxCount: new Int32Array(cap * STATION_STORAGE_STRIDE),
+      storeSandboxMode: new Uint8Array(cap * STATION_STORAGE_STRIDE),
+      storeSandboxProliferator: new Float32Array(cap * STATION_STORAGE_STRIDE),
+      localModes: new Uint8Array(cap * STATION_STORAGE_STRIDE),
+      remoteModes: new Uint8Array(cap * STATION_STORAGE_STRIDE),
+      portBindings: new Int8Array(cap * STATION_PORT_STRIDE).fill(-1),
+      maxChargePower: new Float32Array(cap),
+      outputStackSize: new Uint8Array(cap),
+      droneRange: new Float32Array(cap),
+      minDroneLoad: new Uint8Array(cap),
+      droneAutoReplenish: new Uint8Array(cap),
+      vesselRange: new Float32Array(cap),
+      includeOrbitalCollector: new Uint8Array(cap),
+      warpDistance: new Float32Array(cap),
+      warperRequired: new Uint8Array(cap),
+      minVesselLoad: new Uint8Array(cap),
+      vesselAutoReplenish: new Uint8Array(cap),
+    };
+    const dstp = dst.stationPool;
+    dstp.storageCount.set(sstp.storageCount.subarray(0, sstp.count));
+    dstp.storeItemId.set(sstp.storeItemId.subarray(0, sstp.count * STATION_STORAGE_STRIDE));
+    dstp.storeMaxCount.set(sstp.storeMaxCount.subarray(0, sstp.count * STATION_STORAGE_STRIDE));
+    dstp.storeSandboxMode.set(
+      sstp.storeSandboxMode.subarray(0, sstp.count * STATION_STORAGE_STRIDE),
+    );
+    dstp.storeSandboxProliferator.set(
+      sstp.storeSandboxProliferator.subarray(0, sstp.count * STATION_STORAGE_STRIDE),
+    );
+    dstp.localModes.set(sstp.localModes.subarray(0, sstp.count * STATION_STORAGE_STRIDE));
+    dstp.remoteModes.set(sstp.remoteModes.subarray(0, sstp.count * STATION_STORAGE_STRIDE));
+    dstp.portBindings.set(sstp.portBindings.subarray(0, sstp.count * STATION_PORT_STRIDE));
+    dstp.maxChargePower.set(sstp.maxChargePower.subarray(0, sstp.count));
+    dstp.outputStackSize.set(sstp.outputStackSize.subarray(0, sstp.count));
+    dstp.droneRange.set(sstp.droneRange.subarray(0, sstp.count));
+    dstp.minDroneLoad.set(sstp.minDroneLoad.subarray(0, sstp.count));
+    dstp.droneAutoReplenish.set(sstp.droneAutoReplenish.subarray(0, sstp.count));
+    dstp.vesselRange.set(sstp.vesselRange.subarray(0, sstp.count));
+    dstp.includeOrbitalCollector.set(sstp.includeOrbitalCollector.subarray(0, sstp.count));
+    dstp.warpDistance.set(sstp.warpDistance.subarray(0, sstp.count));
+    dstp.warperRequired.set(sstp.warperRequired.subarray(0, sstp.count));
+    dstp.minVesselLoad.set(sstp.minVesselLoad.subarray(0, sstp.count));
+    dstp.vesselAutoReplenish.set(sstp.vesselAutoReplenish.subarray(0, sstp.count));
+  }
+
   const smp = source.monitorPool;
   if (smp.count > 0) {
     const cap = Math.max(16, smp.count);
@@ -393,10 +448,37 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
     priorityPresets: number;
     priorityFilterPresetId: number;
   }[] = [];
+  const savedStationBindings: {
+    dstSlot: number;
+    portIndex: number;
+    binding: number;
+  }[] = [];
 
   for (let dstSlot = 0; dstSlot < selectedSrcSlots.length; dstSlot += 1) {
     const srcSlot = selectedSrcSlots[dstSlot];
-    if (srcSlot === undefined || (source.kind[srcSlot] ?? 0) !== KIND_CODE.Splitter) continue;
+    if (srcSlot === undefined) continue;
+    const srcKind = source.kind[srcSlot] ?? 0;
+    if (
+      srcKind === KIND_CODE.PlanetaryLogisticsStation ||
+      srcKind === KIND_CODE.InterstellarLogisticsStation
+    ) {
+      const srcStIdx = source.sparseIndex[srcSlot] ?? -1;
+      if (srcStIdx >= 0) {
+        const sstp = source.stationPool;
+        const base12 = srcStIdx * STATION_PORT_STRIDE;
+        for (let p = 0; p < STATION_PORT_STRIDE; p += 1) {
+          const binding = sstp.portBindings[base12 + p] ?? -1;
+          if (binding < 0) continue;
+          if ((sstp.portDirs[base12 + p] ?? 0) !== PORT_DIR.Output) continue;
+          const beltSlot = sstp.portBeltSlots[base12 + p] ?? -1;
+          if (beltSlot >= 0 && (srcToDst[beltSlot] ?? -1) >= 0) {
+            savedStationBindings.push({ dstSlot, portIndex: p, binding });
+          }
+        }
+      }
+      continue;
+    }
+    if (srcKind !== KIND_CODE.Splitter) continue;
     const srcSIdx = source.sparseIndex[srcSlot] ?? -1;
     const dstSIdx = dst.sparseIndex[dstSlot] ?? -1;
     if (srcSIdx < 0 || dstSIdx < 0) continue;
@@ -465,6 +547,12 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
     dst.filterId[s.dstSlot] = s.priorityFilterId;
     dst.splitterPool.priorityPresets[dstSIdx] = s.priorityPresets;
     dst.splitterPool.priorityFilterPresetId[dstSIdx] = s.priorityFilterPresetId;
+  }
+
+  for (const sb of savedStationBindings) {
+    const dstStIdx = dst.sparseIndex[sb.dstSlot] ?? -1;
+    if (dstStIdx < 0) continue;
+    dst.stationPool.portBindings[dstStIdx * STATION_PORT_STRIDE + sb.portIndex] = sb.binding;
   }
 
   return dst;

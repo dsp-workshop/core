@@ -20,12 +20,20 @@ import type {
 import type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
 import type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
 import type { Fractionator, FractionatorInitOptions } from "./buildings/fractionator.js";
+import type {
+  InterstellarLogisticsStationDraft,
+  InterstellarLogisticsStationInitOptions,
+} from "./buildings/interstellar-logistics-station.js";
 import type { Lab, LabDraft, LabInitOptions } from "./buildings/lab.js";
 import type {
   MiniatureParticleColliderDraft,
   MiniatureParticleColliderInitOptions,
 } from "./buildings/miniature-particle-collider.js";
 import type { OilRefineryDraft, OilRefineryInitOptions } from "./buildings/oil-refinery.js";
+import type {
+  PlanetaryLogisticsStationDraft,
+  PlanetaryLogisticsStationInitOptions,
+} from "./buildings/planetary-logistics-station.js";
 import type {
   SatelliteSubstation,
   SatelliteSubstationInitOptions,
@@ -117,6 +125,10 @@ export interface FactoryDraft {
   add(options: DepotMkIIInitOptions): DepotMkIIDraft;
   /** Adds a new fluid storage tank to the factory. */
   add(options: StorageTankInitOptions): StorageTankDraft;
+  /** Adds a new planetary logistics station to the factory. */
+  add(options: PlanetaryLogisticsStationInitOptions): PlanetaryLogisticsStationDraft;
+  /** Adds a new interstellar logistics station to the factory. */
+  add(options: InterstellarLogisticsStationInitOptions): InterstellarLogisticsStationDraft;
   /** Adds a new building matching the discriminated `itemId` inside `options`. */
   add(options: BuildingInitOptions): AnyBuildingDraft;
 
