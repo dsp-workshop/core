@@ -38,12 +38,6 @@ const manifest: FixtureManifest | null = hasFixtures
   : null;
 
 /**
- * One capture from the corpus intentionally exercises a building kind not yet supported:
- * Battlefield Analysis Base (`storage-mkii-filtered-stack`).
- */
-const NON_V1_FIXTURE_IDS = new Set(["logistics-storage/storage-mkii-filtered-stack"]);
-
-/**
  * Hand-constructed binary envelope fixture (`basic/native-sample`) with `PileSorter` `modelIndex = 0`
  * (real game model `483`) for binary decoder coverage; strict model validation rejects it as unsupported.
  */
@@ -365,29 +359,69 @@ function assertFactorySemanticsMatch(
       expect(b2.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`)).toEqual(
         b1.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`),
       );
+    } else if (
+      b1.kind === BuildingKind.BattlefieldAnalysisBase &&
+      b2.kind === BuildingKind.BattlefieldAnalysisBase
+    ) {
+      expect(b2.autoPick).toBe(b1.autoPick);
+      expect(b2.autoReconstruct).toBe(b1.autoReconstruct);
+      expect(b2.constructionDroneEnabled).toBe(b1.constructionDroneEnabled);
+      expect(b2.combatDroneEnabled).toBe(b1.combatDroneEnabled);
+      expect(b2.combatDroneAutoReplenish).toBe(b1.combatDroneAutoReplenish);
+      expect(b2.constructionDronePriority).toBe(b1.constructionDronePriority);
+      expect(b2.maxChargePower).toBe(b1.maxChargePower);
+      expect(b2.bannedCount).toBe(b1.bannedCount);
+      expect(b2.filterIds).toEqual(b1.filterIds);
+      expect(b2.combatDroneIds).toEqual(b1.combatDroneIds);
+      expect(b2.stackBottom).toBeUndefined();
+      expect(b2.stackTop?.id ?? null).toBe(b1.stackTop?.id ?? null);
+      expect(b2.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`)).toEqual(
+        b1.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`),
+      );
+    } else if (b1.kind === BuildingKind.SignalTower && b2.kind === BuildingKind.SignalTower) {
+      expect(
+        b2
+          .resolveConnectedPowerNodes()
+          .map((n) => n.id)
+          .sort((a, b) => a - b),
+      ).toEqual(
+        b1
+          .resolveConnectedPowerNodes()
+          .map((n) => n.id)
+          .sort((a, b) => a - b),
+      );
+      expect(
+        b2
+          .resolvePoweredBuildings()
+          .map((b) => b.id)
+          .sort((a, b) => a - b),
+      ).toEqual(
+        b1
+          .resolvePoweredBuildings()
+          .map((b) => b.id)
+          .sort((a, b) => a - b),
+      );
     }
   }
 }
 
 describe.skipIf(!hasFixtures)("Real-game 101 blueprint fixtures regression suite", () => {
-  it("accounts for all 101 fixtures (1 non-v1 + 1 synthetic invalid model + 99 supported captures)", () => {
+  it("accounts for all 101 fixtures (1 synthetic invalid model + 100 supported captures)", () => {
     expect(manifest).not.toBeNull();
     if (!manifest) return;
 
     expect(manifest.samples).toHaveLength(101);
-    const nonV1Samples = manifest.samples.filter((s) => NON_V1_FIXTURE_IDS.has(s.id));
     const invalidModelSamples = manifest.samples.filter((s) =>
       CONSTRUCTED_INVALID_MODEL_FIXTURE_IDS.has(s.id),
     );
     const supportedSamples = manifest.samples.filter(
-      (s) => !NON_V1_FIXTURE_IDS.has(s.id) && !CONSTRUCTED_INVALID_MODEL_FIXTURE_IDS.has(s.id),
+      (s) => !CONSTRUCTED_INVALID_MODEL_FIXTURE_IDS.has(s.id),
     );
 
-    expect(nonV1Samples).toHaveLength(1);
     expect(invalidModelSamples).toHaveLength(1);
-    expect(supportedSamples).toHaveLength(99);
+    expect(supportedSamples).toHaveLength(100);
 
-    for (const sample of [...nonV1Samples, ...invalidModelSamples]) {
+    for (const sample of invalidModelSamples) {
       const raw = fs.readFileSync(path.join(researchRoot, sample.path), "utf8");
       const decoded = decodeBlueprint(raw);
       try {

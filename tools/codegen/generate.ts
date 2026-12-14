@@ -68,6 +68,7 @@ interface RawPrefab {
   powerPoint: RawVec3;
   workEnergyPerTick: number;
   idleEnergyPerTick: number;
+  turretVSCaps: number;
   cullingHeight: number;
   multiLevel: boolean;
   multiLevelAllowPortsOrSlots: boolean;
@@ -200,6 +201,16 @@ const BUILDING_KINDS = [
   "VerticalLaunchingSilo",
   "AutomaticPiler",
   "LogisticsDistributor",
+  "GaussTurret",
+  "LaserTurret",
+  "ImplosionCannon",
+  "PlasmaTurret",
+  "MissileTurret",
+  "JammerTower",
+  "SignalTower",
+  "PlanetaryShieldGenerator",
+  "BattlefieldAnalysisBase",
+  "SRPlasmaTurret",
 ] as const;
 
 type BuildingKindName = (typeof BUILDING_KINDS)[number];
@@ -254,11 +265,19 @@ const ALLOWED_BUILDING_KIND_BY_ITEM_ID = new Map<number, BuildingKindName>([
   [2316, "AdvancedMiningMachine"],
   [2040, "AutomaticPiler"],
   [2107, "LogisticsDistributor"],
+  [3001, "GaussTurret"],
+  [3002, "LaserTurret"],
+  [3003, "ImplosionCannon"],
+  [3004, "PlasmaTurret"],
+  [3005, "MissileTurret"],
+  [3006, "JammerTower"],
+  [3007, "SignalTower"],
+  [3008, "PlanetaryShieldGenerator"],
+  [3009, "BattlefieldAnalysisBase"],
+  [3010, "SRPlasmaTurret"],
 ]);
 
-const EXCLUDED_PREFAB_IDS = new Set<number>([
-  2207, 2401, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010,
-]);
+const EXCLUDED_PREFAB_IDS = new Set<number>([2207, 2401]);
 
 const STANDARD_PALETTE_ENTRIES: readonly (readonly [string, number])[] = [
   ["White", 2],
@@ -742,6 +761,7 @@ function generateCatalogSource(catalog: RawCatalog): string {
     "  readonly isPowerCharger: boolean;",
     "  readonly workEnergyPerTick: number;",
     "  readonly idleEnergyPerTick: number;",
+    "  readonly turretVSCaps: number;",
     "  readonly storageCol: number;",
     "  readonly storageRow: number;",
     "  readonly fluidStorageCount: number;",
@@ -836,6 +856,14 @@ function generateCatalogSource(catalog: RawCatalog): string {
     ...fmtDerivedUnionType("ChemicalPlantItemId", "ItemId", subsetItemsByKind("ChemicalPlant")),
     "",
     ...fmtDerivedUnionType("LabItemId", "ItemId", subsetItemsByKind("Lab")),
+    "",
+    ...fmtDerivedUnionType(
+      "GroundCombatDroneItemId",
+      "ItemId",
+      items
+        .filter((item) => item.id === 5101 || item.id === 5102 || item.id === 5103)
+        .map((item) => [item.symbol, item.id] as const),
+    ),
     "",
     ...fmtDerivedUnionType(
       "BuildingItemId",
@@ -1079,6 +1107,7 @@ function generateCatalogSource(catalog: RawCatalog): string {
     out.push(`    isPowerCharger: ${p.isPowerCharger},`);
     out.push(`    workEnergyPerTick: ${p.workEnergyPerTick},`);
     out.push(`    idleEnergyPerTick: ${p.idleEnergyPerTick},`);
+    out.push(`    turretVSCaps: ${p.turretVSCaps},`);
     out.push(`    storageCol: ${p.storageCol},`);
     out.push(`    storageRow: ${p.storageRow},`);
     out.push(`    fluidStorageCount: ${p.fluidStorageCount},`);

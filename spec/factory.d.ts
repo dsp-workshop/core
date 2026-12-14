@@ -1,17 +1,3 @@
-import type { Accumulator, AccumulatorInitOptions } from "./buildings/accumulator.js";
-import type {
-  AdvancedMiningMachineDraft,
-  AdvancedMiningMachineInitOptions,
-} from "./buildings/advanced-mining-machine.js";
-import type {
-  ArtificialStarDraft,
-  ArtificialStarInitOptions,
-} from "./buildings/artificial-star.js";
-import type {
-  AssemblingMachineDraft,
-  AssemblingMachineInitOptions,
-} from "./buildings/assembling-machine.js";
-import type { AutomaticPiler, AutomaticPilerInitOptions } from "./buildings/automatic-piler.js";
 import type {
   AnyBuilding,
   AnyBuildingDraft,
@@ -21,83 +7,161 @@ import type {
   Port,
   Slot,
 } from "./buildings/building.js";
-import type { ChemicalPlantDraft, ChemicalPlantInitOptions } from "./buildings/chemical-plant.js";
+import type {
+  BattlefieldAnalysisBase,
+  BattlefieldAnalysisBaseDraft,
+  BattlefieldAnalysisBaseInitOptions,
+} from "./buildings/combat/battlefield-analysis-base.js";
+import type { GaussTurretDraft, GaussTurretInitOptions } from "./buildings/combat/gauss-turret.js";
+import type {
+  ImplosionCannonDraft,
+  ImplosionCannonInitOptions,
+} from "./buildings/combat/implosion-cannon.js";
+import type { JammerTowerDraft, JammerTowerInitOptions } from "./buildings/combat/jammer-tower.js";
+import type { LaserTurretDraft, LaserTurretInitOptions } from "./buildings/combat/laser-turret.js";
+import type {
+  MissileTurretDraft,
+  MissileTurretInitOptions,
+} from "./buildings/combat/missile-turret.js";
+import type {
+  PlanetaryShieldGenerator,
+  PlanetaryShieldGeneratorInitOptions,
+} from "./buildings/combat/planetary-shield-generator.js";
+import type {
+  PlasmaTurretDraft,
+  PlasmaTurretInitOptions,
+} from "./buildings/combat/plasma-turret.js";
+import type { SignalTower, SignalTowerInitOptions } from "./buildings/combat/signal-tower.js";
+import type {
+  SRPlasmaTurretDraft,
+  SRPlasmaTurretInitOptions,
+} from "./buildings/combat/sr-plasma-turret.js";
+import type {
+  EMRailEjectorDraft,
+  EMRailEjectorInitOptions,
+} from "./buildings/dyson/em-rail-ejector.js";
+import type {
+  VerticalLaunchingSiloDraft,
+  VerticalLaunchingSiloInitOptions,
+} from "./buildings/dyson/vertical-launching-silo.js";
+import type {
+  AdvancedMiningMachineDraft,
+  AdvancedMiningMachineInitOptions,
+} from "./buildings/extraction/advanced-mining-machine.js";
+import type {
+  MiningMachine,
+  MiningMachineInitOptions,
+} from "./buildings/extraction/mining-machine.js";
+import type {
+  OilExtractor,
+  OilExtractorInitOptions,
+} from "./buildings/extraction/oil-extractor.js";
+import type { WaterPump, WaterPumpInitOptions } from "./buildings/extraction/water-pump.js";
+import type {
+  AutomaticPiler,
+  AutomaticPilerInitOptions,
+} from "./buildings/logistics/automatic-piler.js";
 import type {
   ConveyorBelt,
   ConveyorBeltDraft,
   ConveyorBeltInitOptions,
-} from "./buildings/conveyor-belt.js";
-import type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
-import type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
-import type { EMRailEjectorDraft, EMRailEjectorInitOptions } from "./buildings/em-rail-ejector.js";
+} from "./buildings/logistics/conveyor-belt.js";
 import type {
-  EnergyExchangerDraft,
-  EnergyExchangerInitOptions,
-} from "./buildings/energy-exchanger.js";
-import type { Fractionator, FractionatorInitOptions } from "./buildings/fractionator.js";
+  DepotMkI,
+  DepotMkIDraft,
+  DepotMkIInitOptions,
+} from "./buildings/logistics/depot-mk-i.js";
 import type {
-  GeothermalPowerStation,
-  GeothermalPowerStationInitOptions,
-} from "./buildings/geothermal-power-station.js";
+  DepotMkII,
+  DepotMkIIDraft,
+  DepotMkIIInitOptions,
+} from "./buildings/logistics/depot-mk-ii.js";
 import type {
   InterstellarLogisticsStationDraft,
   InterstellarLogisticsStationInitOptions,
-} from "./buildings/interstellar-logistics-station.js";
-import type { Lab, LabDraft, LabInitOptions } from "./buildings/lab.js";
+} from "./buildings/logistics/interstellar-logistics-station.js";
 import type {
   LogisticsDistributor,
   LogisticsDistributorDraft,
   LogisticsDistributorInitOptions,
-} from "./buildings/logistics-distributor.js";
-import type {
-  MiniFusionPowerPlant,
-  MiniFusionPowerPlantInitOptions,
-} from "./buildings/mini-fusion-power-plant.js";
-import type {
-  MiniatureParticleColliderDraft,
-  MiniatureParticleColliderInitOptions,
-} from "./buildings/miniature-particle-collider.js";
-import type { MiningMachine, MiningMachineInitOptions } from "./buildings/mining-machine.js";
-import type { OilExtractor, OilExtractorInitOptions } from "./buildings/oil-extractor.js";
-import type { OilRefineryDraft, OilRefineryInitOptions } from "./buildings/oil-refinery.js";
+} from "./buildings/logistics/logistics-distributor.js";
 import type {
   PlanetaryLogisticsStationDraft,
   PlanetaryLogisticsStationInitOptions,
-} from "./buildings/planetary-logistics-station.js";
-import type { RayReceiverDraft, RayReceiverInitOptions } from "./buildings/ray-receiver.js";
+} from "./buildings/logistics/planetary-logistics-station.js";
 import type {
-  SatelliteSubstation,
-  SatelliteSubstationInitOptions,
-} from "./buildings/satellite-substation.js";
-import type { SmelterDraft, SmelterInitOptions } from "./buildings/smelter.js";
-import type { SolarPanel, SolarPanelInitOptions } from "./buildings/solar-panel.js";
-import type { Sorter, SorterDraft, SorterEndpoint, SorterInitOptions } from "./buildings/sorter.js";
-import type { Splitter, SplitterDraft, SplitterInitOptions } from "./buildings/splitter.js";
-import type { SprayCoater, SprayCoaterInitOptions } from "./buildings/spray-coater.js";
+  Sorter,
+  SorterDraft,
+  SorterEndpoint,
+  SorterInitOptions,
+} from "./buildings/logistics/sorter.js";
+import type {
+  Splitter,
+  SplitterDraft,
+  SplitterInitOptions,
+} from "./buildings/logistics/splitter.js";
+import type { SprayCoater, SprayCoaterInitOptions } from "./buildings/logistics/spray-coater.js";
 import type {
   StorageTank,
   StorageTankDraft,
   StorageTankInitOptions,
-} from "./buildings/storage-tank.js";
-import type { TeslaTower, TeslaTowerInitOptions } from "./buildings/tesla-tower.js";
-import type {
-  ThermalPowerPlant,
-  ThermalPowerPlantInitOptions,
-} from "./buildings/thermal-power-plant.js";
+} from "./buildings/logistics/storage-tank.js";
 import type {
   TrafficMonitorDraft,
   TrafficMonitorInitOptions,
-} from "./buildings/traffic-monitor.js";
+} from "./buildings/logistics/traffic-monitor.js";
+import type { Accumulator, AccumulatorInitOptions } from "./buildings/power/accumulator.js";
 import type {
-  VerticalLaunchingSiloDraft,
-  VerticalLaunchingSiloInitOptions,
-} from "./buildings/vertical-launching-silo.js";
-import type { WaterPump, WaterPumpInitOptions } from "./buildings/water-pump.js";
-import type { WindTurbine, WindTurbineInitOptions } from "./buildings/wind-turbine.js";
+  ArtificialStarDraft,
+  ArtificialStarInitOptions,
+} from "./buildings/power/artificial-star.js";
+import type {
+  EnergyExchangerDraft,
+  EnergyExchangerInitOptions,
+} from "./buildings/power/energy-exchanger.js";
+import type {
+  GeothermalPowerStation,
+  GeothermalPowerStationInitOptions,
+} from "./buildings/power/geothermal-power-station.js";
+import type {
+  MiniFusionPowerPlant,
+  MiniFusionPowerPlantInitOptions,
+} from "./buildings/power/mini-fusion-power-plant.js";
+import type { RayReceiverDraft, RayReceiverInitOptions } from "./buildings/power/ray-receiver.js";
+import type {
+  SatelliteSubstation,
+  SatelliteSubstationInitOptions,
+} from "./buildings/power/satellite-substation.js";
+import type { SolarPanel, SolarPanelInitOptions } from "./buildings/power/solar-panel.js";
+import type { TeslaTower, TeslaTowerInitOptions } from "./buildings/power/tesla-tower.js";
+import type {
+  ThermalPowerPlant,
+  ThermalPowerPlantInitOptions,
+} from "./buildings/power/thermal-power-plant.js";
+import type { WindTurbine, WindTurbineInitOptions } from "./buildings/power/wind-turbine.js";
 import type {
   WirelessPowerTower,
   WirelessPowerTowerInitOptions,
-} from "./buildings/wireless-power-tower.js";
+} from "./buildings/power/wireless-power-tower.js";
+import type {
+  AssemblingMachineDraft,
+  AssemblingMachineInitOptions,
+} from "./buildings/production/assembling-machine.js";
+import type {
+  ChemicalPlantDraft,
+  ChemicalPlantInitOptions,
+} from "./buildings/production/chemical-plant.js";
+import type { Fractionator, FractionatorInitOptions } from "./buildings/production/fractionator.js";
+import type { Lab, LabDraft, LabInitOptions } from "./buildings/production/lab.js";
+import type {
+  MiniatureParticleColliderDraft,
+  MiniatureParticleColliderInitOptions,
+} from "./buildings/production/miniature-particle-collider.js";
+import type {
+  OilRefineryDraft,
+  OilRefineryInitOptions,
+} from "./buildings/production/oil-refinery.js";
+import type { SmelterDraft, SmelterInitOptions } from "./buildings/production/smelter.js";
 import type { FactoryColumns } from "./columns.js";
 import type { Vector3 } from "./geometry.js";
 
@@ -205,6 +269,26 @@ export interface FactoryDraft {
   add(options: AutomaticPilerInitOptions): AutomaticPiler;
   /** Adds a new logistics distributor to the factory. */
   add(options: LogisticsDistributorInitOptions): LogisticsDistributorDraft;
+  /** Adds a new Gauss turret to the factory. */
+  add(options: GaussTurretInitOptions): GaussTurretDraft;
+  /** Adds a new laser turret to the factory. */
+  add(options: LaserTurretInitOptions): LaserTurretDraft;
+  /** Adds a new implosion cannon to the factory. */
+  add(options: ImplosionCannonInitOptions): ImplosionCannonDraft;
+  /** Adds a new long-range plasma turret to the factory. */
+  add(options: PlasmaTurretInitOptions): PlasmaTurretDraft;
+  /** Adds a new missile turret to the factory. */
+  add(options: MissileTurretInitOptions): MissileTurretDraft;
+  /** Adds a new jammer tower to the factory. */
+  add(options: JammerTowerInitOptions): JammerTowerDraft;
+  /** Adds a new signal tower to the factory. */
+  add(options: SignalTowerInitOptions): SignalTower;
+  /** Adds a new planetary shield generator to the factory. */
+  add(options: PlanetaryShieldGeneratorInitOptions): PlanetaryShieldGenerator;
+  /** Adds a new battlefield analysis base to the factory. */
+  add(options: BattlefieldAnalysisBaseInitOptions): BattlefieldAnalysisBaseDraft;
+  /** Adds a new short-range plasma turret to the factory. */
+  add(options: SRPlasmaTurretInitOptions): SRPlasmaTurretDraft;
   /** Adds a new building matching the discriminated `itemId` inside `options`. */
   add(options: BuildingInitOptions): AnyBuildingDraft;
 
@@ -263,8 +347,8 @@ export interface FactoryDraft {
   stack(top: Lab, bottom: Lab): void;
   /** Stacks `top` Mk.I storage depot directly on top of a Mk.I depot or splitter (maximum height `8` layers). */
   stack(top: DepotMkI, bottom: DepotMkI | Splitter): void;
-  /** Stacks `top` Mk.II storage depot directly on top of another Mk.II depot (maximum height `8` layers). */
-  stack(top: DepotMkII, bottom: DepotMkII): void;
+  /** Stacks `top` Mk.II storage depot directly on top of another Mk.II depot or a Battlefield Analysis Base (maximum height `8` layers). */
+  stack(top: DepotMkII, bottom: DepotMkII | BattlefieldAnalysisBase): void;
   /** Stacks `top` fluid storage tank directly on top of another storage tank (maximum height `8` layers). */
   stack(top: StorageTank, bottom: StorageTank): void;
   /** Stacks `top` automatic piler directly on top of another automatic piler with matching yaw. */

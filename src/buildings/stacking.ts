@@ -67,8 +67,11 @@ export function stackBuildings(session: EditSession, topId: number, bottomId: nu
   const bottomKind = store.kind[bottomSlot] ?? 0;
   const bottomItemId = store.itemId[bottomSlot] ?? 0;
   const isSplitterPair = topKind === KIND_CODE.Splitter && bottomKind === KIND_CODE.Splitter;
+  const isBattleBaseDepotPair =
+    topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.BattlefieldAnalysisBase;
   const isSupportedPair =
     isSplitterPair ||
+    isBattleBaseDepotPair ||
     (topKind === KIND_CODE.Lab && bottomKind === KIND_CODE.Lab) ||
     (topKind === KIND_CODE.DepotMkI &&
       (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)) ||
@@ -87,7 +90,14 @@ export function stackBuildings(session: EditSession, topId: number, bottomId: nu
 
   const bottomYaw = store.yaw[bottomSlot] ?? 0;
   const topYaw = store.yaw[topSlot] ?? 0;
-  if (!isSplitterPair && yawDeltaDegrees(topYaw, bottomYaw) > STACK_YAW_TOLERANCE_DEG) {
+  if (isBattleBaseDepotPair) {
+    if (Math.abs(yawDeltaDegrees(topYaw, bottomYaw) - 90) > STACK_YAW_TOLERANCE_DEG) {
+      throw new FactoryError(
+        FactoryErrorCode.OUT_OF_RANGE,
+        "Depot Mk.II stacked on a Battlefield Analysis Base must have yaw transposed by 90 degrees.",
+      );
+    }
+  } else if (!isSplitterPair && yawDeltaDegrees(topYaw, bottomYaw) > STACK_YAW_TOLERANCE_DEG) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
       "Stacked building yaw must match the underlying building.",

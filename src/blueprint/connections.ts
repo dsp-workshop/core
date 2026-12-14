@@ -109,9 +109,12 @@ function applyStackLink(
     topKind === KIND_CODE.LogisticsDistributor &&
     (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.DepotMkII);
   const isSplitterPair = topKind === KIND_CODE.Splitter && bottomKind === KIND_CODE.Splitter;
+  const isBattleBaseDepotPair =
+    topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.BattlefieldAnalysisBase;
   const isSupportedPair =
     isDistributorPair ||
     isSplitterPair ||
+    isBattleBaseDepotPair ||
     (topKind === KIND_CODE.Lab && bottomKind === KIND_CODE.Lab) ||
     (topKind === KIND_CODE.DepotMkI &&
       (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)) ||
@@ -135,7 +138,13 @@ function applyStackLink(
 
   const bottomYaw = store.yaw[bottomSlot] ?? 0;
   const topYaw = store.yaw[topSlot] ?? 0;
-  if (!isSplitterPair && yawDeltaDegrees(topYaw, bottomYaw) > STACK_YAW_TOLERANCE_DEG) {
+  if (isBattleBaseDepotPair) {
+    if (Math.abs(yawDeltaDegrees(topYaw, bottomYaw) - 90) > STACK_YAW_TOLERANCE_DEG) {
+      throw invalidBlueprint(
+        `Stacked Depot Mk.II (${edge.fromIdx} -> ${edge.toIdx}) must be rotated 90 degrees relative to Battlefield Analysis Base.`,
+      );
+    }
+  } else if (!isSplitterPair && yawDeltaDegrees(topYaw, bottomYaw) > STACK_YAW_TOLERANCE_DEG) {
     throw invalidBlueprint(
       `Stacked building (${edge.fromIdx} -> ${edge.toIdx}) yaw differs from underlying building.`,
     );

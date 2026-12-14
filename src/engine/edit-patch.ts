@@ -119,6 +119,11 @@ type PatchOp =
       readonly filterId: number;
     }
   | {
+      readonly op: "setBattleBaseCombatDroneMask";
+      readonly buildingId: number;
+      readonly mask: number;
+    }
+  | {
       readonly op: "setStationScalar";
       readonly buildingId: number;
       readonly field: StationScalarField;
@@ -196,6 +201,7 @@ function estimateOpBytes(op: PatchOp): number {
     case "setMonitorField":
     case "setDepotBannedCount":
     case "setDepotCellFilter":
+    case "setBattleBaseCombatDroneMask":
     case "setStationScalar":
     case "setStationPortBinding":
     case "stackLink":
@@ -714,6 +720,22 @@ function applyOp(
       return;
     }
 
+    case "setBattleBaseCombatDroneMask": {
+      const slot = requireSlot(store, op.buildingId);
+      const dIdx = store.sparseIndex[slot] ?? -1;
+      if (dIdx < 0) return;
+      if (inverseOut !== null) {
+        inverseOut.push({
+          op: "setBattleBaseCombatDroneMask",
+          buildingId: op.buildingId,
+          mask: store.depotPool.combatDroneMask[dIdx] ?? 0,
+        });
+      }
+      store.depotPool.combatDroneMask[dIdx] = op.mask;
+      deltaOut?.onUpdate(op.buildingId);
+      return;
+    }
+
     case "setStationScalar": {
       const slot = requireSlot(store, op.buildingId);
       const stIdx = store.sparseIndex[slot] ?? -1;
@@ -1094,8 +1116,15 @@ export class EditSession {
     this.assertOpen();
     const slot = requireSlot(this.store, buildingId);
     const kindCode = this.store.kind[slot] ?? 0;
-    if (kindCode !== KIND_CODE.DepotMkI && kindCode !== KIND_CODE.DepotMkII) {
-      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a storage depot.");
+    if (
+      kindCode !== KIND_CODE.DepotMkI &&
+      kindCode !== KIND_CODE.DepotMkII &&
+      kindCode !== KIND_CODE.BattlefieldAnalysisBase
+    ) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Building does not support grid storage.",
+      );
     }
     const dIdx = this.store.sparseIndex[slot] ?? -1;
     const cellCount = this.store.depotPool.cellCount[dIdx] ?? 30;
@@ -1122,8 +1151,15 @@ export class EditSession {
     this.assertOpen();
     const slot = requireSlot(this.store, buildingId);
     const kindCode = this.store.kind[slot] ?? 0;
-    if (kindCode !== KIND_CODE.DepotMkI && kindCode !== KIND_CODE.DepotMkII) {
-      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a storage depot.");
+    if (
+      kindCode !== KIND_CODE.DepotMkI &&
+      kindCode !== KIND_CODE.DepotMkII &&
+      kindCode !== KIND_CODE.BattlefieldAnalysisBase
+    ) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Building does not support grid storage.",
+      );
     }
     const dIdx = this.store.sparseIndex[slot] ?? -1;
     const cellCount = this.store.depotPool.cellCount[dIdx] ?? 30;
@@ -1145,6 +1181,30 @@ export class EditSession {
       filterId: prev,
     });
     this.store.depotPool.cellFilters[off] = filterId;
+    this.delta.onUpdate(buildingId);
+  }
+
+  setBattleBaseCombatDroneMask(buildingId: number, mask: number): void {
+    this.assertOpen();
+    const slot = requireSlot(this.store, buildingId);
+    const kindCode = this.store.kind[slot] ?? 0;
+    if (kindCode !== KIND_CODE.BattlefieldAnalysisBase) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Building is not a battlefield analysis base.",
+      );
+    }
+    const dIdx = this.store.sparseIndex[slot] ?? -1;
+    const prev = this.store.depotPool.combatDroneMask[dIdx] ?? 0;
+    if (prev === mask) {
+      return;
+    }
+    this.undoOps.push({
+      op: "setBattleBaseCombatDroneMask",
+      buildingId,
+      mask: prev,
+    });
+    this.store.depotPool.combatDroneMask[dIdx] = mask;
     this.delta.onUpdate(buildingId);
   }
 

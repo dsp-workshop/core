@@ -33,10 +33,7 @@ interface FixtureManifest {
   readonly samples: readonly FixtureManifestEntry[];
 }
 
-const NON_V1_FIXTURE_IDS = new Set([
-  "logistics-storage/storage-mkii-filtered-stack",
-  "basic/native-sample",
-]);
+const UNSUPPORTED_FIXTURE_IDS = new Set(["basic/native-sample"]);
 
 function parseObb(arr: readonly number[], offset: number): ObbBox {
   return {
@@ -108,7 +105,7 @@ describe("diagnostics calibration parity", () => {
     }
   });
 
-  it("produces zero false-positive diagnostics across all 93 valid real-game blueprints and expected edge diagnostics for the 6 elevated/negative fixtures", () => {
+  it("produces zero false-positive diagnostics across all 94 valid real-game blueprints and expected edge diagnostics for the 6 elevated/negative fixtures", () => {
     const researchRoot = path.resolve(import.meta.dirname, "..", "..", "..", "research");
     const manifestPath = path.join(researchRoot, "fixtures", "blueprints", "manifest.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as FixtureManifest;
@@ -116,7 +113,7 @@ describe("diagnostics calibration parity", () => {
     const validFailures: { readonly id: string; readonly diags: unknown }[] = [];
 
     for (const sample of manifest.samples) {
-      if (NON_V1_FIXTURE_IDS.has(sample.id)) continue;
+      if (UNSUPPORTED_FIXTURE_IDS.has(sample.id)) continue;
       checked += 1;
       const bpText = fs.readFileSync(path.join(researchRoot, sample.path), "utf8").trim();
       const factory = blueprintToFactory(decodeBlueprint(bpText));
@@ -161,7 +158,7 @@ describe("diagnostics calibration parity", () => {
       }
     }
 
-    expect(checked).toBe(99);
+    expect(checked).toBe(100);
     expect(validFailures, JSON.stringify(validFailures, null, 2)).toEqual([]);
   });
 });

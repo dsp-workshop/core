@@ -14,6 +14,7 @@ import {
   type FactoryStore,
   getPortPoolForKind,
   getSlotPoolForKind,
+  isAmmoTurretKindCode,
   KIND_CODE,
   PORT_DIR,
   SLOT_DIR,
@@ -97,6 +98,10 @@ const POWER_NODE_MIN_DIST_SQ = 12.25; // 3.5 m squared
 const WIND_MIN_DIST_SQ = 110.25; // 10.5 m squared
 const GEOTHERMAL_MIN_DIST_SQ = 144; // 12.0 m squared
 const EJECTOR_MIN_DIST_SQ = 112.36001; // 10.6 m squared (native literal)
+const PLASMA_MIN_DIST_SQ = 110.25; // 10.5 m squared (native literal)
+const SHIELD_MIN_DIST_SQ = 1296; // 36.0 m squared (native literal)
+const BATTLE_BASE_MIN_DIST_SQ = 100; // 10.0 m squared (native literal)
+const MAX_SHIELD_GENERATORS = 80;
 const EJECTOR_BLOCK_MIN_TOP_HEIGHT_M = 4.9;
 const EJECTOR_BLOCK_BASE_RADIUS_M = 7.2;
 const EJECTOR_BLOCK_ADVANCED_MINER_RADIUS_M = 14.6;
@@ -131,6 +136,7 @@ interface SpacingRuleGroup {
 }
 
 const EJECTOR_SPACING_GROUP_INDEX = 2;
+const SHIELD_SPACING_GROUP_INDEX = 4;
 
 const SPACING_RULE_GROUPS: readonly SpacingRuleGroup[] = [
   {
@@ -189,6 +195,36 @@ const SPACING_RULE_GROUPS: readonly SpacingRuleGroup[] = [
     },
     evaluatePair() {
       return { code: DiagnosticCode.EJECTOR_TOO_CLOSE, minDistSq: EJECTOR_MIN_DIST_SQ };
+    },
+  },
+  {
+    maxRadiusMetres: 10.51,
+    matches(kindCode: number): boolean {
+      return kindCode === KIND_CODE.PlasmaTurret || kindCode === KIND_CODE.SRPlasmaTurret;
+    },
+    evaluatePair(kindA: number, kindB: number) {
+      if (kindA === KIND_CODE.PlasmaTurret && kindB === KIND_CODE.PlasmaTurret) {
+        return null;
+      }
+      return { code: DiagnosticCode.PLASMA_TOO_CLOSE, minDistSq: PLASMA_MIN_DIST_SQ };
+    },
+  },
+  {
+    maxRadiusMetres: 36.01,
+    matches(kindCode: number): boolean {
+      return kindCode === KIND_CODE.PlanetaryShieldGenerator;
+    },
+    evaluatePair() {
+      return { code: DiagnosticCode.SHIELD_TOO_CLOSE, minDistSq: SHIELD_MIN_DIST_SQ };
+    },
+  },
+  {
+    maxRadiusMetres: 10.01,
+    matches(kindCode: number): boolean {
+      return kindCode === KIND_CODE.BattlefieldAnalysisBase;
+    },
+    evaluatePair() {
+      return { code: DiagnosticCode.BATTLE_BASE_TOO_CLOSE, minDistSq: BATTLE_BASE_MIN_DIST_SQ };
     },
   },
 ];
@@ -470,7 +506,8 @@ function canStackKinds(topKind: number, bottomKind: number): boolean {
     (topKind === KIND_CODE.Lab && bottomKind === KIND_CODE.Lab) ||
     (topKind === KIND_CODE.DepotMkI &&
       (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)) ||
-    (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) ||
+    (topKind === KIND_CODE.DepotMkII &&
+      (bottomKind === KIND_CODE.DepotMkII || bottomKind === KIND_CODE.BattlefieldAnalysisBase)) ||
     (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) ||
     (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) ||
     (topKind === KIND_CODE.LogisticsDistributor &&
@@ -536,7 +573,11 @@ function isBeltFacilityExempt(
   }
 
   const facKind = store.kind[facSlot] ?? 0;
-  if (facKind === KIND_CODE.TrafficMonitor || facKind === KIND_CODE.SprayCoater) {
+  if (
+    facKind === KIND_CODE.TrafficMonitor ||
+    facKind === KIND_CODE.SprayCoater ||
+    isAmmoTurretKindCode(facKind)
+  ) {
     if (addonPassesBeltWorld(store, facSlot, beltSlot, undefined, includesSlot)) {
       return true;
     }
@@ -1037,7 +1078,7 @@ function runSingleViewDiagnostics(
     }
   }
 
-  // 5. Pairwise spacing rules (STATION_TOO_CLOSE, ADVANCED_MINER_TOO_CLOSE, POWER_TOO_CLOSE, WIND_TOO_CLOSE, GEOTHERMAL_TOO_CLOSE, EJECTOR_TOO_CLOSE)
+  // 5. Pairwise spacing rules
   for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
     runSelfSpacingDiagnostics(
       SPACING_RULE_GROUPS[g]!,
@@ -1045,6 +1086,14 @@ function runSingleViewDiagnostics(
       latCtx.active,
       diagnostics,
     );
+  }
+
+  // 5a. EXCEEDED_MAXIMUM (PlanetaryShieldGenerator planet cap = 80)
+  const selfShields = spacingBuckets[SHIELD_SPACING_GROUP_INDEX]!;
+  if (selfShields.length > MAX_SHIELD_GENERATORS) {
+    for (let i = MAX_SHIELD_GENERATORS; i < selfShields.length; i += 1) {
+      pushDiag(diagnostics, DiagnosticCode.EXCEEDED_MAXIMUM, [buildingRef(selfShields[i]!.id)]);
+    }
   }
 
   // 5b. EJECTOR_BLOCKED (only collected when at least one EM-Rail Ejector is present)
@@ -1140,7 +1189,7 @@ function findMergeStackSupport(
   const m = toMetres(item.pos);
   const queryBox: Aabb3 = {
     minX: m.x - 1,
-    minY: m.y - LAYER_METRES * 3,
+    minY: m.y - 8.5,
     minZ: m.z - 1,
     maxX: m.x + 1,
     maxY: m.y + 0.5,
@@ -1163,6 +1212,16 @@ function findMergeStackSupport(
       if (yawDelta > 180) yawDelta -= 360;
       else if (yawDelta < -180) yawDelta += 360;
       if (Math.abs(yawDelta) > 0.01) {
+        continue;
+      }
+    } else if (
+      item.kindCode === KIND_CODE.DepotMkII &&
+      tKind === KIND_CODE.BattlefieldAnalysisBase
+    ) {
+      let yawDelta = Math.fround((item.yaw - (target.yaw[tSlot] ?? 0)) % 360);
+      if (yawDelta > 180) yawDelta -= 360;
+      else if (yawDelta < -180) yawDelta += 360;
+      if (Math.abs(Math.abs(yawDelta) - 90) > 0.01) {
         continue;
       }
     }
@@ -1366,6 +1425,7 @@ export function diagnoseMerge(
       d.code === DiagnosticCode.NEED_GROUND ||
       d.code === DiagnosticCode.NEED_DEPOT ||
       d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS ||
+      d.code === DiagnosticCode.EXCEEDED_MAXIMUM ||
       (zShift !== 0 && d.code === DiagnosticCode.EJECTOR_BLOCKED)
     ) {
       continue;
@@ -1549,7 +1609,9 @@ export function diagnoseMerge(
 
         // Addon pass exemption
         if (
-          (tKind === KIND_CODE.TrafficMonitor || tKind === KIND_CODE.SprayCoater) &&
+          (tKind === KIND_CODE.TrafficMonitor ||
+            tKind === KIND_CODE.SprayCoater ||
+            isAmmoTurretKindCode(tKind)) &&
           addonPassesBeltPose(tPos, tYaw, tKind, item.pos, beltOutPos)
         ) {
           continue;
@@ -1796,7 +1858,9 @@ export function diagnoseMerge(
 
         // Source addon straddling target belt
         if (
-          (item.kindCode === KIND_CODE.TrafficMonitor || item.kindCode === KIND_CODE.SprayCoater) &&
+          (item.kindCode === KIND_CODE.TrafficMonitor ||
+            item.kindCode === KIND_CODE.SprayCoater ||
+            isAmmoTurretKindCode(item.kindCode)) &&
           addonPassesBeltPose(item.pos, item.yaw, item.kindCode, tBeltPos, tBeltOutPos)
         ) {
           continue;
@@ -1991,6 +2055,22 @@ export function diagnoseMerge(
           latCtx.active,
           out,
         );
+      }
+
+      const srcShields = srcSpacingBuckets[SHIELD_SPACING_GROUP_INDEX]!;
+      if (srcShields.length > 0) {
+        const tgtShieldCount = tgtSpacingBuckets[SHIELD_SPACING_GROUP_INDEX]!.length;
+        if (tgtShieldCount + srcShields.length > MAX_SHIELD_GENERATORS) {
+          const startIdx = Math.max(0, MAX_SHIELD_GENERATORS - tgtShieldCount);
+          for (let i = startIdx; i < srcShields.length; i += 1) {
+            pushMergeDiag(
+              out,
+              DiagnosticCode.EXCEEDED_MAXIMUM,
+              [buildingRef(srcShields[i]!.id)],
+              [],
+            );
+          }
+        }
       }
     }
   }

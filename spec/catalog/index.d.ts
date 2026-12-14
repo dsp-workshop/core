@@ -3,6 +3,7 @@ export {
   type BuildingItemId,
   type ChemicalPlantItemId,
   type ConveyorBeltItemId,
+  type GroundCombatDroneItemId,
   ItemId,
   type LabItemId,
   type SmelterItemId,

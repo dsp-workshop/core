@@ -230,7 +230,17 @@ export type BuildingItemId =
   | typeof ItemId.ReComposingAssembler
   | typeof ItemId.NegentropySmelter
   | typeof ItemId.MatrixLab
-  | typeof ItemId.SelfEvolutionLab;
+  | typeof ItemId.SelfEvolutionLab
+  | typeof ItemId.GaussTurret
+  | typeof ItemId.LaserTurret
+  | typeof ItemId.ImplosionCannon
+  | typeof ItemId.PlasmaTurret
+  | typeof ItemId.MissileTurret
+  | typeof ItemId.JammerTower
+  | typeof ItemId.SignalTower
+  | typeof ItemId.PlanetaryShieldGenerator
+  | typeof ItemId.BattlefieldAnalysisBase
+  | typeof ItemId.SRPlasmaTurret;
 
 /** Conveyor belt item identifiers supporting in-place model upgrades. */
 export type ConveyorBeltItemId =
@@ -263,3 +273,9 @@ export type ChemicalPlantItemId = typeof ItemId.ChemicalPlant | typeof ItemId.Qu
 
 /** Matrix lab item identifiers supporting in-place model upgrades. */
 export type LabItemId = typeof ItemId.MatrixLab | typeof ItemId.SelfEvolutionLab;
+
+/** Ground combat drone item identifiers deployable by a {@link BattlefieldAnalysisBase}. */
+export type GroundCombatDroneItemId =
+  | typeof ItemId.Prototype
+  | typeof ItemId.PrecisionDrone
+  | typeof ItemId.AttackDrone;

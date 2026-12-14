@@ -56,6 +56,16 @@ export const BuildingKind = Object.freeze({
   VerticalLaunchingSilo: "VerticalLaunchingSilo",
   AutomaticPiler: "AutomaticPiler",
   LogisticsDistributor: "LogisticsDistributor",
+  GaussTurret: "GaussTurret",
+  LaserTurret: "LaserTurret",
+  ImplosionCannon: "ImplosionCannon",
+  PlasmaTurret: "PlasmaTurret",
+  MissileTurret: "MissileTurret",
+  JammerTower: "JammerTower",
+  SignalTower: "SignalTower",
+  PlanetaryShieldGenerator: "PlanetaryShieldGenerator",
+  BattlefieldAnalysisBase: "BattlefieldAnalysisBase",
+  SRPlasmaTurret: "SRPlasmaTurret",
 } as const);
 
 /** Discriminated string literal union of supported {@link BuildingKind} values. */
@@ -100,6 +110,16 @@ export const KIND_CODE = Object.freeze({
   VerticalLaunchingSilo: 34,
   AutomaticPiler: 35,
   LogisticsDistributor: 36,
+  GaussTurret: 37,
+  LaserTurret: 38,
+  ImplosionCannon: 39,
+  PlasmaTurret: 40,
+  MissileTurret: 41,
+  JammerTower: 42,
+  SignalTower: 43,
+  PlanetaryShieldGenerator: 44,
+  BattlefieldAnalysisBase: 45,
+  SRPlasmaTurret: 46,
 } as const);
 
 export type KindCode = (typeof KIND_CODE)[keyof typeof KIND_CODE];
@@ -142,6 +162,16 @@ export const CODE_TO_KIND: readonly BuildingKind[] = Object.freeze([
   BuildingKind.VerticalLaunchingSilo,
   BuildingKind.AutomaticPiler,
   BuildingKind.LogisticsDistributor,
+  BuildingKind.GaussTurret,
+  BuildingKind.LaserTurret,
+  BuildingKind.ImplosionCannon,
+  BuildingKind.PlasmaTurret,
+  BuildingKind.MissileTurret,
+  BuildingKind.JammerTower,
+  BuildingKind.SignalTower,
+  BuildingKind.PlanetaryShieldGenerator,
+  BuildingKind.BattlefieldAnalysisBase,
+  BuildingKind.SRPlasmaTurret,
 ]);
 
 export const KIND_TO_CODE: Readonly<Record<BuildingKind, KindCode>> = KIND_CODE;
@@ -171,7 +201,93 @@ export const BUILDING_FLAGS = Object.freeze({
   DIST_BOT_AUTO_REPLENISH: 1 << 5,
   DIST_POWER_WATTS_SHIFT: 6,
   DIST_DEFAULT_FLAGS: 2 | (1_800_000 << 6),
+  // Turrets pack all per-building state exclusively into their flags uint32:
+  // bits 0..7 = vsSettings (VSLayerMask, 2 bits per altitude layer: Ground, LowAir, HighAir, Space)
+  // bits 8..10 = group (0..5; 0 = ungrouped)
+  // bits 11..19 = phasePos in ticks (0..300; JammerTower only)
+  TURRET_VS_MASK: 0xff,
+  TURRET_GROUP_SHIFT: 8,
+  TURRET_GROUP_MASK: 0x7 << 8,
+  TURRET_PHASE_SHIFT: 11,
+  TURRET_PHASE_MASK: 0x1ff << 11,
+  // BattlefieldAnalysisBase packs its scalar settings into its flags uint32:
+  // bit 0 = autoPick (default 1)
+  // bit 1 = autoReconstruct (default 1)
+  // bit 2 = constructionDroneEnabled (default 1)
+  // bit 3 = combatDroneEnabled (default 1)
+  // bit 4 = combatDroneAutoReplenish (default 1)
+  // bits 5..6 = constructionDronePriority (0..2, default 0 = Balanced)
+  // bits 7..30 = maxChargePower in watts (1_200_000..12_000_000, default 2_400_000 = 2.4 MW)
+  BB_AUTO_PICK: 1 << 0,
+  BB_AUTO_RECONSTRUCT: 1 << 1,
+  BB_CONSTRUCT_DRONE_ENABLED: 1 << 2,
+  BB_COMBAT_DRONE_ENABLED: 1 << 3,
+  BB_COMBAT_DRONE_AUTO_REPLENISH: 1 << 4,
+  BB_DRONE_PRIORITY_SHIFT: 5,
+  BB_DRONE_PRIORITY_MASK: 0x3 << 5,
+  BB_POWER_WATTS_SHIFT: 7,
+  BB_DEFAULT_FLAGS: 0x1f | (2_400_000 << 7),
 } as const);
+
+export const BATTLE_BASE_DRONE_SLOT_COUNT = 12;
+export const BATTLE_BASE_DRONE_CODE_TO_ID: readonly number[] = Object.freeze([0, 5101, 5102, 5103]);
+export const BATTLE_BASE_DEFAULT_DRONE_MASK = 0x555555;
+
+export function encodeBattleBaseDroneId(itemId: number): number {
+  switch (itemId) {
+    case 0:
+      return 0;
+    case 5101:
+      return 1;
+    case 5102:
+      return 2;
+    case 5103:
+      return 3;
+    default:
+      return -1;
+  }
+}
+
+export function isTurretKindCode(kindCode: number): boolean {
+  return (
+    kindCode === KIND_CODE.GaussTurret ||
+    kindCode === KIND_CODE.LaserTurret ||
+    kindCode === KIND_CODE.ImplosionCannon ||
+    kindCode === KIND_CODE.PlasmaTurret ||
+    kindCode === KIND_CODE.MissileTurret ||
+    kindCode === KIND_CODE.JammerTower ||
+    kindCode === KIND_CODE.SRPlasmaTurret
+  );
+}
+
+export function isAmmoTurretKindCode(kindCode: number): boolean {
+  return (
+    kindCode === KIND_CODE.GaussTurret ||
+    kindCode === KIND_CODE.ImplosionCannon ||
+    kindCode === KIND_CODE.PlasmaTurret ||
+    kindCode === KIND_CODE.MissileTurret ||
+    kindCode === KIND_CODE.JammerTower ||
+    kindCode === KIND_CODE.SRPlasmaTurret
+  );
+}
+
+export function defaultTurretFlagsForKind(kindCode: number): number {
+  switch (kindCode) {
+    case KIND_CODE.GaussTurret:
+    case KIND_CODE.LaserTurret:
+    case KIND_CODE.JammerTower:
+      return 15; // GroundHigh | AirHigh
+    case KIND_CODE.ImplosionCannon:
+    case KIND_CODE.SRPlasmaTurret:
+      return 11; // GroundHigh | AirNormal (CannonDefaultSetting)
+    case KIND_CODE.PlasmaTurret:
+      return 192; // SpaceHigh (OrbitAndSpace & GroundAndAirAndSpace)
+    case KIND_CODE.MissileTurret:
+      return 207; // GroundHigh | AirHigh | SpaceHigh (All & GroundAndAirAndSpace)
+    default:
+      return 0;
+  }
+}
 
 export const EDGE_KIND = Object.freeze({
   BeltToBelt: 0,
@@ -294,6 +410,7 @@ export interface DepotPool extends SlotPool {
   bannedCount: Uint8Array;
   cellCount: Uint8Array;
   cellFilters: Uint16Array;
+  combatDroneMask: Uint32Array;
 }
 
 export interface MonitorPool {
@@ -508,6 +625,7 @@ export interface BuildingSnapshot {
   readonly monitorSettings?: MonitorSettingsSnapshot;
   readonly depotBannedCount?: number;
   readonly depotCellFilters?: Uint16Array;
+  readonly depotCombatDroneMask?: number;
   readonly stationSettings?: StationSettingsSnapshot;
 }
 
@@ -649,6 +767,7 @@ function createDepotPool(capacity: number): DepotPool {
     bannedCount: new Uint8Array(capacity),
     cellCount: new Uint8Array(capacity),
     cellFilters: new Uint16Array(capacity * 60),
+    combatDroneMask: new Uint32Array(capacity),
   };
 }
 
@@ -982,7 +1101,10 @@ export function allocDecodedSparseEntry(
       return;
     case KIND_CODE.DepotMkI:
     case KIND_CODE.DepotMkII:
-      allocDepotEntry(store, slot, kindCode === KIND_CODE.DepotMkI ? 30 : 60);
+      allocDepotEntry(store, slot, kindCode === KIND_CODE.DepotMkI ? 30 : 60, 0, 0);
+      return;
+    case KIND_CODE.BattlefieldAnalysisBase:
+      allocDepotEntry(store, slot, 60, 10, BATTLE_BASE_DEFAULT_DRONE_MASK);
       return;
     case KIND_CODE.StorageTank:
       allocPortEntry(store.tankPool, store, slot);
@@ -1260,6 +1382,7 @@ function ensureDepotPoolCapacity(pool: DepotPool, needed: number): void {
   pool.bannedCount = growUint8(pool.bannedCount, cap);
   pool.cellCount = growUint8(pool.cellCount, cap);
   pool.cellFilters = growUint16(pool.cellFilters, cap * 60);
+  pool.combatDroneMask = growUint32(pool.combatDroneMask, cap);
 }
 
 function ensureMonitorPoolCapacity(pool: MonitorPool, needed: number): void {
@@ -1497,7 +1620,13 @@ function allocSlotEntry(pool: SlotPool, store: FactoryStore, slot: number): numb
   return idx;
 }
 
-function allocDepotEntry(store: FactoryStore, slot: number, cellCount: number): number {
+function allocDepotEntry(
+  store: FactoryStore,
+  slot: number,
+  cellCount: number,
+  defaultBannedCount: number,
+  defaultCombatDroneMask: number,
+): number {
   const pool = store.depotPool;
   const idx = pool.count;
   ensureDepotPoolCapacity(pool, idx + 1);
@@ -1509,8 +1638,9 @@ function allocDepotEntry(store: FactoryStore, slot: number, cellCount: number): 
     pool.slotDirs[base12 + i] = SLOT_DIR.None;
     pool.slotEdges[base12 + i] = -1;
   }
-  pool.bannedCount[idx] = 0;
+  pool.bannedCount[idx] = defaultBannedCount;
   pool.cellCount[idx] = cellCount;
+  pool.combatDroneMask[idx] = defaultCombatDroneMask;
   const base60 = idx * 60;
   pool.cellFilters.fill(0, base60, base60 + 60);
   store.sparseIndex[slot] = idx;
@@ -1765,6 +1895,7 @@ function freeDepotPoolEntry(store: FactoryStore, idx: number): void {
     copySlotEntry(pool, idx, last);
     pool.bannedCount[idx] = pool.bannedCount[last] ?? 0;
     pool.cellCount[idx] = pool.cellCount[last] ?? 0;
+    pool.combatDroneMask[idx] = pool.combatDroneMask[last] ?? 0;
     const dst60 = idx * 60;
     const src60 = last * 60;
     pool.cellFilters.copyWithin(dst60, src60, src60 + 60);
@@ -1890,6 +2021,7 @@ export function getSlotPoolForKind(store: FactoryStore, kindCode: number): SlotP
       return store.labPool;
     case KIND_CODE.DepotMkI:
     case KIND_CODE.DepotMkII:
+    case KIND_CODE.BattlefieldAnalysisBase:
       return store.depotPool;
     case KIND_CODE.AssemblingMachine:
     case KIND_CODE.Smelter:
@@ -1934,6 +2066,7 @@ function updateSparseOwnerSlot(store: FactoryStore, slot: number): void {
       return;
     case KIND_CODE.DepotMkI:
     case KIND_CODE.DepotMkII:
+    case KIND_CODE.BattlefieldAnalysisBase:
       store.depotPool.ownerSlot[sIdx] = slot;
       return;
     case KIND_CODE.StorageTank:
@@ -1998,6 +2131,7 @@ function freeSparseEntryForSlot(store: FactoryStore, slot: number): void {
       return;
     case KIND_CODE.DepotMkI:
     case KIND_CODE.DepotMkII:
+    case KIND_CODE.BattlefieldAnalysisBase:
       freeDepotPoolEntry(store, sIdx);
       return;
     case KIND_CODE.StorageTank:
@@ -2433,7 +2567,11 @@ export function addBuildingDirect(
       ? BUILDING_FLAGS.TANK_INPUT_ENABLED | BUILDING_FLAGS.TANK_OUTPUT_ENABLED
       : kindCode === KIND_CODE.LogisticsDistributor
         ? BUILDING_FLAGS.DIST_DEFAULT_FLAGS
-        : 0;
+        : kindCode === KIND_CODE.BattlefieldAnalysisBase
+          ? BUILDING_FLAGS.BB_DEFAULT_FLAGS
+          : isTurretKindCode(kindCode)
+            ? defaultTurretFlagsForKind(kindCode)
+            : 0;
   store.recipeId[slot] = 0;
   store.filterId[slot] = 0;
   store.beltOutSlot[slot] = -1;
@@ -2456,7 +2594,10 @@ export function addBuildingDirect(
       break;
     case KIND_CODE.DepotMkI:
     case KIND_CODE.DepotMkII:
-      allocDepotEntry(store, slot, kindCode === KIND_CODE.DepotMkI ? 30 : 60);
+      allocDepotEntry(store, slot, kindCode === KIND_CODE.DepotMkI ? 30 : 60, 0, 0);
+      break;
+    case KIND_CODE.BattlefieldAnalysisBase:
+      allocDepotEntry(store, slot, 60, 10, BATTLE_BASE_DEFAULT_DRONE_MASK);
       break;
     case KIND_CODE.StorageTank:
       allocPortEntry(store.tankPool, store, slot);
@@ -2669,7 +2810,12 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
     };
   }
 
-  if ((kindCode === KIND_CODE.DepotMkI || kindCode === KIND_CODE.DepotMkII) && sIdx >= 0) {
+  if (
+    (kindCode === KIND_CODE.DepotMkI ||
+      kindCode === KIND_CODE.DepotMkII ||
+      kindCode === KIND_CODE.BattlefieldAnalysisBase) &&
+    sIdx >= 0
+  ) {
     const dp = store.depotPool;
     const cells = dp.cellCount[sIdx] ?? (kindCode === KIND_CODE.DepotMkI ? 30 : 60);
     const base60 = sIdx * 60;
@@ -2677,6 +2823,8 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
       ...base,
       depotBannedCount: dp.bannedCount[sIdx] ?? 0,
       depotCellFilters: dp.cellFilters.slice(base60, base60 + cells),
+      depotCombatDroneMask:
+        kindCode === KIND_CODE.BattlefieldAnalysisBase ? (dp.combatDroneMask[sIdx] ?? 0) : 0,
     };
   }
 
@@ -2823,10 +2971,17 @@ export function restoreBuildingSnapshotAtSlot(
       allocSprayCoaterEntry(store, destSlot);
       break;
     case KIND_CODE.DepotMkI:
-    case KIND_CODE.DepotMkII: {
+    case KIND_CODE.DepotMkII:
+    case KIND_CODE.BattlefieldAnalysisBase: {
       const cells = snapshot.kindCode === KIND_CODE.DepotMkI ? 30 : 60;
-      const dIdx = allocDepotEntry(store, destSlot, cells);
-      store.depotPool.bannedCount[dIdx] = snapshot.depotBannedCount ?? 0;
+      const defaultBanned = snapshot.kindCode === KIND_CODE.BattlefieldAnalysisBase ? 10 : 0;
+      const defaultMask =
+        snapshot.kindCode === KIND_CODE.BattlefieldAnalysisBase
+          ? BATTLE_BASE_DEFAULT_DRONE_MASK
+          : 0;
+      const dIdx = allocDepotEntry(store, destSlot, cells, defaultBanned, defaultMask);
+      store.depotPool.bannedCount[dIdx] = snapshot.depotBannedCount ?? defaultBanned;
+      store.depotPool.combatDroneMask[dIdx] = snapshot.depotCombatDroneMask ?? defaultMask;
       if (snapshot.depotCellFilters !== undefined) {
         store.depotPool.cellFilters.set(snapshot.depotCellFilters, dIdx * 60);
       }
@@ -3842,7 +3997,10 @@ export function stackDirect(store: FactoryStore, topSlot: number, bottomSlot: nu
     (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)
   ) {
     maxLayers = 8;
-  } else if (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) {
+  } else if (
+    topKind === KIND_CODE.DepotMkII &&
+    (bottomKind === KIND_CODE.DepotMkII || bottomKind === KIND_CODE.BattlefieldAnalysisBase)
+  ) {
     maxLayers = 8;
   } else if (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) {
     maxLayers = 8;

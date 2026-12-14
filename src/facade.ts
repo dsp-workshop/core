@@ -1,6 +1,8 @@
 import {
+  resolveAmmoBelt,
   resolveAttachedSprayCoaters,
   resolveAttachedTrafficMonitors,
+  resolveAttachedTurrets,
   resolveCargoBelt,
   resolveMonitoredBelt,
   resolveProliferatorBelt,
@@ -60,6 +62,10 @@ import {
   setAdvancedMinerStoreSandboxMode,
   setAdvancedMinerStoreSandboxProliferator,
   setArtificialStarSandboxBoost,
+  setBattleBaseBoolFlag,
+  setBattleBaseCombatDroneId,
+  setBattleBaseDronePriority,
+  setBattleBaseMaxChargePower,
   setConveyorBeltItemId,
   setConveyorBeltSignal,
   setDepotBannedCount,
@@ -76,6 +82,7 @@ import {
   setEnergyExchangerMode,
   setFacilityForceAcceleration,
   setFacilityRecipeId,
+  setJammerPhaseShift,
   setLabResearchMode,
   setMonitorComparison,
   setMonitorDigitalSignalChannel,
@@ -120,14 +127,18 @@ import {
   setStationWarperRequired,
   setTankInputEnabled,
   setTankOutputEnabled,
+  setTurretGroup,
+  setTurretLayerPriority,
 } from "./buildings/validators.js";
 import type {
+  AmmoTurret,
   AnyBuilding,
   AnyBuildingDraft,
   AutomaticPiler,
   Building,
   BuildingInitOptions,
   CanStack,
+  ConstructionDronePriority,
   ConveyorBelt,
   ConveyorBeltPath,
   ConveyorBeltSignal,
@@ -167,12 +178,16 @@ import type {
   TrafficMonitorSoundFalloff,
   TrafficMonitorTrigger,
   TransportMode,
+  TurretTargetPriority,
 } from "./contracts.js";
 import { cloneFactoryStoreView } from "./engine/clone.js";
 import { createFactoryColumns } from "./engine/columns-view.js";
 import { type EditSession, runEditWithResult } from "./engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "./engine/error.js";
 import {
+  BATTLE_BASE_DEFAULT_DRONE_MASK,
+  BATTLE_BASE_DRONE_CODE_TO_ID,
+  BATTLE_BASE_DRONE_SLOT_COUNT,
   type BeltAux,
   BUILDING_FLAGS,
   BuildingKind,
@@ -202,6 +217,7 @@ import {
 import {
   BUILDING_SPECS,
   type BuildingItemId,
+  type GroundCombatDroneItemId,
   type ItemId,
   type LabRecipeId,
   type SignalIconId,
@@ -237,6 +253,10 @@ const DRAFT_PORT_BINDINGS_CACHE = new WeakMap<
 >();
 const DRAFT_LOCAL_MODES_CACHE = new WeakMap<BaseBuildingHandle, FixedArrayDraft<TransportMode>>();
 const DRAFT_REMOTE_MODES_CACHE = new WeakMap<BaseBuildingHandle, FixedArrayDraft<TransportMode>>();
+const DRAFT_COMBAT_DRONE_IDS_CACHE = new WeakMap<
+  BaseBuildingHandle,
+  FixedArrayDraft<GroundCombatDroneItemId | undefined>
+>();
 
 const BLOCKED_ARRAY_MUTATORS: ReadonlySet<string | symbol> = new Set([
   "push",
@@ -1146,6 +1166,26 @@ class AutomaticPilerReadHandle extends UprightBuildingHandle {}
 class LogisticsDistributorReadHandle extends UprightBuildingHandle {}
 class LogisticsDistributorDraftHandle extends LogisticsDistributorReadHandle {}
 
+class TurretReadHandle extends UprightBuildingHandle {}
+class GaussTurretReadHandle extends TurretReadHandle {}
+class GaussTurretDraftHandle extends GaussTurretReadHandle {}
+class LaserTurretReadHandle extends TurretReadHandle {}
+class LaserTurretDraftHandle extends LaserTurretReadHandle {}
+class ImplosionCannonReadHandle extends TurretReadHandle {}
+class ImplosionCannonDraftHandle extends ImplosionCannonReadHandle {}
+class PlasmaTurretReadHandle extends TurretReadHandle {}
+class PlasmaTurretDraftHandle extends PlasmaTurretReadHandle {}
+class MissileTurretReadHandle extends TurretReadHandle {}
+class MissileTurretDraftHandle extends MissileTurretReadHandle {}
+class JammerTowerReadHandle extends TurretReadHandle {}
+class JammerTowerDraftHandle extends JammerTowerReadHandle {}
+class SRPlasmaTurretReadHandle extends TurretReadHandle {}
+class SRPlasmaTurretDraftHandle extends SRPlasmaTurretReadHandle {}
+class SignalTowerReadHandle extends PowerSupplierReadHandle {}
+class PlanetaryShieldGeneratorReadHandle extends UprightBuildingHandle {}
+class BattlefieldAnalysisBaseReadHandle extends UprightBuildingHandle {}
+class BattlefieldAnalysisBaseDraftHandle extends BattlefieldAnalysisBaseReadHandle {}
+
 Object.defineProperties(BaseBuildingHandle.prototype, {
   isRemoved: {
     enumerable: true,
@@ -1317,6 +1357,12 @@ Object.defineProperties(ConveyorBeltReadHandle.prototype, {
     enumerable: true,
     value(this: unknown, role?: SprayCoaterBeltRole): readonly SprayCoater[] {
       return resolveAttachedSprayCoaters(this as ConveyorBelt, role);
+    },
+  },
+  resolveAttachedTurrets: {
+    enumerable: true,
+    value(this: unknown): readonly AmmoTurret[] {
+      return resolveAttachedTurrets(this as ConveyorBelt);
     },
   },
 });
@@ -2657,6 +2703,9 @@ for (const consumerProto of [
   VerticalLaunchingSiloReadHandle.prototype,
   AutomaticPilerReadHandle.prototype,
   LogisticsDistributorReadHandle.prototype,
+  TurretReadHandle.prototype,
+  PlanetaryShieldGeneratorReadHandle.prototype,
+  BattlefieldAnalysisBaseReadHandle.prototype,
 ]) {
   applyPowerConsumerMethods(consumerProto);
 }
@@ -3350,6 +3399,430 @@ Object.defineProperties(LogisticsDistributorDraftHandle.prototype, {
   },
 });
 
+function readTurretGroup(thisArg: unknown): number | undefined {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags = store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+  const g = (flags & BUILDING_FLAGS.TURRET_GROUP_MASK) >>> BUILDING_FLAGS.TURRET_GROUP_SHIFT;
+  return g === 0 ? undefined : g;
+}
+
+function readTurretLayerPriority(
+  thisArg: unknown,
+  layerIndex: 0 | 1 | 2 | 3,
+): TurretTargetPriority {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags = store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+  return (((flags & BUILDING_FLAGS.TURRET_VS_MASK) >>> (layerIndex * 2)) &
+    0x3) as TurretTargetPriority;
+}
+
+function readJammerPhaseShift(thisArg: unknown): number {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags = store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+  const ticks = (flags & BUILDING_FLAGS.TURRET_PHASE_MASK) >>> BUILDING_FLAGS.TURRET_PHASE_SHIFT;
+  return ticks % 6 === 0 ? ticks / 6 / 10 : ticks / 60;
+}
+
+Object.defineProperty(TurretReadHandle.prototype, "group", {
+  enumerable: true,
+  get(this: unknown): number | undefined {
+    return readTurretGroup(this);
+  },
+});
+
+function applyTurretGroupDraft(proto: object): void {
+  Object.defineProperty(proto, "group", {
+    enumerable: true,
+    get(this: unknown): number | undefined {
+      return readTurretGroup(this);
+    },
+    set(this: unknown, v: number | undefined) {
+      const h = BaseBuildingHandle.require(this);
+      setTurretGroup(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  });
+}
+
+function applyTurretLayerProps(
+  readProto: object,
+  draftProto: object,
+  propName: string,
+  layerIndex: 0 | 1 | 2 | 3,
+): void {
+  Object.defineProperty(readProto, propName, {
+    enumerable: true,
+    get(this: unknown): TurretTargetPriority {
+      return readTurretLayerPriority(this, layerIndex);
+    },
+  });
+  Object.defineProperty(draftProto, propName, {
+    enumerable: true,
+    get(this: unknown): TurretTargetPriority {
+      return readTurretLayerPriority(this, layerIndex);
+    },
+    set(this: unknown, v: TurretTargetPriority) {
+      const h = BaseBuildingHandle.require(this);
+      setTurretLayerPriority(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        layerIndex,
+        v,
+      );
+    },
+  });
+}
+
+function applyAmmoTurretMethod(proto: object): void {
+  Object.defineProperty(proto, "resolveAmmoBelt", {
+    enumerable: true,
+    value(this: unknown): ConveyorBelt | undefined {
+      return resolveAmmoBelt(this as AmmoTurret);
+    },
+  });
+}
+
+for (const [readProto, draftProto, layers, loadsAmmo] of [
+  [GaussTurretReadHandle.prototype, GaussTurretDraftHandle.prototype, [0, 1], true],
+  [LaserTurretReadHandle.prototype, LaserTurretDraftHandle.prototype, [0, 1], false],
+  [ImplosionCannonReadHandle.prototype, ImplosionCannonDraftHandle.prototype, [0, 1], true],
+  [PlasmaTurretReadHandle.prototype, PlasmaTurretDraftHandle.prototype, [2, 3], true],
+  [MissileTurretReadHandle.prototype, MissileTurretDraftHandle.prototype, [0, 1, 2, 3], true],
+  [JammerTowerReadHandle.prototype, JammerTowerDraftHandle.prototype, [0, 1], true],
+  [SRPlasmaTurretReadHandle.prototype, SRPlasmaTurretDraftHandle.prototype, [0, 1], true],
+] as readonly (readonly [object, object, readonly (0 | 1 | 2 | 3)[], boolean])[]) {
+  applyTurretGroupDraft(draftProto);
+  for (const layer of layers) {
+    const propName =
+      layer === 0
+        ? "groundPriority"
+        : layer === 1
+          ? "lowAirPriority"
+          : layer === 2
+            ? "highAirPriority"
+            : "spacePriority";
+    applyTurretLayerProps(readProto, draftProto, propName, layer);
+  }
+  if (loadsAmmo) {
+    applyAmmoTurretMethod(readProto);
+  }
+}
+
+Object.defineProperty(JammerTowerReadHandle.prototype, "phaseShift", {
+  enumerable: true,
+  get(this: unknown): number {
+    return readJammerPhaseShift(this);
+  },
+});
+
+Object.defineProperty(JammerTowerDraftHandle.prototype, "phaseShift", {
+  enumerable: true,
+  get(this: unknown): number {
+    return readJammerPhaseShift(this);
+  },
+  set(this: unknown, v: number) {
+    const h = BaseBuildingHandle.require(this);
+    setJammerPhaseShift(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+  },
+});
+
+function readBattleBaseBool(thisArg: unknown, bit: number): boolean {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags =
+    store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? BUILDING_FLAGS.BB_DEFAULT_FLAGS;
+  return (flags & bit) !== 0;
+}
+
+function readBattleBaseDronePriority(thisArg: unknown): ConstructionDronePriority {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags =
+    store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? BUILDING_FLAGS.BB_DEFAULT_FLAGS;
+  return (((flags & BUILDING_FLAGS.BB_DRONE_PRIORITY_MASK) >>>
+    BUILDING_FLAGS.BB_DRONE_PRIORITY_SHIFT) &
+    0x3) as ConstructionDronePriority;
+}
+
+function readBattleBaseMaxChargePower(thisArg: unknown): number {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags =
+    store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? BUILDING_FLAGS.BB_DEFAULT_FLAGS;
+  const watts = flags >>> BUILDING_FLAGS.BB_POWER_WATTS_SHIFT;
+  return Math.fround(watts / 1_000_000);
+}
+
+Object.defineProperties(BattlefieldAnalysisBaseReadHandle.prototype, {
+  stackBottom: {
+    enumerable: true,
+    get(this: unknown): undefined {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return undefined;
+    },
+  },
+  stackTop: {
+    enumerable: true,
+    get(this: unknown): DepotMkII | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
+      const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return top >= 0 && view.includesSlot(top)
+        ? (getReadHandleBySlot(view, top) as DepotMkII)
+        : undefined;
+    },
+  },
+  slots: {
+    enumerable: true,
+    get(this: unknown): readonly Slot[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getSlotArray(resolveEndpointOwner(h), 9);
+    },
+  },
+  bannedCount: {
+    enumerable: true,
+    get(this: unknown): number {
+      return readDepotBannedCount(this);
+    },
+  },
+  filterIds: {
+    enumerable: true,
+    get(this: unknown): readonly (ItemId | undefined)[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const dIdx = store.sparseIndex[slot] ?? -1;
+      const out: (ItemId | undefined)[] = new Array(60);
+      const base60 = dIdx * 60;
+      for (let i = 0; i < 60; i += 1) {
+        const f = dIdx >= 0 ? (store.depotPool.cellFilters[base60 + i] ?? 0) : 0;
+        out[i] = f === 0 ? undefined : (f as ItemId);
+      }
+      return Object.freeze(out);
+    },
+  },
+  maxChargePower: {
+    enumerable: true,
+    get(this: unknown): number {
+      return readBattleBaseMaxChargePower(this);
+    },
+  },
+  autoPick: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_AUTO_PICK);
+    },
+  },
+  autoReconstruct: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_AUTO_RECONSTRUCT);
+    },
+  },
+  constructionDroneEnabled: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_CONSTRUCT_DRONE_ENABLED);
+    },
+  },
+  constructionDronePriority: {
+    enumerable: true,
+    get(this: unknown): ConstructionDronePriority {
+      return readBattleBaseDronePriority(this);
+    },
+  },
+  combatDroneEnabled: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_COMBAT_DRONE_ENABLED);
+    },
+  },
+  combatDroneAutoReplenish: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_COMBAT_DRONE_AUTO_REPLENISH);
+    },
+  },
+  combatDroneIds: {
+    enumerable: true,
+    get(this: unknown): readonly (GroundCombatDroneItemId | undefined)[] {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const dIdx = store.sparseIndex[slot] ?? -1;
+      const mask =
+        dIdx >= 0
+          ? (store.depotPool.combatDroneMask[dIdx] ?? BATTLE_BASE_DEFAULT_DRONE_MASK)
+          : BATTLE_BASE_DEFAULT_DRONE_MASK;
+      const out: (GroundCombatDroneItemId | undefined)[] = new Array(BATTLE_BASE_DRONE_SLOT_COUNT);
+      for (let i = 0; i < BATTLE_BASE_DRONE_SLOT_COUNT; i += 1) {
+        const code = (mask >>> (i * 2)) & 0x3;
+        const itemId = BATTLE_BASE_DRONE_CODE_TO_ID[code] ?? 0;
+        out[i] = itemId === 0 ? undefined : (itemId as GroundCombatDroneItemId);
+      }
+      return Object.freeze(out);
+    },
+  },
+});
+
+applyDepotDraftProps(BattlefieldAnalysisBaseDraftHandle.prototype);
+
+Object.defineProperties(BattlefieldAnalysisBaseDraftHandle.prototype, {
+  maxChargePower: {
+    enumerable: true,
+    get(this: unknown): number {
+      return readBattleBaseMaxChargePower(this);
+    },
+    set(this: unknown, v: number) {
+      const h = BaseBuildingHandle.require(this);
+      setBattleBaseMaxChargePower(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+  autoPick: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_AUTO_PICK);
+    },
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setBattleBaseBoolFlag(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        BUILDING_FLAGS.BB_AUTO_PICK,
+        v,
+        "autoPick",
+      );
+    },
+  },
+  autoReconstruct: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_AUTO_RECONSTRUCT);
+    },
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setBattleBaseBoolFlag(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        BUILDING_FLAGS.BB_AUTO_RECONSTRUCT,
+        v,
+        "autoReconstruct",
+      );
+    },
+  },
+  constructionDroneEnabled: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_CONSTRUCT_DRONE_ENABLED);
+    },
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setBattleBaseBoolFlag(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        BUILDING_FLAGS.BB_CONSTRUCT_DRONE_ENABLED,
+        v,
+        "constructionDroneEnabled",
+      );
+    },
+  },
+  constructionDronePriority: {
+    enumerable: true,
+    get(this: unknown): ConstructionDronePriority {
+      return readBattleBaseDronePriority(this);
+    },
+    set(this: unknown, v: ConstructionDronePriority) {
+      const h = BaseBuildingHandle.require(this);
+      setBattleBaseDronePriority(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+  combatDroneEnabled: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_COMBAT_DRONE_ENABLED);
+    },
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setBattleBaseBoolFlag(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        BUILDING_FLAGS.BB_COMBAT_DRONE_ENABLED,
+        v,
+        "combatDroneEnabled",
+      );
+    },
+  },
+  combatDroneAutoReplenish: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readBattleBaseBool(this, BUILDING_FLAGS.BB_COMBAT_DRONE_AUTO_REPLENISH);
+    },
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setBattleBaseBoolFlag(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        BUILDING_FLAGS.BB_COMBAT_DRONE_AUTO_REPLENISH,
+        v,
+        "combatDroneAutoReplenish",
+      );
+    },
+  },
+  combatDroneIds: {
+    enumerable: true,
+    get(this: unknown): FixedArrayDraft<GroundCombatDroneItemId | undefined> {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      let cached = DRAFT_COMBAT_DRONE_IDS_CACHE.get(h);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const store = BaseBuildingHandle.storeOf(h);
+      const session = BaseBuildingHandle.requireSession(h);
+      const id = BaseBuildingHandle.idOf(h);
+      cached = createFixedArrayDraftProxy<GroundCombatDroneItemId | undefined>(
+        BATTLE_BASE_DRONE_SLOT_COUNT,
+        (index) => {
+          const slot = BaseBuildingHandle.requireLiveSlot(h);
+          const dIdx = store.sparseIndex[slot] ?? -1;
+          const mask =
+            dIdx >= 0
+              ? (store.depotPool.combatDroneMask[dIdx] ?? BATTLE_BASE_DEFAULT_DRONE_MASK)
+              : BATTLE_BASE_DEFAULT_DRONE_MASK;
+          const code = (mask >>> (index * 2)) & 0x3;
+          const itemId = BATTLE_BASE_DRONE_CODE_TO_ID[code] ?? 0;
+          return itemId === 0 ? undefined : (itemId as GroundCombatDroneItemId);
+        },
+        (index, value) => {
+          setBattleBaseCombatDroneId(session, id, index, value);
+        },
+        () => {
+          BaseBuildingHandle.requireLiveSlot(h);
+        },
+        () => {
+          session.assertOpen();
+          BaseBuildingHandle.requireLiveSlot(h);
+        },
+      );
+      DRAFT_COMBAT_DRONE_IDS_CACHE.set(h, cached);
+      return cached;
+    },
+  },
+});
+
 type BuildingHandleCtor = new (
   viewBinding: FactoryViewBinding,
   id: number,
@@ -3396,6 +3869,16 @@ const READ_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.fr
   [BuildingKind.VerticalLaunchingSilo]: VerticalLaunchingSiloReadHandle,
   [BuildingKind.AutomaticPiler]: AutomaticPilerReadHandle,
   [BuildingKind.LogisticsDistributor]: LogisticsDistributorReadHandle,
+  [BuildingKind.GaussTurret]: GaussTurretReadHandle,
+  [BuildingKind.LaserTurret]: LaserTurretReadHandle,
+  [BuildingKind.ImplosionCannon]: ImplosionCannonReadHandle,
+  [BuildingKind.PlasmaTurret]: PlasmaTurretReadHandle,
+  [BuildingKind.MissileTurret]: MissileTurretReadHandle,
+  [BuildingKind.JammerTower]: JammerTowerReadHandle,
+  [BuildingKind.SignalTower]: SignalTowerReadHandle,
+  [BuildingKind.PlanetaryShieldGenerator]: PlanetaryShieldGeneratorReadHandle,
+  [BuildingKind.BattlefieldAnalysisBase]: BattlefieldAnalysisBaseReadHandle,
+  [BuildingKind.SRPlasmaTurret]: SRPlasmaTurretReadHandle,
 });
 
 const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.freeze({
@@ -3436,6 +3919,16 @@ const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.f
   [BuildingKind.VerticalLaunchingSilo]: VerticalLaunchingSiloDraftHandle,
   [BuildingKind.AutomaticPiler]: AutomaticPilerReadHandle,
   [BuildingKind.LogisticsDistributor]: LogisticsDistributorDraftHandle,
+  [BuildingKind.GaussTurret]: GaussTurretDraftHandle,
+  [BuildingKind.LaserTurret]: LaserTurretDraftHandle,
+  [BuildingKind.ImplosionCannon]: ImplosionCannonDraftHandle,
+  [BuildingKind.PlasmaTurret]: PlasmaTurretDraftHandle,
+  [BuildingKind.MissileTurret]: MissileTurretDraftHandle,
+  [BuildingKind.JammerTower]: JammerTowerDraftHandle,
+  [BuildingKind.SignalTower]: SignalTowerReadHandle,
+  [BuildingKind.PlanetaryShieldGenerator]: PlanetaryShieldGeneratorReadHandle,
+  [BuildingKind.BattlefieldAnalysisBase]: BattlefieldAnalysisBaseDraftHandle,
+  [BuildingKind.SRPlasmaTurret]: SRPlasmaTurretDraftHandle,
 });
 
 for (const proto of [
@@ -3446,6 +3939,7 @@ for (const proto of [
   PowerSupplierReadHandle.prototype,
   DepotReadHandle.prototype,
   LogisticsStationReadHandle.prototype,
+  TurretReadHandle.prototype,
   ...Object.values(READ_CTORS).map((c) => c.prototype),
   ...Object.values(DRAFT_CTORS).map((c) => c.prototype),
 ]) {
@@ -3835,7 +4329,10 @@ function createDraftWrapper(
         kind !== BuildingKind.Lab &&
         kind !== BuildingKind.DepotMkI &&
         kind !== BuildingKind.DepotMkII &&
-        kind !== BuildingKind.StorageTank
+        kind !== BuildingKind.StorageTank &&
+        kind !== BuildingKind.AutomaticPiler &&
+        kind !== BuildingKind.LogisticsDistributor &&
+        kind !== BuildingKind.BattlefieldAnalysisBase
       ) {
         throw new FactoryError(
           FactoryErrorCode.INVALID_ARGUMENT,

@@ -255,10 +255,12 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
       bannedCount: new Uint8Array(cap),
       cellCount: new Uint8Array(cap),
       cellFilters: new Uint16Array(cap * 60),
+      combatDroneMask: new Uint32Array(cap),
     };
     dst.depotPool.bannedCount.set(sdp.bannedCount.subarray(0, sdp.count));
     dst.depotPool.cellCount.set(sdp.cellCount.subarray(0, sdp.count));
     dst.depotPool.cellFilters.set(sdp.cellFilters.subarray(0, sdp.count * 60));
+    dst.depotPool.combatDroneMask.set(sdp.combatDroneMask.subarray(0, sdp.count));
   }
 
   const copyPortPool = (src: typeof source.tankPool) => {

@@ -669,8 +669,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     const unsupportedCases: Array<[number, number]> = [
       [2105, 117],
       [2301, 51],
-      [3007, 452],
-      [3009, 453],
+      [2401, 474],
       [9999, 9999],
       [ItemId.PileSorter, 0],
       [ItemId.Splitter, 41],

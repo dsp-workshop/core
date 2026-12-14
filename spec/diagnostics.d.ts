@@ -44,6 +44,14 @@ export declare const DiagnosticCode: {
   readonly WIND_TOO_CLOSE: "WIND_TOO_CLOSE";
   /** Two geothermal power stations lie closer than the minimum native spacing (`12 m`). */
   readonly GEOTHERMAL_TOO_CLOSE: "GEOTHERMAL_TOO_CLOSE";
+  /** A short-range plasma turret lies closer than `10.5 m` to another short-range or long-range plasma turret. */
+  readonly PLASMA_TOO_CLOSE: "PLASMA_TOO_CLOSE";
+  /** Two planetary shield generators lie closer than the minimum native spacing (`36 m`). */
+  readonly SHIELD_TOO_CLOSE: "SHIELD_TOO_CLOSE";
+  /** Two battlefield analysis bases lie closer than the minimum native spacing (`10 m`). */
+  readonly BATTLE_BASE_TOO_CLOSE: "BATTLE_BASE_TOO_CLOSE";
+  /** Planet-wide building count exceeds the native per-planet limit (e.g. `80` for planetary shield generators). */
+  readonly EXCEEDED_MAXIMUM: "EXCEEDED_MAXIMUM";
 };
 
 /** Discriminated string literal union of all {@link DiagnosticCode} values. */

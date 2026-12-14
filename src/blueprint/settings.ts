@@ -3,7 +3,12 @@ import { computeSorterReach } from "../analysis/sorter.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
   addBuildingDirect,
+  BATTLE_BASE_DEFAULT_DRONE_MASK,
+  BATTLE_BASE_DRONE_CODE_TO_ID,
+  BATTLE_BASE_DRONE_SLOT_COUNT,
   BUILDING_FLAGS,
+  defaultTurretFlagsForKind,
+  encodeBattleBaseDroneId,
   ensureBeltPoolEntry,
   type FactoryStore,
   isValidItemId,
@@ -32,7 +37,9 @@ import {
 
 const MONITOR_PARAMETER_COUNT = 128;
 const DISTRIBUTOR_PARAMETER_COUNT = 128;
+const TURRET_PARAMETER_COUNT = 128;
 const DEPOT_PARAMETER_COUNT = 110;
+const BATTLE_BASE_PARAMETER_COUNT = 110;
 const TANK_PARAMETER_COUNT = 2;
 const SPLITTER_PARAMETER_COUNT = 6;
 const STATION_PARAMETER_COUNT = 2048;
@@ -867,6 +874,130 @@ function importDistributorRecord(
   store.filterId[slot] = filterId;
   return slot;
 }
+
+function importTurretRecord(
+  store: FactoryStore,
+  record: BlueprintBuilding,
+  kindCode: number,
+  position: Vector3,
+): number {
+  const params = requireSafeBuildingPosAndParams(record);
+  const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+  const spec = BUILDING_SPECS[record.itemId as BuildingItemId];
+  let flags = defaultTurretFlagsForKind(kindCode);
+
+  if (params.length >= TURRET_PARAMETER_COUNT) {
+    const group = params[1] ?? 0;
+    const rawVs = params[2] ?? 0;
+    const rawPhase = params[3] ?? 0;
+    if (group < 0 || group > 5) {
+      throw invalidBlueprint(`Native turret ${record.index}: group ${group} out of range [0..5].`);
+    }
+    const vs = rawVs & spec.turretVSCaps;
+    let phaseTicks = 0;
+    if (kindCode === KIND_CODE.JammerTower) {
+      if (rawPhase < 0 || rawPhase > 300) {
+        throw invalidBlueprint(
+          `Native jammer tower ${record.index}: phasePos ${rawPhase} out of range [0..300].`,
+        );
+      }
+      phaseTicks = rawPhase;
+    }
+    flags =
+      vs |
+      (group << BUILDING_FLAGS.TURRET_GROUP_SHIFT) |
+      (phaseTicks << BUILDING_FLAGS.TURRET_PHASE_SHIFT);
+  } else if (params.length > 0) {
+    throw invalidBlueprint(
+      `Native turret ${record.index}: expected 0 or >=128 parameters, got ${params.length}.`,
+    );
+  }
+
+  const { slot } = addBuildingDirect(store, { itemId: record.itemId, position, yaw });
+  store.flags[slot] = flags >>> 0;
+  return slot;
+}
+
+function importBattleBaseRecord(
+  store: FactoryStore,
+  record: BlueprintBuilding,
+  position: Vector3,
+): number {
+  const params = requireSafeBuildingPosAndParams(record);
+  const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+  const { slot } = addBuildingDirect(store, { itemId: record.itemId, position, yaw });
+  if (params.length === 0) {
+    return slot;
+  }
+
+  const bannedCount = params[0] ?? 10;
+  if (bannedCount < 0 || bannedCount > 60) {
+    throw invalidBlueprint(
+      `Native battlefield analysis base ${record.index}: bannedCount ${bannedCount} out of range [0..60].`,
+    );
+  }
+  const dIdx = store.sparseIndex[slot] ?? -1;
+  store.depotPool.bannedCount[dIdx] = bannedCount;
+  const base60 = dIdx * 60;
+  store.depotPool.cellFilters.fill(0, base60, base60 + 60);
+
+  const filterMode = params.length > 1 ? (params[1] ?? 0) : 0;
+  let cfgBase = 10;
+  if (filterMode !== 0) {
+    cfgBase = 70;
+    for (let i = 0; i < 60; i += 1) {
+      const fId = params[10 + i] ?? 0;
+      if (fId === 0) continue;
+      if (!isValidItemId(fId)) {
+        throw invalidBlueprint(
+          `Native battlefield analysis base ${record.index}: unknown cell filter itemId ${fId}.`,
+        );
+      }
+      store.depotPool.cellFilters[base60 + i] = fId;
+    }
+  }
+
+  if (params.length > cfgBase && (params[cfgBase] ?? 0) > 0) {
+    const rawEnergy = params[cfgBase] ?? 40000;
+    const watts = Math.max(1_200_000, Math.min(12_000_000, Math.round(rawEnergy * 60)));
+    const autoPick = (params[cfgBase + 1] ?? 0) === 1;
+    const combatAutoReplenish = (params[cfgBase + 2] ?? 0) === 1;
+    const combatEnabled = (params[cfgBase + 3] ?? 0) === 1;
+    const autoReconstruct = (params[cfgBase + 4] ?? 0) === 1;
+    const constructEnabled = (params[cfgBase + 5] ?? 0) === 1;
+    const dronePriority = params[cfgBase + 6] ?? 0;
+    if (dronePriority < 0 || dronePriority > 2) {
+      throw invalidBlueprint(
+        `Native battlefield analysis base ${record.index}: invalid dronePriority ${dronePriority}.`,
+      );
+    }
+    let flags =
+      (dronePriority << BUILDING_FLAGS.BB_DRONE_PRIORITY_SHIFT) |
+      (watts << BUILDING_FLAGS.BB_POWER_WATTS_SHIFT);
+    if (autoPick) flags |= BUILDING_FLAGS.BB_AUTO_PICK;
+    if (autoReconstruct) flags |= BUILDING_FLAGS.BB_AUTO_RECONSTRUCT;
+    if (constructEnabled) flags |= BUILDING_FLAGS.BB_CONSTRUCT_DRONE_ENABLED;
+    if (combatEnabled) flags |= BUILDING_FLAGS.BB_COMBAT_DRONE_ENABLED;
+    if (combatAutoReplenish) flags |= BUILDING_FLAGS.BB_COMBAT_DRONE_AUTO_REPLENISH;
+    store.flags[slot] = flags >>> 0;
+
+    let droneMask = 0;
+    for (let k = 0; k < BATTLE_BASE_DRONE_SLOT_COUNT; k += 1) {
+      const fId = params[cfgBase + 7 + k] ?? 0;
+      const code = encodeBattleBaseDroneId(fId);
+      if (code < 0) {
+        throw invalidBlueprint(
+          `Native battlefield analysis base ${record.index}: invalid combat drone itemId ${fId}.`,
+        );
+      }
+      droneMask |= code << (k * 2);
+    }
+    store.depotPool.combatDroneMask[dIdx] = droneMask >>> 0;
+  }
+
+  return slot;
+}
+
 export function importBuildingFromRecord(store: FactoryStore, record: BlueprintBuilding): number {
   const rawItemId = record.itemId;
   const rawModelIndex = record.modelIndex;
@@ -998,6 +1129,32 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
     case ItemId.LogisticsDistributor:
       return importDistributorRecord(store, record, position);
 
+    case ItemId.GaussTurret:
+      return importTurretRecord(store, record, KIND_CODE.GaussTurret, position);
+
+    case ItemId.LaserTurret:
+      return importTurretRecord(store, record, KIND_CODE.LaserTurret, position);
+
+    case ItemId.ImplosionCannon:
+      return importTurretRecord(store, record, KIND_CODE.ImplosionCannon, position);
+
+    case ItemId.PlasmaTurret:
+      return importTurretRecord(store, record, KIND_CODE.PlasmaTurret, position);
+
+    case ItemId.MissileTurret:
+      return importTurretRecord(store, record, KIND_CODE.MissileTurret, position);
+
+    case ItemId.JammerTower:
+      return importTurretRecord(store, record, KIND_CODE.JammerTower, position);
+
+    case ItemId.SRPlasmaTurret:
+      return importTurretRecord(store, record, KIND_CODE.SRPlasmaTurret, position);
+
+    case ItemId.BattlefieldAnalysisBase:
+      return importBattleBaseRecord(store, record, position);
+
+    case ItemId.SignalTower:
+    case ItemId.PlanetaryShieldGenerator:
     case ItemId.AutomaticPiler:
     case ItemId.MiningMachine:
     case ItemId.WaterPump:
@@ -1540,6 +1697,69 @@ export function exportBuildingToRecord(
       p[1] = distMode;
       p[2] = Math.round(watts / 60);
       p[3] = autoReplenish ? 1 : 0;
+      parameters = p;
+      break;
+    }
+
+    case KIND_CODE.GaussTurret:
+    case KIND_CODE.LaserTurret:
+    case KIND_CODE.ImplosionCannon:
+    case KIND_CODE.PlasmaTurret:
+    case KIND_CODE.MissileTurret:
+    case KIND_CODE.JammerTower:
+    case KIND_CODE.SRPlasmaTurret: {
+      const flags = store.flags[slot] ?? 0;
+      const vs = flags & BUILDING_FLAGS.TURRET_VS_MASK;
+      const group =
+        (flags & BUILDING_FLAGS.TURRET_GROUP_MASK) >>> BUILDING_FLAGS.TURRET_GROUP_SHIFT;
+      const phaseTicks =
+        kindCode === KIND_CODE.JammerTower
+          ? (flags & BUILDING_FLAGS.TURRET_PHASE_MASK) >>> BUILDING_FLAGS.TURRET_PHASE_SHIFT
+          : 0;
+      const p = new Int32Array(TURRET_PARAMETER_COUNT);
+      p[1] = group;
+      p[2] = vs;
+      p[3] = phaseTicks;
+      parameters = p;
+      break;
+    }
+
+    case KIND_CODE.BattlefieldAnalysisBase: {
+      const dp = store.depotPool;
+      const p = new Int32Array(BATTLE_BASE_PARAMETER_COUNT);
+      let cfgBase = 10;
+      if (sIdx >= 0) {
+        p[0] = dp.bannedCount[sIdx] ?? 10;
+        let anyFilter = false;
+        const base60 = sIdx * 60;
+        for (let c = 0; c < 60; c += 1) {
+          const f = dp.cellFilters[base60 + c] ?? 0;
+          if (f !== 0) {
+            p[10 + c] = f;
+            anyFilter = true;
+          }
+        }
+        p[1] = anyFilter ? 9 : 0;
+        cfgBase = anyFilter ? 70 : 10;
+      }
+      const flags = store.flags[slot] ?? BUILDING_FLAGS.BB_DEFAULT_FLAGS;
+      const watts = flags >>> BUILDING_FLAGS.BB_POWER_WATTS_SHIFT;
+      const priority =
+        (flags & BUILDING_FLAGS.BB_DRONE_PRIORITY_MASK) >>> BUILDING_FLAGS.BB_DRONE_PRIORITY_SHIFT;
+      p[cfgBase] = Math.round(watts / 60);
+      p[cfgBase + 1] = (flags & BUILDING_FLAGS.BB_AUTO_PICK) !== 0 ? 1 : 0;
+      p[cfgBase + 2] = (flags & BUILDING_FLAGS.BB_COMBAT_DRONE_AUTO_REPLENISH) !== 0 ? 1 : 0;
+      p[cfgBase + 3] = (flags & BUILDING_FLAGS.BB_COMBAT_DRONE_ENABLED) !== 0 ? 1 : 0;
+      p[cfgBase + 4] = (flags & BUILDING_FLAGS.BB_AUTO_RECONSTRUCT) !== 0 ? 1 : 0;
+      p[cfgBase + 5] = (flags & BUILDING_FLAGS.BB_CONSTRUCT_DRONE_ENABLED) !== 0 ? 1 : 0;
+      p[cfgBase + 6] = priority;
+      const mask =
+        sIdx >= 0
+          ? (dp.combatDroneMask[sIdx] ?? BATTLE_BASE_DEFAULT_DRONE_MASK)
+          : BATTLE_BASE_DEFAULT_DRONE_MASK;
+      for (let k = 0; k < BATTLE_BASE_DRONE_SLOT_COUNT; k += 1) {
+        p[cfgBase + 7 + k] = BATTLE_BASE_DRONE_CODE_TO_ID[(mask >>> (k * 2)) & 0x3] ?? 0;
+      }
       parameters = p;
       break;
     }

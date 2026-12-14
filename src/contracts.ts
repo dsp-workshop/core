@@ -7,6 +7,7 @@ import {
   type ChemicalPlantItemId,
   type ChemicalPlantRecipeId,
   type ConveyorBeltItemId,
+  type GroundCombatDroneItemId,
   type ItemId,
   type LabItemId,
   type LabRecipeId,
@@ -342,6 +343,7 @@ export interface ConveyorBelt extends UprightBuilding {
   resolveMainInputBelt(): ConveyorBelt | undefined;
   resolveAttachedTrafficMonitors(): readonly TrafficMonitor[];
   resolveAttachedSprayCoaters(role?: SprayCoaterBeltRole): readonly SprayCoater[];
+  resolveAttachedTurrets(): readonly AmmoTurret[];
 }
 
 /** Mutable {@link ConveyorBelt} handle valid only inside an active `editFactory` session. */
@@ -784,7 +786,7 @@ export interface DepotMkIIInitOptions extends UprightBuildingInitOptions {
 export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanGridStore {
   readonly kind: typeof BuildingKind.DepotMkII;
   readonly itemId: typeof ItemId.DepotMkII;
-  readonly stackBottom: DepotMkII | undefined;
+  readonly stackBottom: DepotMkII | BattlefieldAnalysisBase | undefined;
   readonly stackTop: DepotMkII | LogisticsDistributor | undefined;
 }
 
@@ -1036,6 +1038,350 @@ export interface LogisticsDistributorDraft
   botAutoReplenish: boolean;
 }
 
+/** Target engagement priority for a turret altitude layer. */
+export const TurretTargetPriority = Object.freeze({
+  Disabled: 0,
+  Low: 1,
+  Normal: 2,
+  High: 3,
+} as const);
+
+/** Union of valid {@link TurretTargetPriority} values. */
+export type TurretTargetPriority = (typeof TurretTargetPriority)[keyof typeof TurretTargetPriority];
+
+/** Read-only capability for turret buildings that can be assigned to a turret group. */
+export interface CanJoinTurretGroup {
+  readonly group: number | undefined;
+}
+
+/** Mutable capability for turret buildings that can be assigned to a turret group inside an active `editFactory` session. */
+export interface CanJoinTurretGroupDraft extends CanJoinTurretGroup {
+  group: number | undefined;
+}
+
+/** Read-only capability for turrets that can target ground enemies. */
+export interface CanTargetGround {
+  readonly groundPriority: TurretTargetPriority;
+}
+
+/** Mutable capability for turrets that can target ground enemies inside an active `editFactory` session. */
+export interface CanTargetGroundDraft extends CanTargetGround {
+  groundPriority: TurretTargetPriority;
+}
+
+/** Read-only capability for turrets that can target low-altitude air enemies. */
+export interface CanTargetLowAir {
+  readonly lowAirPriority: TurretTargetPriority;
+}
+
+/** Mutable capability for turrets that can target low-altitude air enemies inside an active `editFactory` session. */
+export interface CanTargetLowAirDraft extends CanTargetLowAir {
+  lowAirPriority: TurretTargetPriority;
+}
+
+/** Read-only capability for turrets that can target high-altitude air enemies. */
+export interface CanTargetHighAir {
+  readonly highAirPriority: TurretTargetPriority;
+}
+
+/** Mutable capability for turrets that can target high-altitude air enemies inside an active `editFactory` session. */
+export interface CanTargetHighAirDraft extends CanTargetHighAir {
+  highAirPriority: TurretTargetPriority;
+}
+
+/** Read-only capability for turrets that can target space enemies. */
+export interface CanTargetSpace {
+  readonly spacePriority: TurretTargetPriority;
+}
+
+/** Mutable capability for turrets that can target space enemies inside an active `editFactory` session. */
+export interface CanTargetSpaceDraft extends CanTargetSpace {
+  spacePriority: TurretTargetPriority;
+}
+
+/** Capability for ammo-consuming turrets that automatically load ammunition from an underlying conveyor belt. */
+export interface CanLoadAmmo {
+  resolveAmmoBelt(): ConveyorBelt | undefined;
+}
+
+/** Discriminated union of all turret buildings. */
+export type Turret = Extract<AnyBuilding, CanJoinTurretGroup>;
+
+/** Discriminated union of all belt-fed ammo-loading turret buildings. */
+export type AmmoTurret = Extract<AnyBuilding, CanLoadAmmo>;
+
+/** Creation options for adding a {@link GaussTurret} via {@link FactoryDraft.add}. */
+export interface GaussTurretInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.GaussTurret;
+}
+
+/** Read-only Gauss Turret. */
+export interface GaussTurret
+  extends UprightBuilding,
+    CanConsumePower,
+    CanJoinTurretGroup,
+    CanTargetGround,
+    CanTargetLowAir,
+    CanLoadAmmo {
+  readonly kind: typeof BuildingKind.GaussTurret;
+  readonly itemId: typeof ItemId.GaussTurret;
+}
+
+/** Mutable {@link GaussTurret} handle. */
+export interface GaussTurretDraft
+  extends Omit<
+      GaussTurret,
+      keyof CanJoinTurretGroup | keyof CanTargetGround | keyof CanTargetLowAir
+    >,
+    CanJoinTurretGroupDraft,
+    CanTargetGroundDraft,
+    CanTargetLowAirDraft {}
+
+/** Creation options for adding a {@link LaserTurret} via {@link FactoryDraft.add}. */
+export interface LaserTurretInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.LaserTurret;
+}
+
+/** Read-only Laser Turret. */
+export interface LaserTurret
+  extends UprightBuilding,
+    CanConsumePower,
+    CanJoinTurretGroup,
+    CanTargetGround,
+    CanTargetLowAir {
+  readonly kind: typeof BuildingKind.LaserTurret;
+  readonly itemId: typeof ItemId.LaserTurret;
+}
+
+/** Mutable {@link LaserTurret} handle. */
+export interface LaserTurretDraft
+  extends Omit<
+      LaserTurret,
+      keyof CanJoinTurretGroup | keyof CanTargetGround | keyof CanTargetLowAir
+    >,
+    CanJoinTurretGroupDraft,
+    CanTargetGroundDraft,
+    CanTargetLowAirDraft {}
+
+/** Creation options for adding an {@link ImplosionCannon} via {@link FactoryDraft.add}. */
+export interface ImplosionCannonInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.ImplosionCannon;
+}
+
+/** Read-only Implosion Cannon. */
+export interface ImplosionCannon
+  extends UprightBuilding,
+    CanConsumePower,
+    CanJoinTurretGroup,
+    CanTargetGround,
+    CanTargetLowAir,
+    CanLoadAmmo {
+  readonly kind: typeof BuildingKind.ImplosionCannon;
+  readonly itemId: typeof ItemId.ImplosionCannon;
+}
+
+/** Mutable {@link ImplosionCannon} handle. */
+export interface ImplosionCannonDraft
+  extends Omit<
+      ImplosionCannon,
+      keyof CanJoinTurretGroup | keyof CanTargetGround | keyof CanTargetLowAir
+    >,
+    CanJoinTurretGroupDraft,
+    CanTargetGroundDraft,
+    CanTargetLowAirDraft {}
+
+/** Creation options for adding a {@link PlasmaTurret} via {@link FactoryDraft.add}. */
+export interface PlasmaTurretInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.PlasmaTurret;
+}
+
+/** Read-only long-range Plasma Turret. */
+export interface PlasmaTurret
+  extends UprightBuilding,
+    CanConsumePower,
+    CanJoinTurretGroup,
+    CanTargetHighAir,
+    CanTargetSpace,
+    CanLoadAmmo {
+  readonly kind: typeof BuildingKind.PlasmaTurret;
+  readonly itemId: typeof ItemId.PlasmaTurret;
+}
+
+/** Mutable {@link PlasmaTurret} handle. */
+export interface PlasmaTurretDraft
+  extends Omit<
+      PlasmaTurret,
+      keyof CanJoinTurretGroup | keyof CanTargetHighAir | keyof CanTargetSpace
+    >,
+    CanJoinTurretGroupDraft,
+    CanTargetHighAirDraft,
+    CanTargetSpaceDraft {}
+
+/** Creation options for adding a {@link MissileTurret} via {@link FactoryDraft.add}. */
+export interface MissileTurretInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.MissileTurret;
+}
+
+/** Read-only Missile Turret. */
+export interface MissileTurret
+  extends UprightBuilding,
+    CanConsumePower,
+    CanJoinTurretGroup,
+    CanTargetGround,
+    CanTargetLowAir,
+    CanTargetHighAir,
+    CanTargetSpace,
+    CanLoadAmmo {
+  readonly kind: typeof BuildingKind.MissileTurret;
+  readonly itemId: typeof ItemId.MissileTurret;
+}
+
+/** Mutable {@link MissileTurret} handle. */
+export interface MissileTurretDraft
+  extends Omit<
+      MissileTurret,
+      | keyof CanJoinTurretGroup
+      | keyof CanTargetGround
+      | keyof CanTargetLowAir
+      | keyof CanTargetHighAir
+      | keyof CanTargetSpace
+    >,
+    CanJoinTurretGroupDraft,
+    CanTargetGroundDraft,
+    CanTargetLowAirDraft,
+    CanTargetHighAirDraft,
+    CanTargetSpaceDraft {}
+
+/** Creation options for adding a {@link JammerTower} via {@link FactoryDraft.add}. */
+export interface JammerTowerInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.JammerTower;
+}
+
+/** Read-only Jammer Tower. */
+export interface JammerTower
+  extends UprightBuilding,
+    CanConsumePower,
+    CanJoinTurretGroup,
+    CanTargetGround,
+    CanTargetLowAir,
+    CanLoadAmmo {
+  readonly kind: typeof BuildingKind.JammerTower;
+  readonly itemId: typeof ItemId.JammerTower;
+  readonly phaseShift: number;
+}
+
+/** Mutable {@link JammerTower} handle. */
+export interface JammerTowerDraft
+  extends Omit<
+      JammerTower,
+      keyof CanJoinTurretGroup | keyof CanTargetGround | keyof CanTargetLowAir
+    >,
+    CanJoinTurretGroupDraft,
+    CanTargetGroundDraft,
+    CanTargetLowAirDraft {
+  phaseShift: number;
+}
+
+/** Creation options for adding an {@link SRPlasmaTurret} via {@link FactoryDraft.add}. */
+export interface SRPlasmaTurretInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.SRPlasmaTurret;
+}
+
+/** Read-only Short-Range Plasma Turret. */
+export interface SRPlasmaTurret
+  extends UprightBuilding,
+    CanConsumePower,
+    CanJoinTurretGroup,
+    CanTargetGround,
+    CanTargetLowAir,
+    CanLoadAmmo {
+  readonly kind: typeof BuildingKind.SRPlasmaTurret;
+  readonly itemId: typeof ItemId.SRPlasmaTurret;
+}
+
+/** Mutable {@link SRPlasmaTurret} handle. */
+export interface SRPlasmaTurretDraft
+  extends Omit<
+      SRPlasmaTurret,
+      keyof CanJoinTurretGroup | keyof CanTargetGround | keyof CanTargetLowAir
+    >,
+    CanJoinTurretGroupDraft,
+    CanTargetGroundDraft,
+    CanTargetLowAirDraft {}
+
+/** Creation options for adding a {@link SignalTower} via {@link FactoryDraft.add}. */
+export interface SignalTowerInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.SignalTower;
+}
+
+/** Read-only Signal Tower. */
+export interface SignalTower extends UprightBuilding, CanSupplyPower {
+  readonly kind: typeof BuildingKind.SignalTower;
+  readonly itemId: typeof ItemId.SignalTower;
+}
+
+/** Creation options for adding a {@link PlanetaryShieldGenerator} via {@link FactoryDraft.add}. */
+export interface PlanetaryShieldGeneratorInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.PlanetaryShieldGenerator;
+}
+
+/** Read-only Planetary Shield Generator. */
+export interface PlanetaryShieldGenerator extends UprightBuilding, CanConsumePower {
+  readonly kind: typeof BuildingKind.PlanetaryShieldGenerator;
+  readonly itemId: typeof ItemId.PlanetaryShieldGenerator;
+}
+
+/** Construction drone task priority mode for a {@link BattlefieldAnalysisBase}. */
+export const ConstructionDronePriority = Object.freeze({
+  Balanced: 0,
+  Construct: 1,
+  Repair: 2,
+} as const);
+
+/** Union of valid {@link ConstructionDronePriority} values. */
+export type ConstructionDronePriority =
+  (typeof ConstructionDronePriority)[keyof typeof ConstructionDronePriority];
+
+/** Creation options for adding a {@link BattlefieldAnalysisBase} via {@link FactoryDraft.add}. */
+export interface BattlefieldAnalysisBaseInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.BattlefieldAnalysisBase;
+}
+
+/** Read-only Battlefield Analysis Base. */
+export interface BattlefieldAnalysisBase
+  extends UprightBuilding,
+    HasSlots,
+    CanStack,
+    CanGridStore,
+    CanConsumePower,
+    CanCharge {
+  readonly kind: typeof BuildingKind.BattlefieldAnalysisBase;
+  readonly itemId: typeof ItemId.BattlefieldAnalysisBase;
+  readonly stackBottom: undefined;
+  readonly stackTop: DepotMkII | undefined;
+  readonly autoPick: boolean;
+  readonly autoReconstruct: boolean;
+  readonly constructionDroneEnabled: boolean;
+  readonly constructionDronePriority: ConstructionDronePriority;
+  readonly combatDroneEnabled: boolean;
+  readonly combatDroneAutoReplenish: boolean;
+  readonly combatDroneIds: readonly (GroundCombatDroneItemId | undefined)[];
+}
+
+/** Mutable {@link BattlefieldAnalysisBase} handle. */
+export interface BattlefieldAnalysisBaseDraft
+  extends Omit<BattlefieldAnalysisBase, keyof CanGridStore | keyof CanCharge>,
+    CanGridStoreDraft,
+    CanChargeDraft {
+  autoPick: boolean;
+  autoReconstruct: boolean;
+  constructionDroneEnabled: boolean;
+  constructionDronePriority: ConstructionDronePriority;
+  combatDroneEnabled: boolean;
+  combatDroneAutoReplenish: boolean;
+  readonly combatDroneIds: FixedArrayDraft<GroundCombatDroneItemId | undefined>;
+}
+
 /** Discriminated union of all 37 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
@@ -1074,7 +1420,17 @@ export type AnyBuilding =
   | EMRailEjector
   | VerticalLaunchingSilo
   | AutomaticPiler
-  | LogisticsDistributor;
+  | LogisticsDistributor
+  | GaussTurret
+  | LaserTurret
+  | ImplosionCannon
+  | PlasmaTurret
+  | MissileTurret
+  | JammerTower
+  | SignalTower
+  | PlanetaryShieldGenerator
+  | BattlefieldAnalysisBase
+  | SRPlasmaTurret;
 
 /** Discriminated union of all 37 concrete building handles returned inside {@link FactoryDraft}. */
 export type AnyBuildingDraft =
@@ -1114,7 +1470,17 @@ export type AnyBuildingDraft =
   | EMRailEjectorDraft
   | VerticalLaunchingSiloDraft
   | AutomaticPiler
-  | LogisticsDistributorDraft;
+  | LogisticsDistributorDraft
+  | GaussTurretDraft
+  | LaserTurretDraft
+  | ImplosionCannonDraft
+  | PlasmaTurretDraft
+  | MissileTurretDraft
+  | JammerTowerDraft
+  | SignalTower
+  | PlanetaryShieldGenerator
+  | BattlefieldAnalysisBaseDraft
+  | SRPlasmaTurretDraft;
 
 /** Discriminated union of all 37 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
@@ -1154,7 +1520,17 @@ export type BuildingInitOptions =
   | EMRailEjectorInitOptions
   | VerticalLaunchingSiloInitOptions
   | AutomaticPilerInitOptions
-  | LogisticsDistributorInitOptions;
+  | LogisticsDistributorInitOptions
+  | GaussTurretInitOptions
+  | LaserTurretInitOptions
+  | ImplosionCannonInitOptions
+  | PlasmaTurretInitOptions
+  | MissileTurretInitOptions
+  | JammerTowerInitOptions
+  | SignalTowerInitOptions
+  | PlanetaryShieldGeneratorInitOptions
+  | BattlefieldAnalysisBaseInitOptions
+  | SRPlasmaTurretInitOptions;
 
 /** Rigid-body placement options for merging or diagnosing a `source` factory view onto a `target`. */
 export interface MergeOptions {
@@ -1204,6 +1580,16 @@ export interface FactoryDraft {
   add(options: VerticalLaunchingSiloInitOptions): VerticalLaunchingSiloDraft;
   add(options: AutomaticPilerInitOptions): AutomaticPiler;
   add(options: LogisticsDistributorInitOptions): LogisticsDistributorDraft;
+  add(options: GaussTurretInitOptions): GaussTurretDraft;
+  add(options: LaserTurretInitOptions): LaserTurretDraft;
+  add(options: ImplosionCannonInitOptions): ImplosionCannonDraft;
+  add(options: PlasmaTurretInitOptions): PlasmaTurretDraft;
+  add(options: MissileTurretInitOptions): MissileTurretDraft;
+  add(options: JammerTowerInitOptions): JammerTowerDraft;
+  add(options: SignalTowerInitOptions): SignalTower;
+  add(options: PlanetaryShieldGeneratorInitOptions): PlanetaryShieldGenerator;
+  add(options: BattlefieldAnalysisBaseInitOptions): BattlefieldAnalysisBaseDraft;
+  add(options: SRPlasmaTurretInitOptions): SRPlasmaTurretDraft;
   add(options: BuildingInitOptions): AnyBuildingDraft;
   remove(building: Building | number): boolean;
   connect(from: ConveyorBelt, to: ConveyorBelt): void;
@@ -1225,7 +1611,7 @@ export interface FactoryDraft {
   stack(top: Splitter, bottom: Splitter): void;
   stack(top: Lab, bottom: Lab): void;
   stack(top: DepotMkI, bottom: DepotMkI | Splitter): void;
-  stack(top: DepotMkII, bottom: DepotMkII): void;
+  stack(top: DepotMkII, bottom: DepotMkII | BattlefieldAnalysisBase): void;
   stack(top: StorageTank, bottom: StorageTank): void;
   stack(top: AutomaticPiler, bottom: AutomaticPiler): void;
   stack(top: LogisticsDistributor, bottom: DepotMkI | DepotMkII): void;
@@ -1313,6 +1699,10 @@ export const DiagnosticCode = Object.freeze({
   POWER_TOO_CLOSE: "POWER_TOO_CLOSE",
   WIND_TOO_CLOSE: "WIND_TOO_CLOSE",
   GEOTHERMAL_TOO_CLOSE: "GEOTHERMAL_TOO_CLOSE",
+  PLASMA_TOO_CLOSE: "PLASMA_TOO_CLOSE",
+  SHIELD_TOO_CLOSE: "SHIELD_TOO_CLOSE",
+  BATTLE_BASE_TOO_CLOSE: "BATTLE_BASE_TOO_CLOSE",
+  EXCEEDED_MAXIMUM: "EXCEEDED_MAXIMUM",
 } as const);
 
 /** Optional planetary latitude evaluation settings for `diagnoseFactory`. */

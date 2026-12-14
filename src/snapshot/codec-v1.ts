@@ -8,6 +8,7 @@ import {
   ensureBeltPoolEntry,
   type FactoryStore,
   indexBuildingId,
+  isTurretKindCode,
   isValidItemId,
   isValidRecipeForKind,
   isValidSignalIconId,
@@ -168,8 +169,11 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
 
   let depotBytes = 0;
   for (let i = 0; i < depotCount; i += 1) {
+    const owner = store.depotPool.ownerSlot[i] ?? -1;
     const cells = store.depotPool.cellCount[i] ?? 30;
-    depotBytes += 6 + cells * 2;
+    const extra =
+      owner >= 0 && (store.kind[owner] ?? 0) === KIND_CODE.BattlefieldAnalysisBase ? 4 : 0;
+    depotBytes += 6 + cells * 2 + extra;
   }
 
   let stationBytes = 0;
@@ -406,11 +410,12 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     pos += SPRAY_COATER_BYTES;
   }
 
-  // Depots block
+  // Depots block (DepotMkI, DepotMkII, BattlefieldAnalysisBase)
   const dp = store.depotPool;
   for (let i = 0; i < depotCount; i += 1) {
+    const owner = dp.ownerSlot[i] ?? 0;
     const cells = dp.cellCount[i] ?? 30;
-    view.setUint32(pos, (dp.ownerSlot[i] ?? 0) >>> 0, true);
+    view.setUint32(pos, owner >>> 0, true);
     out[pos + 4] = dp.bannedCount[i] ?? 0;
     out[pos + 5] = cells;
     pos += 6;
@@ -418,6 +423,10 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     for (let c = 0; c < cells; c += 1) {
       view.setUint16(pos, dp.cellFilters[base60 + c] ?? 0, true);
       pos += 2;
+    }
+    if ((store.kind[owner] ?? 0) === KIND_CODE.BattlefieldAnalysisBase) {
+      view.setUint32(pos, (dp.combatDroneMask[i] ?? 0) >>> 0, true);
+      pos += 4;
     }
   }
 
@@ -484,7 +493,12 @@ function validateStackPairKind(bottomKind: number, topKind: number): number {
   ) {
     return 8;
   }
-  if (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) return 8;
+  if (
+    topKind === KIND_CODE.DepotMkII &&
+    (bottomKind === KIND_CODE.DepotMkII || bottomKind === KIND_CODE.BattlefieldAnalysisBase)
+  ) {
+    return 8;
+  }
   if (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) return 8;
   if (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) return 64;
   if (
@@ -811,6 +825,32 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       ) {
         throw invalidBytes(`Invalid logistics distributor flags at slot ${slot}.`);
       }
+    } else if (isTurretKindCode(kindCode)) {
+      const validMask =
+        BUILDING_FLAGS.TURRET_VS_MASK |
+        BUILDING_FLAGS.TURRET_GROUP_MASK |
+        BUILDING_FLAGS.TURRET_PHASE_MASK;
+      const vs = bFlags & BUILDING_FLAGS.TURRET_VS_MASK;
+      const group =
+        (bFlags & BUILDING_FLAGS.TURRET_GROUP_MASK) >>> BUILDING_FLAGS.TURRET_GROUP_SHIFT;
+      const phase =
+        (bFlags & BUILDING_FLAGS.TURRET_PHASE_MASK) >>> BUILDING_FLAGS.TURRET_PHASE_SHIFT;
+      const maxPhase = kindCode === KIND_CODE.JammerTower ? 300 : 0;
+      if (
+        (bFlags & ~validMask) !== 0 ||
+        group > 5 ||
+        (vs & ~spec.turretVSCaps) !== 0 ||
+        phase > maxPhase
+      ) {
+        throw invalidBytes(`Invalid turret flags at slot ${slot}.`);
+      }
+    } else if (kindCode === KIND_CODE.BattlefieldAnalysisBase) {
+      const priority =
+        (bFlags & BUILDING_FLAGS.BB_DRONE_PRIORITY_MASK) >>> BUILDING_FLAGS.BB_DRONE_PRIORITY_SHIFT;
+      const watts = bFlags >>> BUILDING_FLAGS.BB_POWER_WATTS_SHIFT;
+      if (priority > 2 || watts < 1_200_000 || watts > 12_000_000) {
+        throw invalidBytes(`Invalid battlefield analysis base flags at slot ${slot}.`);
+      }
     } else if (bFlags !== 0) {
       throw invalidBytes(`Unexpected flags ${bFlags} at slot ${slot}.`);
     }
@@ -851,6 +891,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         break;
       case KIND_CODE.DepotMkI:
       case KIND_CODE.DepotMkII:
+      case KIND_CODE.BattlefieldAnalysisBase:
         if (actualDepots >= depotCount) {
           throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
         }
@@ -1263,12 +1304,17 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       throw invalidBytes("Invalid depot slot in snapshot.");
     }
     const kindCode = store.kind[slot] ?? 0;
+    const isBattleBase = kindCode === KIND_CODE.BattlefieldAnalysisBase;
     const expectedCells =
-      kindCode === KIND_CODE.DepotMkI ? 30 : kindCode === KIND_CODE.DepotMkII ? 60 : 0;
+      kindCode === KIND_CODE.DepotMkI
+        ? 30
+        : kindCode === KIND_CODE.DepotMkII || isBattleBase
+          ? 60
+          : 0;
     if (expectedCells === 0 || cellCount !== expectedCells || bannedCount > cellCount) {
       throw invalidBytes("Invalid depot capacity or bannedCount in snapshot.");
     }
-    if (pos + cellCount * 2 > payloadEnd) {
+    if (pos + cellCount * 2 + (isBattleBase ? 4 : 0) > payloadEnd) {
       throw invalidBytes("Snapshot truncated in depot cell filters.");
     }
     seenSlots[slot] = 1;
@@ -1282,6 +1328,14 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         throw invalidBytes(`Invalid depot cell filter itemId ${fId}.`);
       }
       store.depotPool.cellFilters[base60 + c] = fId;
+    }
+    if (isBattleBase) {
+      const mask = view.getUint32(pos, true);
+      pos += 4;
+      if ((mask & ~0xffffff) !== 0) {
+        throw invalidBytes("Invalid battlefield analysis base combat drone mask in snapshot.");
+      }
+      store.depotPool.combatDroneMask[dIdx] = mask;
     }
   }
 

@@ -1,4 +1,5 @@
 import type {
+  AmmoTurret,
   ConveyorBelt,
   SprayCoater,
   SprayCoaterBeltRole,
@@ -6,7 +7,13 @@ import type {
 } from "../contracts.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
-import { BuildingKind, type FactoryStore, KIND_CODE, slotOf } from "../engine/factory-store.js";
+import {
+  BuildingKind,
+  type FactoryStore,
+  isAmmoTurretKindCode,
+  KIND_CODE,
+  slotOf,
+} from "../engine/factory-store.js";
 import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
 import {
   toWorld,
@@ -27,8 +34,12 @@ const ADDON_CELL_METRES = 4;
 const MAX_ADDON_LATERAL_SQ = Math.fround(Math.fround(0.3) * Math.fround(0.3));
 const SPRAY_CARGO_HALF_LEN = Math.fround(Math.fround(2.4) * Math.fround(1.5));
 const DEFAULT_ADDON_HALF_LEN = Math.fround(Math.fround(0.7) * Math.fround(1.5));
+const TURRET_SMALL_HALF_LEN = Math.fround(Math.fround(1.258) * Math.fround(1.5));
+const TURRET_MED_HALF_LEN = Math.fround(Math.fround(2.516) * Math.fround(1.5));
+const TURRET_LARGE_HALF_LEN = Math.fround(Math.fround(2.6) * Math.fround(1.5));
 const SPRAY_PROLIF_POS: Vector3 = { x: 0, y: Math.fround(1.3333), z: Math.fround(-1.25) };
 const SPRAY_CARGO_COL: Vector3 = { x: 0, y: 0, z: Math.fround(-0.25) };
+const SR_PLASMA_COL: Vector3 = { x: 0, y: Math.fround(0.1), z: 0 };
 const UNIT_X: Vector3 = { x: 1, y: 0, z: 0 };
 const UNIT_Y: Vector3 = { x: 0, y: 1, z: 0 };
 const UNIT_Z: Vector3 = { x: 0, y: 0, z: 1 };
@@ -56,11 +67,22 @@ interface AddonSpatialCache {
   monitorCells: Map<BucketKey, number[]> | null;
   sprayCargoCells: Map<BucketKey, number[]> | null;
   sprayProlifCells: Map<BucketKey, number[]> | null;
+  turretCells: Map<BucketKey, number[]> | null;
 }
 
 const ADDON_CACHE_MAP = new WeakMap<FactoryStore, AddonSpatialCache>();
 const EMPTY_MONITORS: readonly TrafficMonitor[] = Object.freeze([]);
 const EMPTY_SPRAY_COATERS: readonly SprayCoater[] = Object.freeze([]);
+const EMPTY_TURRETS: readonly AmmoTurret[] = Object.freeze([]);
+
+const AMMO_TURRET_KINDS = [
+  BuildingKind.GaussTurret,
+  BuildingKind.ImplosionCannon,
+  BuildingKind.PlasmaTurret,
+  BuildingKind.MissileTurret,
+  BuildingKind.JammerTower,
+  BuildingKind.SRPlasmaTurret,
+] as const;
 
 function packAddonCoords(cx: number, cy: number, cz: number): BucketKey {
   if (
@@ -87,7 +109,7 @@ function addonBucketKey(worldPos: Vector3): BucketKey {
   );
 }
 
-/** Computes the native DSP laser probe position and lateral collision axis for a TrafficMonitor or SprayCoater. */
+/** Computes the native DSP laser probe position and lateral collision axis for a belt addon building. */
 export function probeAddonPose(
   pos: Vector3,
   yaw: number,
@@ -95,13 +117,16 @@ export function probeAddonPose(
   role: 0 | 1,
 ): AddonProbe {
   const isAgent = kindCode === KIND_CODE.SprayCoater && role === 1;
+  const isAmmoTurret = isAmmoTurretKindCode(kindCode);
   const localPos = isAgent ? SPRAY_PROLIF_POS : ZERO_VEC;
   const localCollision = isAgent
     ? SPRAY_PROLIF_POS
     : kindCode === KIND_CODE.SprayCoater
       ? SPRAY_CARGO_COL
-      : ZERO_VEC;
-  const localAxis = isAgent ? UNIT_X : UNIT_Z;
+      : kindCode === KIND_CODE.SRPlasmaTurret
+        ? SR_PLASMA_COL
+        : ZERO_VEC;
+  const localAxis = isAgent || isAmmoTurret ? UNIT_X : UNIT_Z;
 
   const center = toWorld(pos);
   const up = vec3Normalize(center);
@@ -115,14 +140,22 @@ export function probeAddonPose(
     return vec3Add(vec3Add(vec3Scale(east, r.x), vec3Scale(up, r.y)), vec3Scale(north, r.z));
   };
 
+  let halfLength = DEFAULT_ADDON_HALF_LEN;
+  if (kindCode === KIND_CODE.SprayCoater && !isAgent) {
+    halfLength = SPRAY_CARGO_HALF_LEN;
+  } else if (kindCode === KIND_CODE.GaussTurret || kindCode === KIND_CODE.SRPlasmaTurret) {
+    halfLength = TURRET_SMALL_HALF_LEN;
+  } else if (kindCode === KIND_CODE.ImplosionCannon || kindCode === KIND_CODE.PlasmaTurret) {
+    halfLength = TURRET_MED_HALF_LEN;
+  } else if (kindCode === KIND_CODE.MissileTurret || kindCode === KIND_CODE.JammerTower) {
+    halfLength = TURRET_LARGE_HALF_LEN;
+  }
+
   return {
     position: vec3Add(center, transformLocal(localPos)),
     collisionCenter: vec3Add(center, transformLocal(localCollision)),
     axis: transformLocal(localAxis),
-    halfLength:
-      kindCode === KIND_CODE.SprayCoater && !isAgent
-        ? SPRAY_CARGO_HALF_LEN
-        : DEFAULT_ADDON_HALF_LEN,
+    halfLength,
   };
 }
 
@@ -178,7 +211,11 @@ export function addonPassesBeltPose(
   beltOutPos: Vector3 | null,
   role?: 0 | 1,
 ): boolean {
-  if (addonKindCode !== KIND_CODE.TrafficMonitor && addonKindCode !== KIND_CODE.SprayCoater) {
+  if (
+    addonKindCode !== KIND_CODE.TrafficMonitor &&
+    addonKindCode !== KIND_CODE.SprayCoater &&
+    !isAmmoTurretKindCode(addonKindCode)
+  ) {
     return false;
   }
   if (role === undefined) {
@@ -274,6 +311,7 @@ function getOrCreateAddonCache(store: FactoryStore): AddonSpatialCache {
     monitorCells: null,
     sprayCargoCells: null,
     sprayProlifCells: null,
+    turretCells: null,
   };
   ADDON_CACHE_MAP.set(store, fresh);
   return fresh;
@@ -341,6 +379,22 @@ function ensureSprayCells(
   cache.sprayCargoCells = cargoMap;
   cache.sprayProlifCells = prolifMap;
   return role === 0 ? cargoMap : prolifMap;
+}
+
+function ensureTurretCells(
+  store: FactoryStore,
+  cache: AddonSpatialCache,
+): Map<BucketKey, number[]> {
+  if (cache.turretCells !== null) {
+    return cache.turretCells;
+  }
+  const map = new Map<BucketKey, number[]>();
+  for (let slot = 0; slot < store.count; slot += 1) {
+    if (!isAmmoTurretKindCode(store.kind[slot] ?? 0)) continue;
+    pushBucket(map, addonBucketKey(probeAddonAtSlot(store, slot, 0).position), slot);
+  }
+  cache.turretCells = map;
+  return map;
 }
 
 function findNearestBeltSlot(
@@ -615,6 +669,52 @@ export function resolveAttachedSprayCoaters(
     const sSlot = slots[i];
     if (sSlot !== undefined) {
       out[i] = getBuildingHandleBySlot(viewBinding, sSlot) as SprayCoater;
+    }
+  }
+  return Object.freeze(out);
+}
+
+/** Resolves the conveyor belt supplying ammunition to `turret` within its owning factory or {@link FactoryView}. */
+export function resolveAmmoBelt(turret: AmmoTurret): ConveyorBelt | undefined {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(
+    turret,
+    AMMO_TURRET_KINDS,
+    "ammo turret",
+  );
+  if (store.count === 0) return undefined;
+  const cache = getOrCreateAddonCache(store);
+  const beltCells = ensureBeltCells(store, cache);
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+  const beltSlot = findNearestBeltSlot(store, beltCells, slot, 0, includesFn);
+  return beltSlot >= 0
+    ? (getBuildingHandleBySlot(viewBinding, beltSlot) as ConveyorBelt)
+    : undefined;
+}
+
+/** Resolves all belt-fed ammo-loading turrets spatially attached to `belt` within its owning factory or {@link FactoryView}. */
+export function resolveAttachedTurrets(belt: ConveyorBelt): readonly AmmoTurret[] {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(
+    belt,
+    [BuildingKind.ConveyorBelt],
+    "conveyor belt",
+  );
+  if (store.count === 0) return EMPTY_TURRETS;
+  const cache = getOrCreateAddonCache(store);
+  const turretCells = ensureTurretCells(store, cache);
+  if (turretCells.size === 0) return EMPTY_TURRETS;
+  const beltCells = ensureBeltCells(store, cache);
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+  const slots = findAddonsForBelt(store, slot, turretCells, beltCells, 0, includesFn);
+  if (slots.length === 0) return EMPTY_TURRETS;
+  const out = new Array<AmmoTurret>(slots.length);
+  for (let i = 0; i < slots.length; i += 1) {
+    const tSlot = slots[i];
+    if (tSlot !== undefined) {
+      out[i] = getBuildingHandleBySlot(viewBinding, tSlot) as AmmoTurret;
     }
   }
   return Object.freeze(out);

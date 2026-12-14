@@ -1,8 +1,12 @@
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
+  BATTLE_BASE_DEFAULT_DRONE_MASK,
+  BATTLE_BASE_DRONE_SLOT_COUNT,
   BUILDING_FLAGS,
+  encodeBattleBaseDroneId,
   type FactoryStore,
+  isTurretKindCode,
   isValidItemId,
   isValidRecipeForKind,
   isValidSignalIconId,
@@ -1507,4 +1511,166 @@ export function setDistributorMaxChargePower(session: EditSession, id: number, m
   const current = session.store.flags[slot] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
   const next = (current & 0x3f) | (watts << BUILDING_FLAGS.DIST_POWER_WATTS_SHIFT);
   session.setDenseField(id, "flags", next, false);
+}
+
+// ============================================================================
+// Turret validators
+// ============================================================================
+
+function requireTurretSlot(session: EditSession, id: number): number {
+  session.assertOpen();
+  const slot = requireSlot(session.store, id);
+  if (!isTurretKindCode(session.store.kind[slot] ?? 0)) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a turret.");
+  }
+  return slot;
+}
+
+export function setTurretGroup(session: EditSession, id: number, group: number | undefined): void {
+  const slot = requireTurretSlot(session, id);
+  let encoded = 0;
+  if (group !== undefined) {
+    if (typeof group !== "number" || !Number.isInteger(group) || group < 1 || group > 5) {
+      throw new FactoryError(
+        FactoryErrorCode.OUT_OF_RANGE,
+        `Turret group ${String(group)} out of range [1..5].`,
+      );
+    }
+    encoded = group;
+  }
+  const current = session.store.flags[slot] ?? 0;
+  const next =
+    (current & ~BUILDING_FLAGS.TURRET_GROUP_MASK) | (encoded << BUILDING_FLAGS.TURRET_GROUP_SHIFT);
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setTurretLayerPriority(
+  session: EditSession,
+  id: number,
+  layerIndex: 0 | 1 | 2 | 3,
+  priority: number,
+): void {
+  const slot = requireTurretSlot(session, id);
+  const itemId = (session.store.itemId[slot] ?? 0) as BuildingItemId;
+  const caps = BUILDING_SPECS[itemId].turretVSCaps;
+  const shift = layerIndex * 2;
+  const mask = 0x3 << shift;
+  if ((caps & mask) === 0) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Turret ${BUILDING_SPECS[itemId].kind} does not support targeting altitude layer ${layerIndex}.`,
+    );
+  }
+  if (priority !== 0 && priority !== 1 && priority !== 2 && priority !== 3) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid TurretTargetPriority: ${String(priority)}.`,
+    );
+  }
+  const current = session.store.flags[slot] ?? 0;
+  const next = (current & ~mask) | (priority << shift);
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setJammerPhaseShift(session: EditSession, id: number, seconds: number): void {
+  session.assertOpen();
+  const slot = requireSlot(session.store, id);
+  if ((session.store.kind[slot] ?? 0) !== KIND_CODE.JammerTower) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a jammer tower.");
+  }
+  const checked = checkFiniteRange(seconds, 0, 5, "phaseShift");
+  const ticks = Math.max(0, Math.min(300, Math.round(checked * 10) * 6));
+  const current = session.store.flags[slot] ?? 0;
+  const next =
+    (current & ~BUILDING_FLAGS.TURRET_PHASE_MASK) | (ticks << BUILDING_FLAGS.TURRET_PHASE_SHIFT);
+  session.setDenseField(id, "flags", next, false);
+}
+
+// ============================================================================
+// BattlefieldAnalysisBase validators
+// ============================================================================
+
+function requireBattleBaseSlot(session: EditSession, id: number): number {
+  session.assertOpen();
+  const slot = requireSlot(session.store, id);
+  if ((session.store.kind[slot] ?? 0) !== KIND_CODE.BattlefieldAnalysisBase) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not a battlefield analysis base.",
+    );
+  }
+  return slot;
+}
+
+export function setBattleBaseBoolFlag(
+  session: EditSession,
+  id: number,
+  bit: number,
+  enabled: boolean,
+  label: string,
+): void {
+  const slot = requireBattleBaseSlot(session, id);
+  if (typeof enabled !== "boolean") {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, `${label} must be a boolean value.`);
+  }
+  const current = session.store.flags[slot] ?? BUILDING_FLAGS.BB_DEFAULT_FLAGS;
+  const next = enabled ? current | bit : current & ~bit;
+  session.setDenseField(id, "flags", next >>> 0, false);
+}
+
+export function setBattleBaseDronePriority(
+  session: EditSession,
+  id: number,
+  priority: number,
+): void {
+  const slot = requireBattleBaseSlot(session, id);
+  if (priority !== 0 && priority !== 1 && priority !== 2) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid ConstructionDronePriority: ${String(priority)}.`,
+    );
+  }
+  const current = session.store.flags[slot] ?? BUILDING_FLAGS.BB_DEFAULT_FLAGS;
+  const next =
+    (current & ~BUILDING_FLAGS.BB_DRONE_PRIORITY_MASK) |
+    (priority << BUILDING_FLAGS.BB_DRONE_PRIORITY_SHIFT);
+  session.setDenseField(id, "flags", next >>> 0, false);
+}
+
+export function setBattleBaseMaxChargePower(session: EditSession, id: number, mw: number): void {
+  const slot = requireBattleBaseSlot(session, id);
+  const rounded = checkFiniteRange(mw, 1.2, 12, "maxChargePower");
+  const watts = Math.max(1_200_000, Math.min(12_000_000, Math.round(rounded * 1_000_000)));
+  const current = session.store.flags[slot] ?? BUILDING_FLAGS.BB_DEFAULT_FLAGS;
+  const next = (current & 0x7f) | (watts << BUILDING_FLAGS.BB_POWER_WATTS_SHIFT);
+  session.setDenseField(id, "flags", next >>> 0, false);
+}
+
+export function setBattleBaseCombatDroneId(
+  session: EditSession,
+  id: number,
+  index: number,
+  itemId: number | undefined,
+): void {
+  const slot = requireBattleBaseSlot(session, id);
+  if (!Number.isInteger(index) || index < 0 || index >= BATTLE_BASE_DRONE_SLOT_COUNT) {
+    throw new FactoryError(
+      FactoryErrorCode.OUT_OF_RANGE,
+      `Combat drone slot index ${String(index)} out of range [0..${BATTLE_BASE_DRONE_SLOT_COUNT - 1}].`,
+    );
+  }
+  const rawId = itemId === undefined ? 0 : itemId;
+  const code =
+    typeof rawId === "number" && Number.isInteger(rawId) ? encodeBattleBaseDroneId(rawId) : -1;
+  if (code < 0) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid GroundCombatDroneItemId: ${String(itemId)}.`,
+    );
+  }
+  const dIdx = session.store.sparseIndex[slot] ?? -1;
+  const current = session.store.depotPool.combatDroneMask[dIdx] ?? BATTLE_BASE_DEFAULT_DRONE_MASK;
+  const shift = index * 2;
+  const next = ((current & ~(0x3 << shift)) | (code << shift)) >>> 0;
+  session.setBattleBaseCombatDroneMask(id, next);
 }
