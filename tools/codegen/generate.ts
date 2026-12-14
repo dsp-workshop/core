@@ -176,6 +176,15 @@ const BUILDING_KINDS = [
   "TeslaTower",
   "WirelessPowerTower",
   "SatelliteSubstation",
+  "WindTurbine",
+  "ThermalPowerPlant",
+  "SolarPanel",
+  "Accumulator",
+  "RayReceiver",
+  "EnergyExchanger",
+  "ArtificialStar",
+  "MiniFusionPowerPlant",
+  "GeothermalPowerStation",
   "DepotMkI",
   "DepotMkII",
   "StorageTank",
@@ -212,7 +221,16 @@ const ALLOWED_BUILDING_KIND_BY_ITEM_ID = new Map<number, BuildingKindName>([
   [2902, "Lab"],
   [2201, "TeslaTower"],
   [2202, "WirelessPowerTower"],
+  [2203, "WindTurbine"],
+  [2204, "ThermalPowerPlant"],
+  [2205, "SolarPanel"],
+  [2206, "Accumulator"],
+  [2208, "RayReceiver"],
+  [2209, "EnergyExchanger"],
+  [2210, "ArtificialStar"],
+  [2211, "MiniFusionPowerPlant"],
   [2212, "SatelliteSubstation"],
+  [2213, "GeothermalPowerStation"],
   [2101, "DepotMkI"],
   [2102, "DepotMkII"],
   [2103, "PlanetaryLogisticsStation"],
@@ -221,8 +239,8 @@ const ALLOWED_BUILDING_KIND_BY_ITEM_ID = new Map<number, BuildingKindName>([
 ]);
 
 const EXCLUDED_PREFAB_IDS = new Set<number>([
-  2040, 2107, 2203, 2204, 2205, 2206, 2207, 2208, 2209, 2210, 2211, 2213, 2301, 2306, 2307, 2311,
-  2312, 2316, 2401, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010,
+  2040, 2107, 2207, 2301, 2306, 2307, 2311, 2312, 2316, 2401, 3001, 3002, 3003, 3004, 3005, 3006,
+  3007, 3008, 3009, 3010,
 ]);
 
 const STANDARD_PALETTE_ENTRIES: readonly (readonly [string, number])[] = [

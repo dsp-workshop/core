@@ -15,7 +15,6 @@ import {
   factoryToBlueprint,
   filterFactory,
   ItemId,
-  resolvePowerNodes,
   StationStoreSandboxMode,
   TransportMode,
 } from "@dspws/core";
@@ -469,7 +468,7 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
     });
     expect(diagnoseFactory(fGround).some((d) => d.code === DiagnosticCode.NEED_GROUND)).toBe(true);
     const pls = fGround.getBuilding(plsId);
-    if (pls === undefined) throw new Error("Expected PLS");
-    expect(resolvePowerNodes(pls).map((n) => n.id)).toEqual([teslaId]);
+    if (pls?.kind !== BuildingKind.PlanetaryLogisticsStation) throw new Error("Expected PLS");
+    expect(pls.resolvePowerSuppliers().map((n) => n.id)).toEqual([teslaId]);
   });
 });

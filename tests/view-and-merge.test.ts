@@ -12,15 +12,6 @@ import {
   factoryToBlueprint,
   filterFactory,
   ItemId,
-  resolveBeltPath,
-  resolveCargoBelt,
-  resolveCargoSprayCoaters,
-  resolveConnectedPowerNodes,
-  resolveMainInputBelt,
-  resolvePoweredBuildings,
-  resolvePowerNodes,
-  resolveTargetBelt,
-  resolveTrafficMonitors,
   SplitterLayout,
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
@@ -170,18 +161,21 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
     ) {
       throw new Error("Expected monitor, coater, and belt");
     }
-    expect(resolveTargetBelt(roMon)).toBeUndefined(); // b2 is outside view
-    expect(resolveCargoBelt(roCoater)?.id).toBe(b3Id);
-    expect(resolveCargoSprayCoaters(roB3).map((c) => c.id)).toEqual([coaterId]);
-    expect(resolveMainInputBelt(vB2)).toBeUndefined(); // b1 & bSide outside
+    expect(roMon.resolveMonitoredBelt()).toBeUndefined(); // b2 is outside view
+    expect(roCoater.resolveCargoBelt()?.id).toBe(b3Id);
+    expect(roB3.resolveAttachedSprayCoaters("cargo").map((c) => c.id)).toEqual([coaterId]);
+    expect(vB2.resolveMainInputBelt()).toBeUndefined(); // b1 & bSide outside
 
     const powerSub = filterFactory(factory, [t1Id, asmId]);
     const roT1 = powerSub.getBuilding(t1Id);
-    const roAsm = powerSub.getBuilding(asmId)!;
+    const roAsm = powerSub.getBuilding(asmId);
     if (roT1?.kind !== BuildingKind.TeslaTower) throw new Error("Expected TeslaTower");
-    expect(resolveConnectedPowerNodes(roT1)).toEqual([]); // t2 excluded
-    expect(resolvePoweredBuildings(roT1).map((b) => b.id)).toEqual([asmId]);
-    expect(resolvePowerNodes(roAsm).map((n) => n.id)).toEqual([t1Id]);
+    if (roAsm?.kind !== BuildingKind.AssemblingMachine) {
+      throw new Error("Expected AssemblingMachine");
+    }
+    expect(roT1.resolveConnectedPowerNodes()).toEqual([]); // t2 excluded
+    expect(roT1.resolvePoweredBuildings().map((b) => b.id)).toEqual([asmId]);
+    expect(roAsm.resolvePowerSuppliers().map((n) => n.id)).toEqual([t1Id]);
     expect(t2Id).toBeGreaterThan(0);
 
     // 4. ROI respected by cloneFactory, encodeFactory/decodeFactory, and factoryToBlueprint
@@ -195,7 +189,7 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
 
     const bpSub = blueprintToFactory(factoryToBlueprint(chainedView));
     expect(bpSub.buildings).toHaveLength(4);
-    expect(resolveTrafficMonitors(vB3)).toEqual([]);
+    expect(vB3.resolveAttachedTrafficMonitors()).toEqual([]);
   });
 
   it("merges with rigid origin/anchor/yaw transforms, supports self-merge, and rolls back atomically on throw", () => {

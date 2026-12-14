@@ -2,6 +2,7 @@ import type { ItemId } from "../catalog/items.js";
 import type { OilRefineryRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
+  CanConsumePower,
   CanProduce,
   CanProduceDraft,
   HasSlots,
@@ -16,7 +17,7 @@ export interface OilRefineryInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only oil refinery with 9 fixed sorter slots. */
-export interface OilRefinery extends UprightBuilding, HasSlots, CanProduce {
+export interface OilRefinery extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   /** Fixed building kind tag (`"OilRefinery"`). */
   readonly kind: typeof BuildingKind.OilRefinery;
   /** Fixed oil refinery item identifier. */

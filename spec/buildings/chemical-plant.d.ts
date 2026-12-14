@@ -2,6 +2,7 @@ import type { ChemicalPlantItemId } from "../catalog/items.js";
 import type { ChemicalPlantRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
+  CanConsumePower,
   CanProduce,
   CanProduceDraft,
   HasSlots,
@@ -16,7 +17,7 @@ export interface ChemicalPlantInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only chemical plant with 8 fixed sorter slots supporting in-place tier upgrades. */
-export interface ChemicalPlant extends UprightBuilding, HasSlots, CanProduce {
+export interface ChemicalPlant extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   /** Fixed building kind tag (`"ChemicalPlant"`). */
   readonly kind: typeof BuildingKind.ChemicalPlant;
   /** Active chemical plant tier. */

@@ -275,6 +275,45 @@ export interface CanInterstellarTransportDraft extends CanInterstellarTransport 
   vesselAutoReplenish: boolean;
 }
 
+/** Capability for power-grid node buildings participating in automatic transmission links. */
+export interface CanConnectPower {
+  resolveConnectedPowerNodes(): readonly PowerNode[];
+  resolvePowerTerminal(): Vector3;
+}
+
+/** Capability for power-grid nodes with a non-zero power supply coverage area. */
+export interface CanSupplyPower extends CanConnectPower {
+  resolvePoweredBuildings(): readonly PowerConsumer[];
+}
+
+/** Capability for power-consuming buildings receiving automatic supply from covering power nodes. */
+export interface CanConsumePower {
+  resolvePowerSuppliers(): readonly PowerSupplier[];
+  resolvePowerPlug(): Vector3;
+}
+
+/** Belt attachment layer on a {@link SprayCoater}: lower `"cargo"` belt or upper `"proliferator"` supply belt. */
+export type SprayCoaterBeltRole = "cargo" | "proliferator";
+
+/** Operating mode for a {@link RayReceiver}. */
+export const RayReceiverMode = Object.freeze({
+  PowerGeneration: 0,
+  PhotonGeneration: 1,
+} as const);
+
+/** Union of valid {@link RayReceiverMode} values. */
+export type RayReceiverMode = (typeof RayReceiverMode)[keyof typeof RayReceiverMode];
+
+/** Operating mode for an {@link EnergyExchanger} (matches native DSP `targetState`). */
+export const EnergyExchangerMode = Object.freeze({
+  Discharge: -1,
+  Idle: 0,
+  Charge: 1,
+} as const);
+
+/** Union of valid {@link EnergyExchangerMode} values. */
+export type EnergyExchangerMode = (typeof EnergyExchangerMode)[keyof typeof EnergyExchangerMode];
+
 /** Signal icon and numeric value displayed on a {@link ConveyorBelt} segment. */
 export interface ConveyorBeltSignal {
   readonly iconId: SignalIconId;
@@ -299,6 +338,10 @@ export interface ConveyorBelt extends UprightBuilding {
   readonly outputPort: Port | undefined;
   readonly inputSorters: readonly Sorter[];
   readonly outputSorters: readonly Sorter[];
+  resolvePath(): ConveyorBeltPath;
+  resolveMainInputBelt(): ConveyorBelt | undefined;
+  resolveAttachedTrafficMonitors(): readonly TrafficMonitor[];
+  resolveAttachedSprayCoaters(role?: SprayCoaterBeltRole): readonly SprayCoater[];
 }
 
 /** Mutable {@link ConveyorBelt} handle valid only inside an active `editFactory` session. */
@@ -323,12 +366,13 @@ export interface SorterInitOptions {
 }
 
 /** Read-only cargo sorter with fixed input and output endpoints. */
-export interface Sorter extends Building {
+export interface Sorter extends Building, CanConsumePower {
   readonly kind: typeof BuildingKind.Sorter;
   readonly itemId: SorterItemId;
   readonly input: SorterEndpoint;
   readonly output: SorterEndpoint;
   readonly filterId: ItemId | undefined;
+  resolveSpeed(): SorterSpeed;
 }
 
 /** Mutable {@link Sorter} handle valid only inside an active `editFactory` session. */
@@ -368,7 +412,7 @@ export interface TrafficMonitorInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only traffic monitor that measures cargo flow on a nearby belt and triggers alarms or speaker output. */
-export interface TrafficMonitor extends UprightBuilding {
+export interface TrafficMonitor extends UprightBuilding, CanConsumePower {
   readonly kind: typeof BuildingKind.TrafficMonitor;
   readonly itemId: typeof ItemId.TrafficMonitor;
   readonly offset: number;
@@ -389,6 +433,7 @@ export interface TrafficMonitor extends UprightBuilding {
   readonly soundFalloff: TrafficMonitorSoundFalloff;
   readonly sandboxMode: TrafficMonitorSandboxMode;
   readonly digitalSignalChannel: number;
+  resolveMonitoredBelt(): ConveyorBelt | undefined;
 }
 
 /** Mutable {@link TrafficMonitor} handle valid only inside an active `editFactory` session. */
@@ -419,9 +464,11 @@ export interface SprayCoaterInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only spray coater building. */
-export interface SprayCoater extends UprightBuilding {
+export interface SprayCoater extends UprightBuilding, CanConsumePower {
   readonly kind: typeof BuildingKind.SprayCoater;
   readonly itemId: typeof ItemId.SprayCoater;
+  resolveCargoBelt(): ConveyorBelt | undefined;
+  resolveProliferatorBelt(): ConveyorBelt | undefined;
 }
 
 /** Creation options for adding a {@link Fractionator} via {@link FactoryDraft.add}. */
@@ -430,7 +477,7 @@ export interface FractionatorInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only fractionator with three direct conveyor belt ports. */
-export interface Fractionator extends UprightBuilding, HasPorts {
+export interface Fractionator extends UprightBuilding, HasPorts, CanConsumePower {
   readonly kind: typeof BuildingKind.Fractionator;
   readonly itemId: typeof ItemId.Fractionator;
 }
@@ -441,7 +488,7 @@ export interface AssemblingMachineInitOptions extends UprightBuildingInitOptions
 }
 
 /** Read-only assembling machine with 12 fixed sorter slots supporting in-place tier upgrades. */
-export interface AssemblingMachine extends UprightBuilding, HasSlots, CanProduce {
+export interface AssemblingMachine extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.AssemblingMachine;
   readonly itemId: AssemblingMachineItemId;
   readonly recipeId: AssemblingMachineRecipeId | undefined;
@@ -461,7 +508,7 @@ export interface SmelterInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only smelter with 12 fixed sorter slots supporting in-place tier upgrades. */
-export interface Smelter extends UprightBuilding, HasSlots, CanProduce {
+export interface Smelter extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.Smelter;
   readonly itemId: SmelterItemId;
   readonly recipeId: SmelterRecipeId | undefined;
@@ -479,7 +526,7 @@ export interface ChemicalPlantInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only chemical plant with 8 fixed sorter slots supporting in-place tier upgrades. */
-export interface ChemicalPlant extends UprightBuilding, HasSlots, CanProduce {
+export interface ChemicalPlant extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.ChemicalPlant;
   readonly itemId: ChemicalPlantItemId;
   readonly recipeId: ChemicalPlantRecipeId | undefined;
@@ -497,7 +544,7 @@ export interface OilRefineryInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only oil refinery with 9 fixed sorter slots. */
-export interface OilRefinery extends UprightBuilding, HasSlots, CanProduce {
+export interface OilRefinery extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.OilRefinery;
   readonly itemId: typeof ItemId.OilRefinery;
   readonly recipeId: OilRefineryRecipeId | undefined;
@@ -514,7 +561,11 @@ export interface MiniatureParticleColliderInitOptions extends UprightBuildingIni
 }
 
 /** Read-only miniature particle collider with 9 fixed sorter slots. */
-export interface MiniatureParticleCollider extends UprightBuilding, HasSlots, CanProduce {
+export interface MiniatureParticleCollider
+  extends UprightBuilding,
+    HasSlots,
+    CanProduce,
+    CanConsumePower {
   readonly kind: typeof BuildingKind.MiniatureParticleCollider;
   readonly itemId: typeof ItemId.MiniatureParticleCollider;
   readonly recipeId: MiniatureParticleColliderRecipeId | undefined;
@@ -533,7 +584,7 @@ export interface LabInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only single layer of a matrix lab (standalone or stacked up to 15 layers). */
-export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce {
+export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.Lab;
   readonly itemId: LabItemId;
   readonly researchMode: boolean;
@@ -555,7 +606,7 @@ export interface TeslaTowerInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only Tesla tower power distribution node. */
-export interface TeslaTower extends UprightBuilding {
+export interface TeslaTower extends UprightBuilding, CanSupplyPower {
   readonly kind: typeof BuildingKind.TeslaTower;
   readonly itemId: typeof ItemId.TeslaTower;
 }
@@ -566,7 +617,7 @@ export interface WirelessPowerTowerInitOptions extends UprightBuildingInitOption
 }
 
 /** Read-only wireless power tower distribution and mecha-charging node. */
-export interface WirelessPowerTower extends UprightBuilding {
+export interface WirelessPowerTower extends UprightBuilding, CanSupplyPower {
   readonly kind: typeof BuildingKind.WirelessPowerTower;
   readonly itemId: typeof ItemId.WirelessPowerTower;
 }
@@ -577,13 +628,136 @@ export interface SatelliteSubstationInitOptions extends UprightBuildingInitOptio
 }
 
 /** Read-only satellite substation wide-area power distribution and charging node. */
-export interface SatelliteSubstation extends UprightBuilding {
+export interface SatelliteSubstation extends UprightBuilding, CanSupplyPower {
   readonly kind: typeof BuildingKind.SatelliteSubstation;
   readonly itemId: typeof ItemId.SatelliteSubstation;
 }
 
-/** Discriminated union of all power-transmitting and power-supplying node buildings. */
-export type PowerNode = TeslaTower | WirelessPowerTower | SatelliteSubstation;
+/** Creation options for adding a {@link WindTurbine} via {@link FactoryDraft.add}. */
+export interface WindTurbineInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.WindTurbine;
+}
+
+/** Read-only wind turbine power generator and grid node. */
+export interface WindTurbine extends UprightBuilding, CanSupplyPower {
+  readonly kind: typeof BuildingKind.WindTurbine;
+  readonly itemId: typeof ItemId.WindTurbine;
+}
+
+/** Creation options for adding a {@link ThermalPowerPlant} via {@link FactoryDraft.add}. */
+export interface ThermalPowerPlantInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.ThermalPowerPlant;
+}
+
+/** Read-only thermal power plant with five sorter slots and power grid connectivity. */
+export interface ThermalPowerPlant extends UprightBuilding, HasSlots, CanSupplyPower {
+  readonly kind: typeof BuildingKind.ThermalPowerPlant;
+  readonly itemId: typeof ItemId.ThermalPowerPlant;
+}
+
+/** Creation options for adding a {@link SolarPanel} via {@link FactoryDraft.add}. */
+export interface SolarPanelInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.SolarPanel;
+}
+
+/** Read-only solar panel generator and grid-only power node (zero supply radius). */
+export interface SolarPanel extends UprightBuilding, CanConnectPower {
+  readonly kind: typeof BuildingKind.SolarPanel;
+  readonly itemId: typeof ItemId.SolarPanel;
+}
+
+/** Creation options for adding an {@link Accumulator} via {@link FactoryDraft.add}. */
+export interface AccumulatorInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.Accumulator;
+}
+
+/** Read-only ground-placed accumulator energy storage unit and grid-only power node. */
+export interface Accumulator extends UprightBuilding, CanConnectPower {
+  readonly kind: typeof BuildingKind.Accumulator;
+  readonly itemId: typeof ItemId.Accumulator;
+}
+
+/** Creation options for adding a {@link RayReceiver} via {@link FactoryDraft.add}. */
+export interface RayReceiverInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.RayReceiver;
+}
+
+/** Read-only ray receiver with two conveyor belt ports and power grid connectivity. */
+export interface RayReceiver extends UprightBuilding, HasPorts, CanSupplyPower {
+  readonly kind: typeof BuildingKind.RayReceiver;
+  readonly itemId: typeof ItemId.RayReceiver;
+  readonly mode: RayReceiverMode;
+}
+
+/** Mutable {@link RayReceiver} handle valid only inside an active `editFactory` session. */
+export interface RayReceiverDraft extends RayReceiver {
+  mode: RayReceiverMode;
+}
+
+/** Creation options for adding an {@link EnergyExchanger} via {@link FactoryDraft.add}. */
+export interface EnergyExchangerInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.EnergyExchanger;
+}
+
+/** Read-only energy exchanger with four conveyor belt ports and power grid connectivity. */
+export interface EnergyExchanger extends UprightBuilding, HasPorts, CanSupplyPower {
+  readonly kind: typeof BuildingKind.EnergyExchanger;
+  readonly itemId: typeof ItemId.EnergyExchanger;
+  readonly mode: EnergyExchangerMode;
+}
+
+/** Mutable {@link EnergyExchanger} handle valid only inside an active `editFactory` session. */
+export interface EnergyExchangerDraft extends EnergyExchanger {
+  mode: EnergyExchangerMode;
+}
+
+/** Creation options for adding an {@link ArtificialStar} via {@link FactoryDraft.add}. */
+export interface ArtificialStarInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.ArtificialStar;
+}
+
+/** Read-only artificial star generator with four sorter slots and power grid connectivity. */
+export interface ArtificialStar extends UprightBuilding, HasSlots, CanSupplyPower {
+  readonly kind: typeof BuildingKind.ArtificialStar;
+  readonly itemId: typeof ItemId.ArtificialStar;
+  readonly sandboxBoost: boolean;
+}
+
+/** Mutable {@link ArtificialStar} handle valid only inside an active `editFactory` session. */
+export interface ArtificialStarDraft extends ArtificialStar {
+  sandboxBoost: boolean;
+}
+
+/** Creation options for adding a {@link MiniFusionPowerPlant} via {@link FactoryDraft.add}. */
+export interface MiniFusionPowerPlantInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.MiniFusionPowerPlant;
+}
+
+/** Read-only mini fusion power plant with five sorter slots and power grid connectivity. */
+export interface MiniFusionPowerPlant extends UprightBuilding, HasSlots, CanSupplyPower {
+  readonly kind: typeof BuildingKind.MiniFusionPowerPlant;
+  readonly itemId: typeof ItemId.MiniFusionPowerPlant;
+}
+
+/** Creation options for adding a {@link GeothermalPowerStation} via {@link FactoryDraft.add}. */
+export interface GeothermalPowerStationInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.GeothermalPowerStation;
+}
+
+/** Read-only geothermal power station and grid-only power node (zero supply radius). */
+export interface GeothermalPowerStation extends UprightBuilding, CanConnectPower {
+  readonly kind: typeof BuildingKind.GeothermalPowerStation;
+  readonly itemId: typeof ItemId.GeothermalPowerStation;
+}
+
+/** Discriminated union of all power-grid node buildings participating in transmission links. */
+export type PowerNode = Extract<AnyBuilding, CanConnectPower>;
+
+/** Discriminated union of all power-grid nodes with a non-zero supply coverage radius. */
+export type PowerSupplier = Extract<AnyBuilding, CanSupplyPower>;
+
+/** Discriminated union of all power-consuming buildings covered by power supply radii. */
+export type PowerConsumer = Extract<AnyBuilding, CanConsumePower>;
 
 /** Creation options for adding a {@link DepotMkI} via {@link FactoryDraft.add}. */
 export interface DepotMkIInitOptions extends UprightBuildingInitOptions {
@@ -648,6 +822,7 @@ export interface PlanetaryLogisticsStation
   extends UprightBuilding,
     HasPorts,
     CanCharge,
+    CanConsumePower,
     CanStationStore,
     CanPlanetaryTransport {
   readonly kind: typeof BuildingKind.PlanetaryLogisticsStation;
@@ -674,6 +849,7 @@ export interface InterstellarLogisticsStation
   extends UprightBuilding,
     HasPorts,
     CanCharge,
+    CanConsumePower,
     CanStationStore,
     CanPlanetaryTransport,
     CanInterstellarTransport {
@@ -695,10 +871,7 @@ export interface InterstellarLogisticsStationDraft
     CanPlanetaryTransportDraft,
     CanInterstellarTransportDraft {}
 
-/** Discriminated union of all ground logistics station buildings. */
-export type LogisticsStation = PlanetaryLogisticsStation | InterstellarLogisticsStation;
-
-/** Discriminated union of all 20 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Discriminated union of all 29 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -715,13 +888,22 @@ export type AnyBuilding =
   | TeslaTower
   | WirelessPowerTower
   | SatelliteSubstation
+  | WindTurbine
+  | ThermalPowerPlant
+  | SolarPanel
+  | Accumulator
+  | RayReceiver
+  | EnergyExchanger
+  | ArtificialStar
+  | MiniFusionPowerPlant
+  | GeothermalPowerStation
   | DepotMkI
   | DepotMkII
   | StorageTank
   | PlanetaryLogisticsStation
   | InterstellarLogisticsStation;
 
-/** Discriminated union of all 20 concrete building handles returned inside {@link FactoryDraft}. */
+/** Discriminated union of all 29 concrete building handles returned inside {@link FactoryDraft}. */
 export type AnyBuildingDraft =
   | ConveyorBeltDraft
   | SorterDraft
@@ -738,13 +920,22 @@ export type AnyBuildingDraft =
   | TeslaTower
   | WirelessPowerTower
   | SatelliteSubstation
+  | WindTurbine
+  | ThermalPowerPlant
+  | SolarPanel
+  | Accumulator
+  | RayReceiverDraft
+  | EnergyExchangerDraft
+  | ArtificialStarDraft
+  | MiniFusionPowerPlant
+  | GeothermalPowerStation
   | DepotMkIDraft
   | DepotMkIIDraft
   | StorageTankDraft
   | PlanetaryLogisticsStationDraft
   | InterstellarLogisticsStationDraft;
 
-/** Discriminated union of all 20 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 29 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -761,6 +952,15 @@ export type BuildingInitOptions =
   | TeslaTowerInitOptions
   | WirelessPowerTowerInitOptions
   | SatelliteSubstationInitOptions
+  | WindTurbineInitOptions
+  | ThermalPowerPlantInitOptions
+  | SolarPanelInitOptions
+  | AccumulatorInitOptions
+  | RayReceiverInitOptions
+  | EnergyExchangerInitOptions
+  | ArtificialStarInitOptions
+  | MiniFusionPowerPlantInitOptions
+  | GeothermalPowerStationInitOptions
   | DepotMkIInitOptions
   | DepotMkIIInitOptions
   | StorageTankInitOptions
@@ -793,6 +993,15 @@ export interface FactoryDraft {
   add(options: TeslaTowerInitOptions): TeslaTower;
   add(options: WirelessPowerTowerInitOptions): WirelessPowerTower;
   add(options: SatelliteSubstationInitOptions): SatelliteSubstation;
+  add(options: WindTurbineInitOptions): WindTurbine;
+  add(options: ThermalPowerPlantInitOptions): ThermalPowerPlant;
+  add(options: SolarPanelInitOptions): SolarPanel;
+  add(options: AccumulatorInitOptions): Accumulator;
+  add(options: RayReceiverInitOptions): RayReceiverDraft;
+  add(options: EnergyExchangerInitOptions): EnergyExchangerDraft;
+  add(options: ArtificialStarInitOptions): ArtificialStarDraft;
+  add(options: MiniFusionPowerPlantInitOptions): MiniFusionPowerPlant;
+  add(options: GeothermalPowerStationInitOptions): GeothermalPowerStation;
   add(options: DepotMkIInitOptions): DepotMkIDraft;
   add(options: DepotMkIIInitOptions): DepotMkIIDraft;
   add(options: StorageTankInitOptions): StorageTankDraft;
@@ -837,7 +1046,7 @@ export interface Factory extends FactoryView {
 }
 
 /** Derived centerline geometry and discrete cargo step layout for a single {@link ConveyorBelt} segment. */
-export interface BeltPath {
+export interface ConveyorBeltPath {
   readonly curves: readonly CubicBezier3[];
   readonly pivotIndex: number;
   readonly stepCount: number;
@@ -898,6 +1107,9 @@ export const DiagnosticCode = Object.freeze({
   SORTER_TOO_SKEW: "SORTER_TOO_SKEW",
   SORTER_BELT_TOO_FAR: "SORTER_BELT_TOO_FAR",
   STATION_TOO_CLOSE: "STATION_TOO_CLOSE",
+  POWER_TOO_CLOSE: "POWER_TOO_CLOSE",
+  WIND_TOO_CLOSE: "WIND_TOO_CLOSE",
+  GEOTHERMAL_TOO_CLOSE: "GEOTHERMAL_TOO_CLOSE",
 } as const);
 
 /** Optional planetary latitude evaluation settings for `diagnoseFactory`. */

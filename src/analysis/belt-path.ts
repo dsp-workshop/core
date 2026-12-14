@@ -1,4 +1,4 @@
-import type { BeltPath, ConveyorBelt } from "../contracts.js";
+import type { ConveyorBelt, ConveyorBeltPath } from "../contracts.js";
 import { BuildingKind, type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
 import type { FactoryViewBinding } from "../engine/view.js";
 import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
@@ -81,7 +81,7 @@ interface BeltShape {
 
 interface CachedBeltPath {
   readonly shape: BeltShape;
-  readonly path: BeltPath;
+  readonly path: ConveyorBeltPath;
   stateVersion: number;
 }
 
@@ -582,7 +582,7 @@ function buildBeltPath(
   viewBinding: FactoryViewBinding,
   beltSlot: number,
   shape: BeltShape,
-): BeltPath {
+): ConveyorBeltPath {
   const store = viewBinding.store;
   const beltPos = readSlotPos(store, beltSlot);
   const inputPos = shape.inSlot >= 0 ? readSlotPos(store, shape.inSlot) : null;
@@ -675,7 +675,7 @@ export function resolveMainInputBelt(belt: ConveyorBelt): ConveyorBelt | undefin
  * Resolves and caches the derived DSP centerline curves and cargo steps for `belt` within its
  * owning factory or {@link FactoryView}.
  */
-export function resolveBeltPath(belt: ConveyorBelt): BeltPath {
+export function resolveBeltPath(belt: ConveyorBelt): ConveyorBeltPath {
   const { viewBinding, store, slot, id } = requireLiveHandleInfo(
     belt,
     [BuildingKind.ConveyorBelt],

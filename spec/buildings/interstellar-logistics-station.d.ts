@@ -3,6 +3,7 @@ import type {
   BuildingKind,
   CanCharge,
   CanChargeDraft,
+  CanConsumePower,
   CanInterstellarTransport,
   CanInterstellarTransportDraft,
   CanPlanetaryTransport,
@@ -29,6 +30,7 @@ export interface InterstellarLogisticsStation
   extends UprightBuilding,
     HasPorts,
     CanCharge,
+    CanConsumePower,
     CanStationStore,
     CanPlanetaryTransport,
     CanInterstellarTransport {

@@ -82,12 +82,181 @@ const SORTER_BELT_MAX_DIST_SQ = 5;
 const SORTER_SLOT_COINCIDE_SQ = 1e-4;
 const PLS_PLS_MIN_DIST_SQ = 225; // 15.0 m squared
 const ILS_MIN_DIST_SQ = 841; // 29.0 m squared
+const POWER_NODE_MIN_DIST_SQ = 12.25; // 3.5 m squared
+const WIND_MIN_DIST_SQ = 110.25; // 10.5 m squared
+const GEOTHERMAL_MIN_DIST_SQ = 144; // 12.0 m squared
 
-function isStationKind(kindCode: number): boolean {
-  return (
-    kindCode === KIND_CODE.PlanetaryLogisticsStation ||
-    kindCode === KIND_CODE.InterstellarLogisticsStation
-  );
+interface SpacingEntry {
+  readonly id: number;
+  readonly kindCode: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly scaleX: number;
+}
+
+interface SpacingRuleGroup {
+  readonly maxRadiusMetres: number;
+  matches(kindCode: number, itemId: number): boolean;
+  evaluatePair(
+    kindA: number,
+    kindB: number,
+  ): { readonly code: DiagnosticCode; readonly minDistSq: number } | null;
+}
+
+const SPACING_RULE_GROUPS: readonly SpacingRuleGroup[] = [
+  {
+    maxRadiusMetres: 29,
+    matches(kindCode: number): boolean {
+      return (
+        kindCode === KIND_CODE.PlanetaryLogisticsStation ||
+        kindCode === KIND_CODE.InterstellarLogisticsStation
+      );
+    },
+    evaluatePair(kindA: number, kindB: number) {
+      return {
+        code: DiagnosticCode.STATION_TOO_CLOSE,
+        minDistSq:
+          kindA === KIND_CODE.InterstellarLogisticsStation ||
+          kindB === KIND_CODE.InterstellarLogisticsStation
+            ? ILS_MIN_DIST_SQ
+            : PLS_PLS_MIN_DIST_SQ,
+      };
+    },
+  },
+  {
+    maxRadiusMetres: 12,
+    matches(kindCode: number, itemId: number): boolean {
+      if (kindCode === KIND_CODE.Accumulator) return false;
+      return BUILDING_SPECS[itemId as BuildingItemId]?.isPowerNode === true;
+    },
+    evaluatePair(kindA: number, kindB: number) {
+      if (kindA === KIND_CODE.WindTurbine && kindB === KIND_CODE.WindTurbine) {
+        return { code: DiagnosticCode.WIND_TOO_CLOSE, minDistSq: WIND_MIN_DIST_SQ };
+      }
+      if (
+        kindA === KIND_CODE.GeothermalPowerStation &&
+        kindB === KIND_CODE.GeothermalPowerStation
+      ) {
+        return { code: DiagnosticCode.GEOTHERMAL_TOO_CLOSE, minDistSq: GEOTHERMAL_MIN_DIST_SQ };
+      }
+      return { code: DiagnosticCode.POWER_TOO_CLOSE, minDistSq: POWER_NODE_MIN_DIST_SQ };
+    },
+  },
+];
+
+function packSpacingCell(cx: number, cy: number): string {
+  return `${cx},${cy}`;
+}
+
+function buildSpacingGrid(
+  entries: readonly SpacingEntry[],
+  cellGrids: number,
+): Map<string, number[]> {
+  const grid = new Map<string, number[]>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const e = entries[i]!;
+    const key = packSpacingCell(Math.floor(e.x / cellGrids), Math.floor(e.y / cellGrids));
+    let bucket = grid.get(key);
+    if (bucket === undefined) {
+      bucket = [];
+      grid.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+  return grid;
+}
+
+function runSelfSpacingDiagnostics(
+  group: SpacingRuleGroup,
+  entries: readonly SpacingEntry[],
+  latActive: boolean,
+  diagnostics: Diagnostic[],
+): void {
+  if (entries.length < 2) return;
+  const maxRadiusGrids = group.maxRadiusMetres / GRID_METRES;
+  const cellGrids = Math.max(4, Math.ceil(maxRadiusGrids) + 1);
+  const grid = buildSpacingGrid(entries, cellGrids);
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const a = entries[i]!;
+    const reachX = latActive ? maxRadiusGrids / Math.max(0.04, a.scaleX) : maxRadiusGrids;
+    const minCx = Math.floor((a.x - reachX) / cellGrids);
+    const maxCx = Math.floor((a.x + reachX) / cellGrids);
+    const minCy = Math.floor((a.y - maxRadiusGrids) / cellGrids);
+    const maxCy = Math.floor((a.y + maxRadiusGrids) / cellGrids);
+
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const bucket = grid.get(packSpacingCell(cx, cy));
+        if (bucket === undefined) continue;
+        for (let k = 0; k < bucket.length; k += 1) {
+          const j = bucket[k]!;
+          if (j <= i) continue;
+          const b = entries[j]!;
+          const rule = group.evaluatePair(a.kindCode, b.kindCode);
+          if (rule === null) continue;
+          const scaleX = latActive ? Math.min(a.scaleX, b.scaleX) : 1;
+          const dx = (b.x - a.x) * GRID_METRES * scaleX;
+          const dy = (b.y - a.y) * GRID_METRES;
+          const dz = (b.z - a.z) * LAYER_METRES;
+          if (dx * dx + dy * dy + dz * dz < rule.minDistSq) {
+            pushDiag(diagnostics, rule.code, [buildingRef(a.id), buildingRef(b.id)]);
+          }
+        }
+      }
+    }
+  }
+}
+
+function runCrossSpacingDiagnostics(
+  group: SpacingRuleGroup,
+  sourceEntries: readonly SpacingEntry[],
+  targetEntries: readonly SpacingEntry[],
+  latActive: boolean,
+  out: MergeDiagnostic[],
+): void {
+  if (sourceEntries.length === 0 || targetEntries.length === 0) return;
+  const maxRadiusGrids = group.maxRadiusMetres / GRID_METRES;
+  const cellGrids = Math.max(4, Math.ceil(maxRadiusGrids) + 1);
+  const targetGrid = buildSpacingGrid(targetEntries, cellGrids);
+
+  let minTargetScaleX = 1;
+  if (latActive) {
+    for (let i = 0; i < targetEntries.length; i += 1) {
+      const s = targetEntries[i]!.scaleX;
+      if (s < minTargetScaleX) minTargetScaleX = s;
+    }
+  }
+
+  for (let i = 0; i < sourceEntries.length; i += 1) {
+    const a = sourceEntries[i]!;
+    const minScale = latActive ? Math.min(a.scaleX, minTargetScaleX) : 1;
+    const reachX = latActive ? maxRadiusGrids / Math.max(0.04, minScale) : maxRadiusGrids;
+    const minCx = Math.floor((a.x - reachX) / cellGrids);
+    const maxCx = Math.floor((a.x + reachX) / cellGrids);
+    const minCy = Math.floor((a.y - maxRadiusGrids) / cellGrids);
+    const maxCy = Math.floor((a.y + maxRadiusGrids) / cellGrids);
+
+    for (let cx = minCx; cx <= maxCx; cx += 1) {
+      for (let cy = minCy; cy <= maxCy; cy += 1) {
+        const bucket = targetGrid.get(packSpacingCell(cx, cy));
+        if (bucket === undefined) continue;
+        for (let k = 0; k < bucket.length; k += 1) {
+          const b = targetEntries[bucket[k]!]!;
+          const rule = group.evaluatePair(a.kindCode, b.kindCode);
+          if (rule === null) continue;
+          const scaleX = latActive ? Math.min(a.scaleX, b.scaleX) : 1;
+          const dx = (a.x - b.x) * GRID_METRES * scaleX;
+          const dy = (a.y - b.y) * GRID_METRES;
+          const dz = (a.z - b.z) * LAYER_METRES;
+          if (dx * dx + dy * dy + dz * dz < rule.minDistSq) {
+            pushMergeDiag(out, rule.code, [buildingRef(a.id)], [buildingRef(b.id)]);
+          }
+        }
+      }
+    }
+  }
 }
 
 function getStackLimit(kindCode: number): number {
@@ -342,18 +511,29 @@ function runSingleViewDiagnostics(
   const bvh = getSyncedFactoryBvh(store);
   const queryScratch: number[] = [];
   const seenCollidePairs = new Set<number>();
-  const stationSlots: number[] = [];
+  const spacingBuckets: SpacingEntry[][] = SPACING_RULE_GROUPS.map(() => []);
   const n = store.count;
 
   for (let i = 0; i < slots.length; i += 1) {
     const slot = slots[i]!;
     const id = store.buildingId[slot] ?? 0;
     const kindCode = store.kind[slot] ?? 0;
-    if (isStationKind(kindCode)) {
-      stationSlots.push(slot);
-    }
+    const itemId = store.itemId[slot] ?? 0;
     const posZ = store.posZ[slot] ?? 0;
     const slotScaleX = getSlotScaleX(store, slot, latCtx);
+
+    for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
+      if (SPACING_RULE_GROUPS[g]!.matches(kindCode, itemId)) {
+        spacingBuckets[g]!.push({
+          id,
+          kindCode,
+          x: store.posX[slot] ?? 0,
+          y: store.posY[slot] ?? 0,
+          z: posZ,
+          scaleX: slotScaleX,
+        });
+      }
+    }
 
     if (latCtx.isOverflow) {
       const posY = store.posY[slot] ?? 0;
@@ -666,34 +846,14 @@ function runSingleViewDiagnostics(
     }
   }
 
-  // 5. STATION_TOO_CLOSE (pairwise 3D chord distance: < 15m PLS-PLS, < 29m involving ILS)
-  for (let i = 0; i < stationSlots.length; i += 1) {
-    const slotA = stationSlots[i]!;
-    const kindA = store.kind[slotA] ?? 0;
-    const idA = store.buildingId[slotA] ?? 0;
-    const ax = store.posX[slotA] ?? 0;
-    const ay = store.posY[slotA] ?? 0;
-    const az = store.posZ[slotA] ?? 0;
-    const scaleA = getSlotScaleX(store, slotA, latCtx);
-    for (let j = i + 1; j < stationSlots.length; j += 1) {
-      const slotB = stationSlots[j]!;
-      const kindB = store.kind[slotB] ?? 0;
-      const scaleX = latCtx.active ? Math.min(scaleA, getSlotScaleX(store, slotB, latCtx)) : 1;
-      const dx = ((store.posX[slotB] ?? 0) - ax) * GRID_METRES * scaleX;
-      const dy = ((store.posY[slotB] ?? 0) - ay) * GRID_METRES;
-      const dz = ((store.posZ[slotB] ?? 0) - az) * LAYER_METRES;
-      const minDistSq =
-        kindA === KIND_CODE.InterstellarLogisticsStation ||
-        kindB === KIND_CODE.InterstellarLogisticsStation
-          ? ILS_MIN_DIST_SQ
-          : PLS_PLS_MIN_DIST_SQ;
-      if (dx * dx + dy * dy + dz * dz < minDistSq) {
-        pushDiag(diagnostics, DiagnosticCode.STATION_TOO_CLOSE, [
-          buildingRef(idA),
-          buildingRef(store.buildingId[slotB] ?? 0),
-        ]);
-      }
-    }
+  // 5. Pairwise spacing rules (STATION_TOO_CLOSE, POWER_TOO_CLOSE, WIND_TOO_CLOSE, GEOTHERMAL_TOO_CLOSE)
+  for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
+    runSelfSpacingDiagnostics(
+      SPACING_RULE_GROUPS[g]!,
+      spacingBuckets[g]!,
+      latCtx.active,
+      diagnostics,
+    );
   }
 
   // 6. BELT_OVERLAP
@@ -1510,47 +1670,59 @@ export function diagnoseMerge(
     }
   }
 
-  // 4. Cross-factory STATION_TOO_CLOSE (source stations vs target stations)
-  if (targetStore.stationPool.count > 0) {
-    const srcStations: TransformedSourceItem[] = [];
-    for (let i = 0; i < srcItems.length; i += 1) {
-      const si = srcItems[i]!;
-      if (isStationKind(si.kindCode)) {
-        srcStations.push(si);
+  // 4. Cross-factory pairwise spacing rules (source vs target)
+  const srcSpacingBuckets: SpacingEntry[][] = SPACING_RULE_GROUPS.map(() => []);
+  let hasAnySrcSpacing = false;
+  for (let i = 0; i < srcItems.length; i += 1) {
+    const si = srcItems[i]!;
+    const sScaleX = latCtx.active ? latCtx.scaleXAtY(si.pos.y) : 1;
+    for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
+      if (SPACING_RULE_GROUPS[g]!.matches(si.kindCode, si.itemId)) {
+        hasAnySrcSpacing = true;
+        srcSpacingBuckets[g]!.push({
+          id: si.srcId,
+          kindCode: si.kindCode,
+          x: si.pos.x,
+          y: si.pos.y,
+          z: si.pos.z,
+          scaleX: sScaleX,
+        });
       }
     }
-    if (srcStations.length > 0) {
-      const stPool = targetStore.stationPool;
-      for (let ti = 0; ti < stPool.count; ti += 1) {
-        const tSlot = stPool.ownerSlot[ti] ?? -1;
-        if (tSlot < 0 || (targetIncludes !== undefined && !targetIncludes(tSlot))) continue;
-        const tKind = targetStore.kind[tSlot] ?? 0;
-        const tId = targetStore.buildingId[tSlot] ?? 0;
-        const tx = targetStore.posX[tSlot] ?? 0;
-        const ty = targetStore.posY[tSlot] ?? 0;
-        const tz = targetStore.posZ[tSlot] ?? 0;
-        const tScaleX = getSlotScaleX(targetStore, tSlot, latCtx);
-        for (let si = 0; si < srcStations.length; si += 1) {
-          const item = srcStations[si]!;
-          const scaleX = latCtx.active ? Math.min(tScaleX, latCtx.scaleXAtY(item.pos.y)) : 1;
-          const dx = (item.pos.x - tx) * GRID_METRES * scaleX;
-          const dy = (item.pos.y - ty) * GRID_METRES;
-          const dz = (item.pos.z - tz) * LAYER_METRES;
-          const minDistSq =
-            item.kindCode === KIND_CODE.InterstellarLogisticsStation ||
-            tKind === KIND_CODE.InterstellarLogisticsStation
-              ? ILS_MIN_DIST_SQ
-              : PLS_PLS_MIN_DIST_SQ;
-          if (dx * dx + dy * dy + dz * dz < minDistSq) {
-            pushMergeDiag(
-              out,
-              DiagnosticCode.STATION_TOO_CLOSE,
-              [buildingRef(item.srcId)],
-              [buildingRef(tId)],
-            );
+  }
+  if (hasAnySrcSpacing) {
+    const tgtSpacingBuckets: SpacingEntry[][] = SPACING_RULE_GROUPS.map(() => []);
+    const targetSlots = targetBinding.collectSlots();
+    for (let ti = 0; ti < targetSlots.length; ti += 1) {
+      const tSlot = targetSlots[ti]!;
+      const tKind = targetStore.kind[tSlot] ?? 0;
+      const tItemId = targetStore.itemId[tSlot] ?? 0;
+      let tScaleX: number | undefined;
+      for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
+        if (srcSpacingBuckets[g]!.length === 0) continue;
+        if (SPACING_RULE_GROUPS[g]!.matches(tKind, tItemId)) {
+          if (tScaleX === undefined) {
+            tScaleX = getSlotScaleX(targetStore, tSlot, latCtx);
           }
+          tgtSpacingBuckets[g]!.push({
+            id: targetStore.buildingId[tSlot] ?? 0,
+            kindCode: tKind,
+            x: targetStore.posX[tSlot] ?? 0,
+            y: targetStore.posY[tSlot] ?? 0,
+            z: targetStore.posZ[tSlot] ?? 0,
+            scaleX: tScaleX,
+          });
         }
       }
+    }
+    for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
+      runCrossSpacingDiagnostics(
+        SPACING_RULE_GROUPS[g]!,
+        srcSpacingBuckets[g]!,
+        tgtSpacingBuckets[g]!,
+        latCtx.active,
+        out,
+      );
     }
   }
 

@@ -16,10 +16,6 @@ import {
   factoryToBlueprint,
   ItemId,
   RecipeId,
-  resolveCargoBelt,
-  resolveConnectedPowerNodes,
-  resolvePoweredBuildings,
-  resolveTargetBelt,
   SignalIconId,
   SplitterLayout,
   ToneId,
@@ -423,14 +419,14 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(rBelt1.tilt).toBe(15);
     expect(rBelt0.outputBelt?.id).toBe(rBelt1.id);
     expect(rBelt1.outputBelt?.id).toBe(rBelt2.id);
-    expect(resolveTargetBelt(rMonitor)?.id).toBe(rBelt0.id);
+    expect(rMonitor.resolveMonitoredBelt()?.id).toBe(rBelt0.id);
     expect(rMonitor.offset).toBe(-3);
     expect(rMonitor.filterId).toBe(ItemId.CopperOre);
     expect(rMonitor.comparison).toBe(TrafficMonitorComparison.GreaterThanOrEqual);
     expect(rMonitor.toneId).toBe(ToneId.Alarm2);
     expect(rMonitor.sandboxMode).toBe(TrafficMonitorSandboxMode.Recycle);
     expect(rMonitor.digitalSignalChannel).toBe(49);
-    expect(resolveCargoBelt(rSpray)?.id).toBe(rBelt1.id);
+    expect(rSpray.resolveCargoBelt()?.id).toBe(rBelt1.id);
 
     // Splitter stack, layouts, priorities, and DepotMkI stacked on Splitter
     const rSpBase = mustAt(restored.buildings, 5);
@@ -511,14 +507,14 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     const rWireless = restored.buildings.find((b) => b.kind === BuildingKind.WirelessPowerTower);
     const rSub = restored.buildings.find((b) => b.kind === BuildingKind.SatelliteSubstation);
     expect(
-      rTesla?.kind === BuildingKind.TeslaTower && resolveConnectedPowerNodes(rTesla).length,
+      rTesla?.kind === BuildingKind.TeslaTower && rTesla.resolveConnectedPowerNodes().length,
     ).toBeGreaterThan(0);
     expect(
       rWireless?.kind === BuildingKind.WirelessPowerTower &&
-        resolvePoweredBuildings(rWireless).length,
+        rWireless.resolvePoweredBuildings().length,
     ).toBeGreaterThan(0);
     expect(
-      rSub?.kind === BuildingKind.SatelliteSubstation && resolveConnectedPowerNodes(rSub).length,
+      rSub?.kind === BuildingKind.SatelliteSubstation && rSub.resolveConnectedPowerNodes().length,
     ).toBeGreaterThan(0);
 
     // Second export matches first export across building parameters & topology
@@ -672,7 +668,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
   it("enforces UNSUPPORTED_BUILDING for non-v1 items, unknown ids, and wrong modelIndex", () => {
     const unsupportedCases: Array<[number, number]> = [
       [2105, 117],
-      [2203, 45],
+      [2301, 51],
       [3007, 452],
       [3009, 453],
       [9999, 9999],
@@ -1179,7 +1175,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     ]);
     const factory = blueprintToFactory(bp);
     const mon0 = mustAt(factory.buildings, 1);
-    expect(mon0.kind === BuildingKind.TrafficMonitor && resolveTargetBelt(mon0)?.id).toBe(1);
+    expect(mon0.kind === BuildingKind.TrafficMonitor && mon0.resolveMonitoredBelt()?.id).toBe(1);
 
     // First post-import edit removes belt 1 and adds a new belt at the same position
     let newBeltId = 0;
@@ -1188,8 +1184,8 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
       newBeltId = d.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 0, y: 0, z: 0 } }).id;
     });
     const monAfter = factory.getBuilding(2);
-    expect(monAfter?.kind === BuildingKind.TrafficMonitor && resolveTargetBelt(monAfter)?.id).toBe(
-      newBeltId,
-    );
+    expect(
+      monAfter?.kind === BuildingKind.TrafficMonitor && monAfter.resolveMonitoredBelt()?.id,
+    ).toBe(newBeltId);
   });
 });

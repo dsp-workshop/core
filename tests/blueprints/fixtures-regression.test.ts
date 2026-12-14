@@ -11,13 +11,6 @@ import {
   FactoryError,
   FactoryErrorCode,
   factoryToBlueprint,
-  resolveBeltPath,
-  resolveCargoBelt,
-  resolveConnectedPowerNodes,
-  resolveMainInputBelt,
-  resolvePoweredBuildings,
-  resolveProliferatorBelt,
-  resolveTargetBelt,
   type SorterEndpoint,
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
@@ -45,16 +38,10 @@ const manifest: FixtureManifest | null = hasFixtures
   : null;
 
 /**
- * Six captures from the corpus intentionally exercise building kinds excluded from the v1 factory model:
- * power network poles beyond the 18 v1 kinds (`power-*`), Battlefield Analysis Base (`storage-mkii-filtered-stack`),
- * and planetary/interstellar logistics stations (`pls-full-config`, `ils-full-config`).
+ * One capture from the corpus intentionally exercises a building kind not yet supported:
+ * Battlefield Analysis Base (`storage-mkii-filtered-stack`).
  */
-const NON_V1_FIXTURE_IDS = new Set([
-  "power/power-chain-tesla",
-  "power/power-chain-wireless",
-  "power/power-chain-satellite",
-  "logistics-storage/storage-mkii-filtered-stack",
-]);
+const NON_V1_FIXTURE_IDS = new Set(["logistics-storage/storage-mkii-filtered-stack"]);
 
 /**
  * Hand-constructed binary envelope fixture (`basic/native-sample`) with `PileSorter` `modelIndex = 0`
@@ -171,8 +158,8 @@ function assertFactorySemanticsMatch(
     if (b1.kind === BuildingKind.ConveyorBelt && b2.kind === BuildingKind.ConveyorBelt) {
       expect(wrappedAngleDelta(b2.tilt, b1.tilt), `${fixtureId}[${i}].tilt`).toBeLessThan(2e-3);
       expect(b2.signal, `${fixtureId}[${i}].signal`).toEqual(b1.signal);
-      expect(resolveMainInputBelt(b2)?.id ?? null, `${fixtureId}[${i}].mainInput`).toBe(
-        resolveMainInputBelt(b1)?.id ?? null,
+      expect(b2.resolveMainInputBelt()?.id ?? null, `${fixtureId}[${i}].mainInput`).toBe(
+        b1.resolveMainInputBelt()?.id ?? null,
       );
       expect(b2.outputBelt?.id ?? null).toBe(b1.outputBelt?.id ?? null);
       expect(b2.inputBelts.map((x) => x.id)).toEqual(b1.inputBelts.map((x) => x.id));
@@ -205,27 +192,55 @@ function assertFactorySemanticsMatch(
     } else if (
       (b1.kind === BuildingKind.TeslaTower ||
         b1.kind === BuildingKind.WirelessPowerTower ||
-        b1.kind === BuildingKind.SatelliteSubstation) &&
+        b1.kind === BuildingKind.SatelliteSubstation ||
+        b1.kind === BuildingKind.WindTurbine ||
+        b1.kind === BuildingKind.ThermalPowerPlant ||
+        b1.kind === BuildingKind.RayReceiver ||
+        b1.kind === BuildingKind.EnergyExchanger ||
+        b1.kind === BuildingKind.ArtificialStar ||
+        b1.kind === BuildingKind.MiniFusionPowerPlant) &&
       b2.kind === b1.kind
     ) {
       expect(
-        resolveConnectedPowerNodes(b2)
+        b2
+          .resolveConnectedPowerNodes()
           .map((n) => n.id)
           .sort((a, b) => a - b),
         `${fixtureId}[${i}].connectedNodes`,
       ).toEqual(
-        resolveConnectedPowerNodes(b1)
+        b1
+          .resolveConnectedPowerNodes()
           .map((n) => n.id)
           .sort((a, b) => a - b),
       );
       expect(
-        resolvePoweredBuildings(b2)
+        b2
+          .resolvePoweredBuildings()
           .map((b) => b.id)
           .sort((a, b) => a - b),
         `${fixtureId}[${i}].coveredBuildings`,
       ).toEqual(
-        resolvePoweredBuildings(b1)
+        b1
+          .resolvePoweredBuildings()
           .map((b) => b.id)
+          .sort((a, b) => a - b),
+      );
+    } else if (
+      (b1.kind === BuildingKind.SolarPanel ||
+        b1.kind === BuildingKind.Accumulator ||
+        b1.kind === BuildingKind.GeothermalPowerStation) &&
+      b2.kind === b1.kind
+    ) {
+      expect(
+        b2
+          .resolveConnectedPowerNodes()
+          .map((n) => n.id)
+          .sort((a, b) => a - b),
+        `${fixtureId}[${i}].connectedNodes`,
+      ).toEqual(
+        b1
+          .resolveConnectedPowerNodes()
+          .map((n) => n.id)
           .sort((a, b) => a - b),
       );
     } else if (b1.kind === BuildingKind.Splitter && b2.kind === BuildingKind.Splitter) {
@@ -248,7 +263,7 @@ function assertFactorySemanticsMatch(
         b1.slots.map((s) => `${s.inputSorter?.id ?? 0}:${s.outputSorter?.id ?? 0}`),
       );
     } else if (b1.kind === BuildingKind.TrafficMonitor && b2.kind === BuildingKind.TrafficMonitor) {
-      expect(resolveTargetBelt(b2)?.id ?? null).toBe(resolveTargetBelt(b1)?.id ?? null);
+      expect(b2.resolveMonitoredBelt()?.id ?? null).toBe(b1.resolveMonitoredBelt()?.id ?? null);
       expect(b2.offset).toBe(b1.offset);
       expect(b2.filterId).toBe(b1.filterId);
       expect(b2.period).toBe(b1.period);
@@ -291,8 +306,10 @@ function assertFactorySemanticsMatch(
         b1.ports.map((p) => `${p.inputBelt?.id ?? 0}:${p.outputBelt?.id ?? 0}`),
       );
     } else if (b1.kind === BuildingKind.SprayCoater && b2.kind === BuildingKind.SprayCoater) {
-      expect(resolveCargoBelt(b2)?.id ?? null).toBe(resolveCargoBelt(b1)?.id ?? null);
-      expect(resolveProliferatorBelt(b2)?.id ?? null).toBe(resolveProliferatorBelt(b1)?.id ?? null);
+      expect(b2.resolveCargoBelt()?.id ?? null).toBe(b1.resolveCargoBelt()?.id ?? null);
+      expect(b2.resolveProliferatorBelt()?.id ?? null).toBe(
+        b1.resolveProliferatorBelt()?.id ?? null,
+      );
     } else if (
       (b1.kind === BuildingKind.PlanetaryLogisticsStation ||
         b1.kind === BuildingKind.InterstellarLogisticsStation) &&
@@ -353,7 +370,7 @@ function assertFactorySemanticsMatch(
 }
 
 describe.skipIf(!hasFixtures)("Real-game 101 blueprint fixtures regression suite", () => {
-  it("accounts for all 101 fixtures (4 non-v1 + 1 synthetic invalid model + 96 supported captures)", () => {
+  it("accounts for all 101 fixtures (1 non-v1 + 1 synthetic invalid model + 99 supported captures)", () => {
     expect(manifest).not.toBeNull();
     if (!manifest) return;
 
@@ -366,9 +383,9 @@ describe.skipIf(!hasFixtures)("Real-game 101 blueprint fixtures regression suite
       (s) => !NON_V1_FIXTURE_IDS.has(s.id) && !CONSTRUCTED_INVALID_MODEL_FIXTURE_IDS.has(s.id),
     );
 
-    expect(nonV1Samples).toHaveLength(4);
+    expect(nonV1Samples).toHaveLength(1);
     expect(invalidModelSamples).toHaveLength(1);
-    expect(supportedSamples).toHaveLength(96);
+    expect(supportedSamples).toHaveLength(99);
 
     for (const sample of [...nonV1Samples, ...invalidModelSamples]) {
       const raw = fs.readFileSync(path.join(researchRoot, sample.path), "utf8");

@@ -1,5 +1,8 @@
 import type { ConveyorBeltItemId } from "../catalog/items.js";
 import type { SignalIconId } from "../catalog/signal-icons.js";
+import type { FactoryError } from "../error.js";
+import type { FactoryView } from "../factory.js";
+import type { CubicBezier3, Pose } from "../geometry.js";
 import type {
   BuildingKind,
   Port,
@@ -7,6 +10,26 @@ import type {
   UprightBuildingInitOptions,
 } from "./building.js";
 import type { Sorter } from "./sorter.js";
+import type { SprayCoater, SprayCoaterBeltRole } from "./spray-coater.js";
+import type { TrafficMonitor } from "./traffic-monitor.js";
+
+/**
+ * Derived centerline geometry and discrete cargo step layout for a single {@link ConveyorBelt}
+ * segment.
+ *
+ * Reading `curves`, `pivotIndex`, or `stepCount` does not materialize per-step poses; `steps` is
+ * computed lazily on first access.
+ */
+export interface ConveyorBeltPath {
+  /** Centerline cubic Bezier curves ordered along cargo flow in factory coordinates. */
+  readonly curves: readonly CubicBezier3[];
+  /** Zero-based index into `steps` serving as the handoff reference step. */
+  readonly pivotIndex: number;
+  /** Total number of discrete cargo steps along this belt segment. */
+  readonly stepCount: number;
+  /** Lazily materialized read-only array of all discrete cargo step poses ordered along cargo flow. */
+  readonly steps: readonly Pose[];
+}
 
 /** Signal icon and numeric value displayed on a {@link ConveyorBelt} segment. */
 export interface ConveyorBeltSignal {
@@ -46,6 +69,40 @@ export interface ConveyorBelt extends UprightBuilding {
   readonly inputSorters: readonly Sorter[];
   /** Sorters whose input endpoints pick cargo from this belt. */
   readonly outputSorters: readonly Sorter[];
+  /**
+   * Resolves and caches the derived DSP centerline curves and cargo steps for this belt within its
+   * owning factory or {@link FactoryView}.
+   *
+   * @returns Derived {@link ConveyorBeltPath}.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this belt has been removed.
+   */
+  resolvePath(): ConveyorBeltPath;
+  /**
+   * Resolves the primary upstream input belt selected by DSP routing rules for this belt within its
+   * owning factory or {@link FactoryView}.
+   *
+   * @returns Primary upstream {@link ConveyorBelt}, or `undefined` if none.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this belt has been removed.
+   */
+  resolveMainInputBelt(): ConveyorBelt | undefined;
+  /**
+   * Resolves all traffic monitors spatially attached to this conveyor belt using native DSP
+   * coordinate-matching rules within its owning factory or {@link FactoryView}.
+   *
+   * @returns Matched {@link TrafficMonitor} handles in dense slot order.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this belt has been removed.
+   */
+  resolveAttachedTrafficMonitors(): readonly TrafficMonitor[];
+  /**
+   * Resolves spray coaters spatially attached to this conveyor belt using native DSP
+   * coordinate-matching rules within its owning factory or {@link FactoryView}.
+   *
+   * @param role - Optional attachment layer filter (`"cargo"` for lower sprayed cargo belts,
+   *   `"proliferator"` for upper proliferator supply belts; omit to return all attached coaters).
+   * @returns Matched {@link SprayCoater} handles in dense slot order.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this belt has been removed.
+   */
+  resolveAttachedSprayCoaters(role?: SprayCoaterBeltRole): readonly SprayCoater[];
 }
 
 /** Mutable {@link ConveyorBelt} handle valid only inside an active `editFactory` session. */

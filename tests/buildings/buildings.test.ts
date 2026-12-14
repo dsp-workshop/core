@@ -14,18 +14,6 @@ import {
   filterFactory,
   ItemId,
   RecipeId,
-  resolveBeltPath,
-  resolveCargoBelt,
-  resolveCargoSprayCoaters,
-  resolveConnectedPowerNodes,
-  resolveMainInputBelt,
-  resolvePoweredBuildings,
-  resolvePowerNodes,
-  resolveProliferatorBelt,
-  resolveProliferatorSprayCoaters,
-  resolveSorterSpeed,
-  resolveTargetBelt,
-  resolveTrafficMonitors,
   SignalIconId,
   SplitterLayout,
   ToneId,
@@ -288,10 +276,10 @@ describe("ConveyorBelt path resolution, routing, explicit yaw, and signals", () 
     const left = factory.getBuilding(leftId) as ConveyorBelt;
     const exp = factory.getBuilding(explicitId) as ConveyorBelt;
 
-    const mainPath = resolveBeltPath(center);
-    const sidePath = resolveBeltPath(left);
+    const mainPath = center.resolvePath();
+    const sidePath = left.resolvePath();
     expect(center.inputBelts.length).toBe(3);
-    expect(resolveMainInputBelt(center)?.id).toBe(backId);
+    expect(center.resolveMainInputBelt()?.id).toBe(backId);
     expect(center.outputBelt?.id).toBe(outId);
     expect(center.yaw).toBeCloseTo(0, 3);
     expect(left.yaw).toBeCloseTo(90, 3);
@@ -648,10 +636,8 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       const belt1 = d.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 10, y: 0, z: 0 } });
       const mon = d.add({ itemId: ItemId.TrafficMonitor, position: { x: 10, y: 0, z: 0 } });
 
-      expect(resolveTargetBelt(factory.getBuilding(mon.id) as typeof mon)?.id).toBe(belt1.id);
-      expect(
-        resolveTrafficMonitors(factory.getBuilding(belt1.id) as typeof belt1).map((m) => m.id),
-      ).toEqual([mon.id]);
+      expect(mon.resolveMonitoredBelt()?.id).toBe(belt1.id);
+      expect(belt1.resolveAttachedTrafficMonitors().map((m) => m.id)).toEqual([mon.id]);
 
       mon.offset = -99;
       expect(mon.offset).toBe(-5);
@@ -694,22 +680,14 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       });
       const coater = d.add({ itemId: ItemId.SprayCoater, position: { x: 20, y: 0, z: 0 } });
 
-      expect(resolveCargoBelt(factory.getBuilding(coater.id) as typeof coater)?.id).toBe(
-        cargoBelt.id,
-      );
-      expect(resolveProliferatorBelt(factory.getBuilding(coater.id) as typeof coater)?.id).toBe(
-        prolifBelt.id,
-      );
-      expect(
-        resolveCargoSprayCoaters(factory.getBuilding(cargoBelt.id) as typeof cargoBelt).map(
-          (c) => c.id,
-        ),
-      ).toEqual([coater.id]);
-      expect(
-        resolveProliferatorSprayCoaters(
-          factory.getBuilding(prolifBelt.id) as typeof prolifBelt,
-        ).map((c) => c.id),
-      ).toEqual([coater.id]);
+      expect(coater.resolveCargoBelt()?.id).toBe(cargoBelt.id);
+      expect(coater.resolveProliferatorBelt()?.id).toBe(prolifBelt.id);
+      expect(cargoBelt.resolveAttachedSprayCoaters("cargo").map((c) => c.id)).toEqual([coater.id]);
+      expect(prolifBelt.resolveAttachedSprayCoaters("proliferator").map((c) => c.id)).toEqual([
+        coater.id,
+      ]);
+      expect(cargoBelt.resolveAttachedSprayCoaters().map((c) => c.id)).toEqual([coater.id]);
+      expect(prolifBelt.resolveAttachedSprayCoaters().map((c) => c.id)).toEqual([coater.id]);
 
       belt1Id = belt1.id;
       belt2Id = belt2.id;
@@ -725,14 +703,14 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     expect(factory.getBuilding(monId)?.kind).toBe(BuildingKind.TrafficMonitor);
     const monAfterRemove = factory.getBuilding(monId);
     if (monAfterRemove?.kind === BuildingKind.TrafficMonitor) {
-      expect(resolveTargetBelt(monAfterRemove)?.id).toBe(belt2Id);
+      expect(monAfterRemove.resolveMonitoredBelt()?.id).toBe(belt2Id);
       expect(monAfterRemove.soundFalloff).toEqual({ inner: 15, outer: 150 });
     }
 
     expect(history.undo()).toBe(true);
     const monRestored = factory.getBuilding(monId);
     if (monRestored?.kind === BuildingKind.TrafficMonitor) {
-      expect(resolveTargetBelt(monRestored)?.id).toBe(belt1Id);
+      expect(monRestored.resolveMonitoredBelt()?.id).toBe(belt1Id);
     }
     history.dispose();
 
@@ -744,7 +722,10 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     ) {
       throw new Error("Expected coater and proliferator belt");
     }
-    expect(resolveProliferatorSprayCoaters(prolifRead).map((c) => c.id)).toEqual([coaterId]);
+    expect(prolifRead.resolveAttachedSprayCoaters("proliferator").map((c) => c.id)).toEqual([
+      coaterId,
+    ]);
+    expect(prolifRead.resolveAttachedSprayCoaters("cargo")).toEqual([]);
   });
 
   it("computes power connectedNodes, coveredBuildings, and resolvePowerNodes using Lab bottom and Sorter input endpoint while excluding non-consumers", () => {
@@ -806,11 +787,11 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       throw new Error("Expected power nodes");
     }
 
-    expect(resolveConnectedPowerNodes(t1).map((n) => n.id)).toEqual([w2Id]);
-    expect(resolveConnectedPowerNodes(w2).map((n) => n.id)).toEqual([t1Id]);
-    expect(resolveConnectedPowerNodes(s3)).toEqual([]);
+    expect(t1.resolveConnectedPowerNodes().map((n) => n.id)).toEqual([w2Id]);
+    expect(w2.resolveConnectedPowerNodes().map((n) => n.id)).toEqual([t1Id]);
+    expect(s3.resolveConnectedPowerNodes()).toEqual([]);
 
-    const coveredIds = new Set(resolvePoweredBuildings(t1).map((b) => b.id));
+    const coveredIds = new Set(t1.resolvePoweredBuildings().map((b) => b.id));
     expect(coveredIds.has(labTopId)).toBe(true);
     expect(coveredIds.has(sorterInId)).toBe(true);
     expect(coveredIds.has(sorterOutId)).toBe(false);
@@ -819,9 +800,12 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
 
     const labTopRead = factory.getBuilding(labTopId);
     const beltRead = factory.getBuilding(beltId);
-    if (!labTopRead || !beltRead) throw new Error("Expected lab and belt");
-    expect(resolvePowerNodes(labTopRead).map((n) => n.id)).toEqual([t1Id]);
-    expect(resolvePowerNodes(beltRead)).toEqual([]);
+    if (labTopRead?.kind !== BuildingKind.Lab || !beltRead) {
+      throw new Error("Expected lab and belt");
+    }
+    expect(labTopRead.resolvePowerSuppliers().map((n) => n.id)).toEqual([t1Id]);
+    expect(labTopRead.resolvePowerPlug()).toEqual({ x: 4, y: 0, z: 0 });
+    expect("resolvePowerSuppliers" in beltRead).toBe(false);
 
     // Ensure test helper computeSlotWorldGridPosition matches catalog math cleanly
     const verifyStore = createFactoryStore();
@@ -922,9 +906,9 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     if (negTower?.kind !== BuildingKind.TeslaTower || farTower1?.kind !== BuildingKind.TeslaTower) {
       throw new Error("Expected TeslaTowers");
     }
-    expect(resolvePoweredBuildings(negTower).map((b) => b.id)).toEqual([negAsmId]);
-    expect(resolveConnectedPowerNodes(farTower1).map((n) => n.id)).toEqual([farTower2Id]);
-    expect(resolvePoweredBuildings(farTower1).map((b) => b.id)).toEqual([farAsmId]);
+    expect(negTower.resolvePoweredBuildings().map((b) => b.id)).toEqual([negAsmId]);
+    expect(farTower1.resolveConnectedPowerNodes().map((n) => n.id)).toEqual([farTower2Id]);
+    expect(farTower1.resolvePoweredBuildings().map((b) => b.id)).toEqual([farAsmId]);
   });
 
   it("prevents zombie handle aliasing after undo + new edit reusing an ID while preserving redo resurrection", () => {
@@ -1104,15 +1088,15 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       if (b?.kind !== BuildingKind.Sorter) throw new Error("Expected sorter");
       return b;
     };
-    expect(resolveSorterSpeed(getSorter(mk1Id))).toEqual({ mode: "roundTrip", rate: 1.5 });
-    expect(resolveSorterSpeed(getSorter(mk2Id))).toEqual({ mode: "roundTrip", rate: 1.5 });
-    expect(resolveSorterSpeed(getSorter(mk3Id))).toEqual({ mode: "roundTrip", rate: 2 });
-    expect(resolveSorterSpeed(getSorter(pileId))).toEqual({ mode: "item", rate: 120 });
+    expect(getSorter(mk1Id).resolveSpeed()).toEqual({ mode: "roundTrip", rate: 1.5 });
+    expect(getSorter(mk2Id).resolveSpeed()).toEqual({ mode: "roundTrip", rate: 1.5 });
+    expect(getSorter(mk3Id).resolveSpeed()).toEqual({ mode: "roundTrip", rate: 2 });
+    expect(getSorter(pileId).resolveSpeed()).toEqual({ mode: "item", rate: 120 });
 
     // Positive +90° belt tilt rolls a North-going belt's top normal toward West (-X, left of travel)
     const midBelt = factory.getBuilding(midBeltId);
     if (midBelt?.kind !== BuildingKind.ConveyorBelt) throw new Error("Expected belt");
-    const path = resolveBeltPath(midBelt);
+    const path = midBelt.resolvePath();
     const q = path.steps[path.pivotIndex]!.rotation;
     const x2 = q.x * 2;
     const y2 = q.y * 2;

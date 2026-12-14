@@ -34,6 +34,15 @@ export const BuildingKind = Object.freeze({
   TeslaTower: "TeslaTower",
   WirelessPowerTower: "WirelessPowerTower",
   SatelliteSubstation: "SatelliteSubstation",
+  WindTurbine: "WindTurbine",
+  ThermalPowerPlant: "ThermalPowerPlant",
+  SolarPanel: "SolarPanel",
+  Accumulator: "Accumulator",
+  RayReceiver: "RayReceiver",
+  EnergyExchanger: "EnergyExchanger",
+  ArtificialStar: "ArtificialStar",
+  MiniFusionPowerPlant: "MiniFusionPowerPlant",
+  GeothermalPowerStation: "GeothermalPowerStation",
   DepotMkI: "DepotMkI",
   DepotMkII: "DepotMkII",
   StorageTank: "StorageTank",
@@ -66,6 +75,15 @@ export const KIND_CODE = Object.freeze({
   StorageTank: 17,
   PlanetaryLogisticsStation: 18,
   InterstellarLogisticsStation: 19,
+  WindTurbine: 20,
+  ThermalPowerPlant: 21,
+  SolarPanel: 22,
+  Accumulator: 23,
+  RayReceiver: 24,
+  EnergyExchanger: 25,
+  ArtificialStar: 26,
+  MiniFusionPowerPlant: 27,
+  GeothermalPowerStation: 28,
 } as const);
 
 export type KindCode = (typeof KIND_CODE)[keyof typeof KIND_CODE];
@@ -91,6 +109,15 @@ export const CODE_TO_KIND: readonly BuildingKind[] = Object.freeze([
   BuildingKind.StorageTank,
   BuildingKind.PlanetaryLogisticsStation,
   BuildingKind.InterstellarLogisticsStation,
+  BuildingKind.WindTurbine,
+  BuildingKind.ThermalPowerPlant,
+  BuildingKind.SolarPanel,
+  BuildingKind.Accumulator,
+  BuildingKind.RayReceiver,
+  BuildingKind.EnergyExchanger,
+  BuildingKind.ArtificialStar,
+  BuildingKind.MiniFusionPowerPlant,
+  BuildingKind.GeothermalPowerStation,
 ]);
 
 export const KIND_TO_CODE: Readonly<Record<BuildingKind, KindCode>> = KIND_CODE;
@@ -100,6 +127,10 @@ export const BUILDING_FLAGS = Object.freeze({
   RESEARCH_MODE: 1 << 1,
   TANK_INPUT_ENABLED: 1 << 2,
   TANK_OUTPUT_ENABLED: 1 << 3,
+  SANDBOX_BOOST: 1 << 4,
+  RAY_RECEIVER_PHOTON: 1 << 5,
+  EXCHANGER_CHARGE: 1 << 6,
+  EXCHANGER_DISCHARGE: 1 << 7,
 } as const);
 
 export const EDGE_KIND = Object.freeze({
@@ -350,6 +381,7 @@ export interface FactoryStore {
   sprayCoaterPool: SprayCoaterPool;
   depotPool: DepotPool;
   tankPool: PortPool;
+  port4Pool: PortPool;
   productionPool: SlotPool;
   fractionatorPool: PortPool;
   stationPool: StationPool;
@@ -695,6 +727,7 @@ export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryS
     sprayCoaterPool: createSprayCoaterPool(16),
     depotPool: createDepotPool(16),
     tankPool: createPortPool(16, 4),
+    port4Pool: createPortPool(16, 4),
     productionPool: createSlotPool(16),
     fractionatorPool: createPortPool(16, 3),
     stationPool: createStationPool(16),
@@ -783,6 +816,7 @@ export function createFactoryStoreForClone(
     sprayCoaterPool: createSprayCoaterPool(16),
     depotPool: createDepotPool(16),
     tankPool: createPortPool(16, 4),
+    port4Pool: createPortPool(16, 4),
     productionPool: createSlotPool(16),
     fractionatorPool: createPortPool(16, 3),
     stationPool: createStationPool(16),
@@ -910,6 +944,10 @@ export function allocDecodedSparseEntry(
     case KIND_CODE.StorageTank:
       allocPortEntry(store.tankPool, store, slot);
       return;
+    case KIND_CODE.RayReceiver:
+    case KIND_CODE.EnergyExchanger:
+      allocPortEntry(store.port4Pool, store, slot);
+      return;
     case KIND_CODE.Fractionator:
       allocPortEntry(store.fractionatorPool, store, slot);
       return;
@@ -924,6 +962,9 @@ export function allocDecodedSparseEntry(
     case KIND_CODE.ChemicalPlant:
     case KIND_CODE.OilRefinery:
     case KIND_CODE.MiniatureParticleCollider:
+    case KIND_CODE.ThermalPowerPlant:
+    case KIND_CODE.ArtificialStar:
+    case KIND_CODE.MiniFusionPowerPlant:
       allocSlotEntry(store.productionPool, store, slot);
       return;
     default:
@@ -1747,6 +1788,9 @@ export function getPortPoolForKind(store: FactoryStore, kindCode: number): PortP
       return store.splitterPool;
     case KIND_CODE.StorageTank:
       return store.tankPool;
+    case KIND_CODE.RayReceiver:
+    case KIND_CODE.EnergyExchanger:
+      return store.port4Pool;
     case KIND_CODE.Fractionator:
       return store.fractionatorPool;
     case KIND_CODE.PlanetaryLogisticsStation:
@@ -1769,6 +1813,9 @@ export function getSlotPoolForKind(store: FactoryStore, kindCode: number): SlotP
     case KIND_CODE.ChemicalPlant:
     case KIND_CODE.OilRefinery:
     case KIND_CODE.MiniatureParticleCollider:
+    case KIND_CODE.ThermalPowerPlant:
+    case KIND_CODE.ArtificialStar:
+    case KIND_CODE.MiniFusionPowerPlant:
       return store.productionPool;
     default:
       return null;
@@ -1807,6 +1854,10 @@ function updateSparseOwnerSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.StorageTank:
       store.tankPool.ownerSlot[sIdx] = slot;
       return;
+    case KIND_CODE.RayReceiver:
+    case KIND_CODE.EnergyExchanger:
+      store.port4Pool.ownerSlot[sIdx] = slot;
+      return;
     case KIND_CODE.Fractionator:
       store.fractionatorPool.ownerSlot[sIdx] = slot;
       return;
@@ -1819,6 +1870,9 @@ function updateSparseOwnerSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.ChemicalPlant:
     case KIND_CODE.OilRefinery:
     case KIND_CODE.MiniatureParticleCollider:
+    case KIND_CODE.ThermalPowerPlant:
+    case KIND_CODE.ArtificialStar:
+    case KIND_CODE.MiniFusionPowerPlant:
       store.productionPool.ownerSlot[sIdx] = slot;
       return;
   }
@@ -1857,6 +1911,10 @@ function freeSparseEntryForSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.StorageTank:
       freePortPoolEntry(store, store.tankPool, sIdx);
       return;
+    case KIND_CODE.RayReceiver:
+    case KIND_CODE.EnergyExchanger:
+      freePortPoolEntry(store, store.port4Pool, sIdx);
+      return;
     case KIND_CODE.Fractionator:
       freePortPoolEntry(store, store.fractionatorPool, sIdx);
       return;
@@ -1869,6 +1927,9 @@ function freeSparseEntryForSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.ChemicalPlant:
     case KIND_CODE.OilRefinery:
     case KIND_CODE.MiniatureParticleCollider:
+    case KIND_CODE.ThermalPowerPlant:
+    case KIND_CODE.ArtificialStar:
+    case KIND_CODE.MiniFusionPowerPlant:
       freeSlotPoolEntry(store, store.productionPool, sIdx);
       return;
   }
@@ -2299,6 +2360,10 @@ export function addBuildingDirect(
     case KIND_CODE.StorageTank:
       allocPortEntry(store.tankPool, store, slot);
       break;
+    case KIND_CODE.RayReceiver:
+    case KIND_CODE.EnergyExchanger:
+      allocPortEntry(store.port4Pool, store, slot);
+      break;
     case KIND_CODE.Fractionator:
       allocPortEntry(store.fractionatorPool, store, slot);
       break;
@@ -2313,6 +2378,9 @@ export function addBuildingDirect(
     case KIND_CODE.ChemicalPlant:
     case KIND_CODE.OilRefinery:
     case KIND_CODE.MiniatureParticleCollider:
+    case KIND_CODE.ThermalPowerPlant:
+    case KIND_CODE.ArtificialStar:
+    case KIND_CODE.MiniFusionPowerPlant:
       allocSlotEntry(store.productionPool, store, slot);
       break;
     default:
@@ -2650,6 +2718,10 @@ export function restoreBuildingSnapshotAtSlot(
     case KIND_CODE.StorageTank:
       allocPortEntry(store.tankPool, store, destSlot);
       break;
+    case KIND_CODE.RayReceiver:
+    case KIND_CODE.EnergyExchanger:
+      allocPortEntry(store.port4Pool, store, destSlot);
+      break;
     case KIND_CODE.Fractionator:
       allocPortEntry(store.fractionatorPool, store, destSlot);
       break;
@@ -2686,6 +2758,9 @@ export function restoreBuildingSnapshotAtSlot(
     case KIND_CODE.ChemicalPlant:
     case KIND_CODE.OilRefinery:
     case KIND_CODE.MiniatureParticleCollider:
+    case KIND_CODE.ThermalPowerPlant:
+    case KIND_CODE.ArtificialStar:
+    case KIND_CODE.MiniFusionPowerPlant:
       allocSlotEntry(store.productionPool, store, destSlot);
       break;
   }

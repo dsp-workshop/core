@@ -1,24 +1,14 @@
 export {
-  type BeltPath,
-  resolveBeltPath,
-  resolveCargoBelt,
-  resolveCargoSprayCoaters,
-  resolveConnectedPowerNodes,
-  resolveMainInputBelt,
-  resolvePoweredBuildings,
-  resolvePowerNodes,
-  resolveProliferatorBelt,
-  resolveProliferatorSprayCoaters,
-  resolveSorterSpeed,
-  resolveTargetBelt,
-  resolveTrafficMonitors,
-  type SorterSpeed,
-} from "./analysis.js";
-export {
   type BlueprintExportOptions,
   blueprintToFactory,
   factoryToBlueprint,
 } from "./blueprint.js";
+export type { Accumulator, AccumulatorInitOptions } from "./buildings/accumulator.js";
+export type {
+  ArtificialStar,
+  ArtificialStarDraft,
+  ArtificialStarInitOptions,
+} from "./buildings/artificial-star.js";
 export type {
   AssemblingMachine,
   AssemblingMachineDraft,
@@ -32,6 +22,8 @@ export {
   BuildingKind,
   type CanCharge,
   type CanChargeDraft,
+  type CanConnectPower,
+  type CanConsumePower,
   type CanGridStore,
   type CanGridStoreDraft,
   type CanInterstellarTransport,
@@ -43,12 +35,14 @@ export {
   type CanStack,
   type CanStationStore,
   type CanStationStoreDraft,
+  type CanSupplyPower,
   type FixedArrayDraft,
   type HasPorts,
   type HasSlots,
-  type LogisticsStation,
   type Port,
+  type PowerConsumer,
   type PowerNode,
+  type PowerSupplier,
   type Slot,
   type StationStore,
   type StationStoreDraft,
@@ -66,17 +60,32 @@ export type {
   ConveyorBelt,
   ConveyorBeltDraft,
   ConveyorBeltInitOptions,
+  ConveyorBeltPath,
   ConveyorBeltSignal,
 } from "./buildings/conveyor-belt.js";
 export type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
 export type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
+export {
+  type EnergyExchanger,
+  type EnergyExchangerDraft,
+  type EnergyExchangerInitOptions,
+  EnergyExchangerMode,
+} from "./buildings/energy-exchanger.js";
 export type { Fractionator, FractionatorInitOptions } from "./buildings/fractionator.js";
+export type {
+  GeothermalPowerStation,
+  GeothermalPowerStationInitOptions,
+} from "./buildings/geothermal-power-station.js";
 export type {
   InterstellarLogisticsStation,
   InterstellarLogisticsStationDraft,
   InterstellarLogisticsStationInitOptions,
 } from "./buildings/interstellar-logistics-station.js";
 export type { Lab, LabDraft, LabInitOptions } from "./buildings/lab.js";
+export type {
+  MiniFusionPowerPlant,
+  MiniFusionPowerPlantInitOptions,
+} from "./buildings/mini-fusion-power-plant.js";
 export type {
   MiniatureParticleCollider,
   MiniatureParticleColliderDraft,
@@ -92,16 +101,24 @@ export type {
   PlanetaryLogisticsStationDraft,
   PlanetaryLogisticsStationInitOptions,
 } from "./buildings/planetary-logistics-station.js";
+export {
+  type RayReceiver,
+  type RayReceiverDraft,
+  type RayReceiverInitOptions,
+  RayReceiverMode,
+} from "./buildings/ray-receiver.js";
 export type {
   SatelliteSubstation,
   SatelliteSubstationInitOptions,
 } from "./buildings/satellite-substation.js";
 export type { Smelter, SmelterDraft, SmelterInitOptions } from "./buildings/smelter.js";
+export type { SolarPanel, SolarPanelInitOptions } from "./buildings/solar-panel.js";
 export type {
   Sorter,
   SorterDraft,
   SorterEndpoint,
   SorterInitOptions,
+  SorterSpeed,
 } from "./buildings/sorter.js";
 export {
   type Splitter,
@@ -109,13 +126,21 @@ export {
   type SplitterInitOptions,
   SplitterLayout,
 } from "./buildings/splitter.js";
-export type { SprayCoater, SprayCoaterInitOptions } from "./buildings/spray-coater.js";
+export type {
+  SprayCoater,
+  SprayCoaterBeltRole,
+  SprayCoaterInitOptions,
+} from "./buildings/spray-coater.js";
 export type {
   StorageTank,
   StorageTankDraft,
   StorageTankInitOptions,
 } from "./buildings/storage-tank.js";
 export type { TeslaTower, TeslaTowerInitOptions } from "./buildings/tesla-tower.js";
+export type {
+  ThermalPowerPlant,
+  ThermalPowerPlantInitOptions,
+} from "./buildings/thermal-power-plant.js";
 export {
   type TrafficMonitor,
   TrafficMonitorComparison,
@@ -125,6 +150,7 @@ export {
   type TrafficMonitorSoundFalloff,
   TrafficMonitorTrigger,
 } from "./buildings/traffic-monitor.js";
+export type { WindTurbine, WindTurbineInitOptions } from "./buildings/wind-turbine.js";
 export type {
   WirelessPowerTower,
   WirelessPowerTowerInitOptions,

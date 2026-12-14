@@ -1091,3 +1091,83 @@ export function setStationPortBinding(
   }
   session.setStationPortBinding(id, portIndex, validBinding);
 }
+
+// ============================================================================
+// Power & Energy Building Validators
+// ============================================================================
+
+export function setRayReceiverMode(session: EditSession, id: number, mode: number): void {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.RayReceiver) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a ray receiver.");
+  }
+  if (mode !== 0 && mode !== 1) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid RayReceiverMode: ${String(mode)}.`,
+    );
+  }
+  const current = store.flags[slot] ?? 0;
+  const next =
+    mode === 1
+      ? current | BUILDING_FLAGS.RAY_RECEIVER_PHOTON
+      : current & ~BUILDING_FLAGS.RAY_RECEIVER_PHOTON;
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setEnergyExchangerMode(session: EditSession, id: number, mode: number): void {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.EnergyExchanger) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not an energy exchanger.",
+    );
+  }
+  if (mode !== -1 && mode !== 0 && mode !== 1) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid EnergyExchangerMode: ${String(mode)}.`,
+    );
+  }
+  const cleared =
+    (store.flags[slot] ?? 0) &
+    ~(BUILDING_FLAGS.EXCHANGER_CHARGE | BUILDING_FLAGS.EXCHANGER_DISCHARGE);
+  const next =
+    mode === 1
+      ? cleared | BUILDING_FLAGS.EXCHANGER_CHARGE
+      : mode === -1
+        ? cleared | BUILDING_FLAGS.EXCHANGER_DISCHARGE
+        : cleared;
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setArtificialStarSandboxBoost(
+  session: EditSession,
+  id: number,
+  boost: boolean,
+): void {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.ArtificialStar) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not an artificial star.",
+    );
+  }
+  if (typeof boost !== "boolean") {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "sandboxBoost must be a boolean value.",
+    );
+  }
+  const current = store.flags[slot] ?? 0;
+  const next = boost
+    ? current | BUILDING_FLAGS.SANDBOX_BOOST
+    : current & ~BUILDING_FLAGS.SANDBOX_BOOST;
+  session.setDenseField(id, "flags", next, false);
+}

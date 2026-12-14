@@ -2,6 +2,7 @@ import type { ItemId } from "../catalog/items.js";
 import type { MiniatureParticleColliderRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
+  CanConsumePower,
   CanProduce,
   CanProduceDraft,
   HasSlots,
@@ -16,7 +17,11 @@ export interface MiniatureParticleColliderInitOptions extends UprightBuildingIni
 }
 
 /** Read-only miniature particle collider with 9 fixed sorter slots. */
-export interface MiniatureParticleCollider extends UprightBuilding, HasSlots, CanProduce {
+export interface MiniatureParticleCollider
+  extends UprightBuilding,
+    HasSlots,
+    CanProduce,
+    CanConsumePower {
   /** Fixed building kind tag (`"MiniatureParticleCollider"`). */
   readonly kind: typeof BuildingKind.MiniatureParticleCollider;
   /** Fixed miniature particle collider item identifier. */

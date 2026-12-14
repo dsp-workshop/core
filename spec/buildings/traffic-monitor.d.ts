@@ -1,7 +1,15 @@
 import type { ItemId } from "../catalog/items.js";
 import type { SignalIconId } from "../catalog/signal-icons.js";
 import type { ToneId } from "../catalog/tones.js";
-import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "./building.js";
+import type { FactoryError } from "../error.js";
+import type { FactoryView } from "../factory.js";
+import type {
+  BuildingKind,
+  CanConsumePower,
+  UprightBuilding,
+  UprightBuildingInitOptions,
+} from "./building.js";
+import type { ConveyorBelt } from "./conveyor-belt.js";
 
 /** Cargo flow comparison operators for traffic monitors. */
 export declare const TrafficMonitorComparison: {
@@ -58,7 +66,7 @@ export interface TrafficMonitorInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only traffic monitor that measures cargo flow on a nearby belt and triggers alarms or speaker output. */
-export interface TrafficMonitor extends UprightBuilding {
+export interface TrafficMonitor extends UprightBuilding, CanConsumePower {
   /** Fixed building kind tag (`"TrafficMonitor"`). */
   readonly kind: typeof BuildingKind.TrafficMonitor;
   /** Fixed traffic monitor item identifier. */
@@ -99,6 +107,14 @@ export interface TrafficMonitor extends UprightBuilding {
   readonly sandboxMode: TrafficMonitorSandboxMode;
   /** Digital signal channel in `0..999` (defaults to `0`). */
   readonly digitalSignalChannel: number;
+  /**
+   * Resolves the conveyor belt monitored by this traffic monitor using native DSP
+   * coordinate-matching rules within its owning factory or {@link FactoryView}.
+   *
+   * @returns Matched {@link ConveyorBelt}, or `undefined` if unmatched.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this monitor has been removed.
+   */
+  resolveMonitoredBelt(): ConveyorBelt | undefined;
 }
 
 /** Mutable {@link TrafficMonitor} handle valid only inside an active `editFactory` session. */

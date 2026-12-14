@@ -3,6 +3,7 @@ import type {
   BuildingKind,
   CanCharge,
   CanChargeDraft,
+  CanConsumePower,
   CanPlanetaryTransport,
   CanPlanetaryTransportDraft,
   CanStationStore,
@@ -27,6 +28,7 @@ export interface PlanetaryLogisticsStation
   extends UprightBuilding,
     HasPorts,
     CanCharge,
+    CanConsumePower,
     CanStationStore,
     CanPlanetaryTransport {
   /** Fixed building kind tag (`"PlanetaryLogisticsStation"`). */

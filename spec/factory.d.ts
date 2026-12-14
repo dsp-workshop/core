@@ -1,3 +1,8 @@
+import type { Accumulator, AccumulatorInitOptions } from "./buildings/accumulator.js";
+import type {
+  ArtificialStarDraft,
+  ArtificialStarInitOptions,
+} from "./buildings/artificial-star.js";
 import type {
   AssemblingMachineDraft,
   AssemblingMachineInitOptions,
@@ -19,12 +24,24 @@ import type {
 } from "./buildings/conveyor-belt.js";
 import type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./buildings/depot-mk-i.js";
 import type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./buildings/depot-mk-ii.js";
+import type {
+  EnergyExchangerDraft,
+  EnergyExchangerInitOptions,
+} from "./buildings/energy-exchanger.js";
 import type { Fractionator, FractionatorInitOptions } from "./buildings/fractionator.js";
+import type {
+  GeothermalPowerStation,
+  GeothermalPowerStationInitOptions,
+} from "./buildings/geothermal-power-station.js";
 import type {
   InterstellarLogisticsStationDraft,
   InterstellarLogisticsStationInitOptions,
 } from "./buildings/interstellar-logistics-station.js";
 import type { Lab, LabDraft, LabInitOptions } from "./buildings/lab.js";
+import type {
+  MiniFusionPowerPlant,
+  MiniFusionPowerPlantInitOptions,
+} from "./buildings/mini-fusion-power-plant.js";
 import type {
   MiniatureParticleColliderDraft,
   MiniatureParticleColliderInitOptions,
@@ -34,11 +51,13 @@ import type {
   PlanetaryLogisticsStationDraft,
   PlanetaryLogisticsStationInitOptions,
 } from "./buildings/planetary-logistics-station.js";
+import type { RayReceiverDraft, RayReceiverInitOptions } from "./buildings/ray-receiver.js";
 import type {
   SatelliteSubstation,
   SatelliteSubstationInitOptions,
 } from "./buildings/satellite-substation.js";
 import type { SmelterDraft, SmelterInitOptions } from "./buildings/smelter.js";
+import type { SolarPanel, SolarPanelInitOptions } from "./buildings/solar-panel.js";
 import type { Sorter, SorterDraft, SorterEndpoint, SorterInitOptions } from "./buildings/sorter.js";
 import type { Splitter, SplitterDraft, SplitterInitOptions } from "./buildings/splitter.js";
 import type { SprayCoater, SprayCoaterInitOptions } from "./buildings/spray-coater.js";
@@ -49,9 +68,14 @@ import type {
 } from "./buildings/storage-tank.js";
 import type { TeslaTower, TeslaTowerInitOptions } from "./buildings/tesla-tower.js";
 import type {
+  ThermalPowerPlant,
+  ThermalPowerPlantInitOptions,
+} from "./buildings/thermal-power-plant.js";
+import type {
   TrafficMonitorDraft,
   TrafficMonitorInitOptions,
 } from "./buildings/traffic-monitor.js";
+import type { WindTurbine, WindTurbineInitOptions } from "./buildings/wind-turbine.js";
 import type {
   WirelessPowerTower,
   WirelessPowerTowerInitOptions,
@@ -119,6 +143,24 @@ export interface FactoryDraft {
   add(options: WirelessPowerTowerInitOptions): WirelessPowerTower;
   /** Adds a new satellite substation to the factory. */
   add(options: SatelliteSubstationInitOptions): SatelliteSubstation;
+  /** Adds a new wind turbine to the factory. */
+  add(options: WindTurbineInitOptions): WindTurbine;
+  /** Adds a new thermal power plant to the factory. */
+  add(options: ThermalPowerPlantInitOptions): ThermalPowerPlant;
+  /** Adds a new solar panel to the factory. */
+  add(options: SolarPanelInitOptions): SolarPanel;
+  /** Adds a new ground-placed accumulator to the factory. */
+  add(options: AccumulatorInitOptions): Accumulator;
+  /** Adds a new ray receiver to the factory. */
+  add(options: RayReceiverInitOptions): RayReceiverDraft;
+  /** Adds a new energy exchanger to the factory. */
+  add(options: EnergyExchangerInitOptions): EnergyExchangerDraft;
+  /** Adds a new artificial star to the factory. */
+  add(options: ArtificialStarInitOptions): ArtificialStarDraft;
+  /** Adds a new mini fusion power plant to the factory. */
+  add(options: MiniFusionPowerPlantInitOptions): MiniFusionPowerPlant;
+  /** Adds a new geothermal power station to the factory. */
+  add(options: GeothermalPowerStationInitOptions): GeothermalPowerStation;
   /** Adds a new Mk.I storage depot to the factory. */
   add(options: DepotMkIInitOptions): DepotMkIDraft;
   /** Adds a new Mk.II storage depot to the factory. */

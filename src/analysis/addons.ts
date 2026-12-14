@@ -1,5 +1,11 @@
-import type { ConveyorBelt, SprayCoater, TrafficMonitor } from "../contracts.js";
+import type {
+  ConveyorBelt,
+  SprayCoater,
+  SprayCoaterBeltRole,
+  TrafficMonitor,
+} from "../contracts.js";
 import type { EditSession } from "../engine/edit-patch.js";
+import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import { BuildingKind, type FactoryStore, KIND_CODE, slotOf } from "../engine/factory-store.js";
 import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
 import {
@@ -445,7 +451,7 @@ function findAddonsForBelt(
 }
 
 /** Resolves the conveyor belt monitored by `monitor` within its owning factory or {@link FactoryView}. */
-export function resolveTargetBelt(monitor: TrafficMonitor): ConveyorBelt | undefined {
+export function resolveMonitoredBelt(monitor: TrafficMonitor): ConveyorBelt | undefined {
   const { viewBinding, store, slot } = requireLiveHandleInfo(
     monitor,
     [BuildingKind.TrafficMonitor],
@@ -463,8 +469,8 @@ export function resolveTargetBelt(monitor: TrafficMonitor): ConveyorBelt | undef
     : undefined;
 }
 
-/** Resolves all traffic monitors attached to `belt` within its owning factory or {@link FactoryView}. */
-export function resolveTrafficMonitors(belt: ConveyorBelt): readonly TrafficMonitor[] {
+/** Resolves all traffic monitors spatially attached to `belt` within its owning factory or {@link FactoryView}. */
+export function resolveAttachedTrafficMonitors(belt: ConveyorBelt): readonly TrafficMonitor[] {
   const { viewBinding, store, slot } = requireLiveHandleInfo(
     belt,
     [BuildingKind.ConveyorBelt],
@@ -481,7 +487,10 @@ export function resolveTrafficMonitors(belt: ConveyorBelt): readonly TrafficMoni
   if (slots.length === 0) return EMPTY_MONITORS;
   const out = new Array<TrafficMonitor>(slots.length);
   for (let i = 0; i < slots.length; i += 1) {
-    out[i] = getBuildingHandleBySlot(viewBinding, slots[i]!) as TrafficMonitor;
+    const mSlot = slots[i];
+    if (mSlot !== undefined) {
+      out[i] = getBuildingHandleBySlot(viewBinding, mSlot) as TrafficMonitor;
+    }
   }
   return Object.freeze(out);
 }
@@ -522,31 +531,17 @@ export function resolveProliferatorBelt(sprayCoater: SprayCoater): ConveyorBelt 
     : undefined;
 }
 
-/** Resolves all spray coaters spraying cargo on `belt` within its owning factory or {@link FactoryView}. */
-export function resolveCargoSprayCoaters(belt: ConveyorBelt): readonly SprayCoater[] {
-  const { viewBinding, store, slot } = requireLiveHandleInfo(
-    belt,
-    [BuildingKind.ConveyorBelt],
-    "conveyor belt",
-  );
-  if (store.sprayCoaterPool.count === 0) return EMPTY_SPRAY_COATERS;
-  const cache = getOrCreateAddonCache(store);
-  const sprayCells = ensureSprayCells(store, cache, 0);
-  const beltCells = ensureBeltCells(store, cache);
-  const includesFn = viewBinding.isFiltered
-    ? (s: number) => viewBinding.includesSlot(s)
-    : undefined;
-  const slots = findAddonsForBelt(store, slot, sprayCells, beltCells, 0, includesFn);
-  if (slots.length === 0) return EMPTY_SPRAY_COATERS;
-  const out = new Array<SprayCoater>(slots.length);
-  for (let i = 0; i < slots.length; i += 1) {
-    out[i] = getBuildingHandleBySlot(viewBinding, slots[i]!) as SprayCoater;
+/** Resolves spray coaters spatially attached to `belt`, optionally filtered by attachment `role`. */
+export function resolveAttachedSprayCoaters(
+  belt: ConveyorBelt,
+  role?: SprayCoaterBeltRole,
+): readonly SprayCoater[] {
+  if (role !== undefined && role !== "cargo" && role !== "proliferator") {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid SprayCoaterBeltRole: ${String(role)}.`,
+    );
   }
-  return Object.freeze(out);
-}
-
-/** Resolves all spray coaters drawing proliferator from `belt` within its owning factory or {@link FactoryView}. */
-export function resolveProliferatorSprayCoaters(belt: ConveyorBelt): readonly SprayCoater[] {
   const { viewBinding, store, slot } = requireLiveHandleInfo(
     belt,
     [BuildingKind.ConveyorBelt],
@@ -554,16 +549,73 @@ export function resolveProliferatorSprayCoaters(belt: ConveyorBelt): readonly Sp
   );
   if (store.sprayCoaterPool.count === 0) return EMPTY_SPRAY_COATERS;
   const cache = getOrCreateAddonCache(store);
-  const sprayCells = ensureSprayCells(store, cache, 1);
   const beltCells = ensureBeltCells(store, cache);
   const includesFn = viewBinding.isFiltered
     ? (s: number) => viewBinding.includesSlot(s)
     : undefined;
-  const slots = findAddonsForBelt(store, slot, sprayCells, beltCells, 1, includesFn);
+
+  let slots: number[];
+  if (role === "cargo") {
+    slots = findAddonsForBelt(
+      store,
+      slot,
+      ensureSprayCells(store, cache, 0),
+      beltCells,
+      0,
+      includesFn,
+    );
+  } else if (role === "proliferator") {
+    slots = findAddonsForBelt(
+      store,
+      slot,
+      ensureSprayCells(store, cache, 1),
+      beltCells,
+      1,
+      includesFn,
+    );
+  } else {
+    const cargoSlots = findAddonsForBelt(
+      store,
+      slot,
+      ensureSprayCells(store, cache, 0),
+      beltCells,
+      0,
+      includesFn,
+    );
+    const prolifSlots = findAddonsForBelt(
+      store,
+      slot,
+      ensureSprayCells(store, cache, 1),
+      beltCells,
+      1,
+      includesFn,
+    );
+    if (cargoSlots.length === 0) {
+      slots = prolifSlots;
+    } else if (prolifSlots.length === 0) {
+      slots = cargoSlots;
+    } else {
+      const merged = [...cargoSlots, ...prolifSlots];
+      merged.sort((a, b) => a - b);
+      let write = 1;
+      for (let read = 1; read < merged.length; read += 1) {
+        const cur = merged[read];
+        if (cur !== undefined && cur !== merged[write - 1]) {
+          merged[write++] = cur;
+        }
+      }
+      merged.length = write;
+      slots = merged;
+    }
+  }
+
   if (slots.length === 0) return EMPTY_SPRAY_COATERS;
   const out = new Array<SprayCoater>(slots.length);
   for (let i = 0; i < slots.length; i += 1) {
-    out[i] = getBuildingHandleBySlot(viewBinding, slots[i]!) as SprayCoater;
+    const sSlot = slots[i];
+    if (sSlot !== undefined) {
+      out[i] = getBuildingHandleBySlot(viewBinding, sSlot) as SprayCoater;
+    }
   }
   return Object.freeze(out);
 }

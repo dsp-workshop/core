@@ -765,6 +765,19 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       ) {
         throw invalidBytes(`Invalid tank flags at slot ${slot}.`);
       }
+    } else if (kindCode === KIND_CODE.RayReceiver) {
+      if ((bFlags & ~BUILDING_FLAGS.RAY_RECEIVER_PHOTON) !== 0) {
+        throw invalidBytes(`Invalid ray receiver flags at slot ${slot}.`);
+      }
+    } else if (kindCode === KIND_CODE.EnergyExchanger) {
+      const validMask = BUILDING_FLAGS.EXCHANGER_CHARGE | BUILDING_FLAGS.EXCHANGER_DISCHARGE;
+      if ((bFlags & ~validMask) !== 0 || (bFlags & validMask) === validMask) {
+        throw invalidBytes(`Invalid energy exchanger flags at slot ${slot}.`);
+      }
+    } else if (kindCode === KIND_CODE.ArtificialStar) {
+      if ((bFlags & ~BUILDING_FLAGS.SANDBOX_BOOST) !== 0) {
+        throw invalidBytes(`Invalid artificial star flags at slot ${slot}.`);
+      }
     } else if (bFlags !== 0) {
       throw invalidBytes(`Unexpected flags ${bFlags} at slot ${slot}.`);
     }

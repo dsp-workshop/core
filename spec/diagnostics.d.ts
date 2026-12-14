@@ -30,6 +30,12 @@ export declare const DiagnosticCode: {
   readonly SORTER_BELT_TOO_FAR: "SORTER_BELT_TOO_FAR";
   /** Logistics station lies closer than the minimum native spacing (`15 m` PLS–PLS, `29 m` involving ILS). */
   readonly STATION_TOO_CLOSE: "STATION_TOO_CLOSE";
+  /** Two non-accumulator power nodes lie closer than the minimum native spacing (`3.5 m`). */
+  readonly POWER_TOO_CLOSE: "POWER_TOO_CLOSE";
+  /** Two wind turbines lie closer than the minimum native spacing (`10.5 m`). */
+  readonly WIND_TOO_CLOSE: "WIND_TOO_CLOSE";
+  /** Two geothermal power stations lie closer than the minimum native spacing (`12 m`). */
+  readonly GEOTHERMAL_TOO_CLOSE: "GEOTHERMAL_TOO_CLOSE";
 };
 
 /** Discriminated string literal union of all {@link DiagnosticCode} values. */

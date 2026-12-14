@@ -1,4 +1,20 @@
 import {
+  resolveAttachedSprayCoaters,
+  resolveAttachedTrafficMonitors,
+  resolveCargoBelt,
+  resolveMonitoredBelt,
+  resolveProliferatorBelt,
+} from "./analysis/addons.js";
+import { resolveBeltPath, resolveMainInputBelt } from "./analysis/belt-path.js";
+import {
+  resolveConnectedPowerNodes,
+  resolvePoweredBuildings,
+  resolvePowerPlug,
+  resolvePowerSuppliers,
+  resolvePowerTerminal,
+} from "./analysis/power.js";
+import { resolveSorterSpeed } from "./analysis/sorter.js";
+import {
   type BlueprintExportOptions,
   blueprintToFactoryStore,
   factoryStoreToBlueprint,
@@ -32,10 +48,12 @@ import {
   readMonitorSoundFalloff,
   readMonitorSoundLengthSeconds,
   readMonitorTargetItemsPerMinute,
+  setArtificialStarSandboxBoost,
   setConveyorBeltItemId,
   setConveyorBeltSignal,
   setDepotBannedCount,
   setDepotCellFilter,
+  setEnergyExchangerMode,
   setFacilityForceAcceleration,
   setFacilityRecipeId,
   setLabResearchMode,
@@ -58,6 +76,7 @@ import {
   setMonitorWarningIconId,
   setMonitorWarningTrigger,
   setProductionItemId,
+  setRayReceiverMode,
   setSorterFilterId,
   setSorterItemId,
   setStationDroneAutoReplenish,
@@ -88,9 +107,11 @@ import type {
   BuildingInitOptions,
   CanStack,
   ConveyorBelt,
+  ConveyorBeltPath,
   ConveyorBeltSignal,
   DepotMkI,
   DepotMkII,
+  EnergyExchangerMode,
   Factory,
   FactoryDraft,
   FactoryView,
@@ -100,15 +121,23 @@ import type {
   Lab,
   MergeOptions,
   Port,
+  PowerConsumer,
+  PowerNode,
+  PowerSupplier,
+  RayReceiverMode,
   Slot,
   Sorter,
   SorterEndpoint,
+  SorterSpeed,
   Splitter,
   SplitterLayout,
+  SprayCoater,
+  SprayCoaterBeltRole,
   StationStore,
   StationStoreDraft,
   StationStoreSandboxMode,
   StorageTank,
+  TrafficMonitor,
   TrafficMonitorComparison,
   TrafficMonitorSandboxMode,
   TrafficMonitorSoundFalloff,
@@ -127,6 +156,7 @@ import {
   createFactoryStore,
   type FactoryStore,
   getPortPoolForKind,
+  getSlotPoolForKind,
   KIND_CODE,
   PORT_DIR,
   requireSlot,
@@ -675,12 +705,8 @@ function readSlotSorter(thisArg: unknown, expectedDir: number): Sorter | undefin
   const sIdx = store.sparseIndex[slot] ?? -1;
   if (sIdx < 0) return undefined;
   const kindCode = store.kind[slot] ?? 0;
-  const pool =
-    kindCode === KIND_CODE.Lab
-      ? store.labPool
-      : kindCode === KIND_CODE.DepotMkI || kindCode === KIND_CODE.DepotMkII
-        ? store.depotPool
-        : store.productionPool;
+  const pool = getSlotPoolForKind(store, kindCode);
+  if (pool === null) return undefined;
   const off = sIdx * 12 + SlotHandle.indexOf(s);
   if (pool.slotDirs[off] !== expectedDir) return undefined;
   const sorterSlot = pool.slotSorterSlots[off] ?? -1;
@@ -993,9 +1019,22 @@ class LabReadHandle extends UprightBuildingHandle {}
 class LabDraftHandle extends LabReadHandle {}
 
 class PowerNodeReadHandle extends UprightBuildingHandle {}
-class TeslaTowerReadHandle extends PowerNodeReadHandle {}
-class WirelessPowerTowerReadHandle extends PowerNodeReadHandle {}
-class SatelliteSubstationReadHandle extends PowerNodeReadHandle {}
+class PowerSupplierReadHandle extends PowerNodeReadHandle {}
+class TeslaTowerReadHandle extends PowerSupplierReadHandle {}
+class WirelessPowerTowerReadHandle extends PowerSupplierReadHandle {}
+class SatelliteSubstationReadHandle extends PowerSupplierReadHandle {}
+class WindTurbineReadHandle extends PowerSupplierReadHandle {}
+class ThermalPowerPlantReadHandle extends PowerSupplierReadHandle {}
+class SolarPanelReadHandle extends PowerNodeReadHandle {}
+class AccumulatorReadHandle extends PowerNodeReadHandle {}
+class RayReceiverReadHandle extends PowerSupplierReadHandle {}
+class RayReceiverDraftHandle extends RayReceiverReadHandle {}
+class EnergyExchangerReadHandle extends PowerSupplierReadHandle {}
+class EnergyExchangerDraftHandle extends EnergyExchangerReadHandle {}
+class ArtificialStarReadHandle extends PowerSupplierReadHandle {}
+class ArtificialStarDraftHandle extends ArtificialStarReadHandle {}
+class MiniFusionPowerPlantReadHandle extends PowerSupplierReadHandle {}
+class GeothermalPowerStationReadHandle extends PowerNodeReadHandle {}
 
 class DepotReadHandle extends UprightBuildingHandle {}
 class DepotMkIReadHandle extends DepotReadHandle {}
@@ -1189,6 +1228,30 @@ Object.defineProperties(ConveyorBeltReadHandle.prototype, {
       return mapBeltAuxSlots<Sorter>(this, (aux) => aux.outputSorterSlots);
     },
   },
+  resolvePath: {
+    enumerable: true,
+    value(this: unknown): ConveyorBeltPath {
+      return resolveBeltPath(this as ConveyorBelt);
+    },
+  },
+  resolveMainInputBelt: {
+    enumerable: true,
+    value(this: unknown): ConveyorBelt | undefined {
+      return resolveMainInputBelt(this as ConveyorBelt);
+    },
+  },
+  resolveAttachedTrafficMonitors: {
+    enumerable: true,
+    value(this: unknown): readonly TrafficMonitor[] {
+      return resolveAttachedTrafficMonitors(this as ConveyorBelt);
+    },
+  },
+  resolveAttachedSprayCoaters: {
+    enumerable: true,
+    value(this: unknown, role?: SprayCoaterBeltRole): readonly SprayCoater[] {
+      return resolveAttachedSprayCoaters(this as ConveyorBelt, role);
+    },
+  },
 });
 
 Object.defineProperties(ConveyorBeltDraftHandle.prototype, {
@@ -1243,6 +1306,12 @@ Object.defineProperties(SorterReadHandle.prototype, {
       const slot = BaseBuildingHandle.requireLiveSlot(h);
       const f = store.filterId[slot] ?? 0;
       return f === 0 ? undefined : (f as ItemId);
+    },
+  },
+  resolveSpeed: {
+    enumerable: true,
+    value(this: unknown): SorterSpeed {
+      return resolveSorterSpeed(this as Sorter);
     },
   },
 });
@@ -1473,7 +1542,28 @@ function buildTrafficMonitorDescriptors(isDraft: boolean): PropertyDescriptorMap
 }
 
 Object.defineProperties(TrafficMonitorReadHandle.prototype, buildTrafficMonitorDescriptors(false));
+Object.defineProperty(TrafficMonitorReadHandle.prototype, "resolveMonitoredBelt", {
+  enumerable: true,
+  value(this: unknown): ConveyorBelt | undefined {
+    return resolveMonitoredBelt(this as TrafficMonitor);
+  },
+});
 Object.defineProperties(TrafficMonitorDraftHandle.prototype, buildTrafficMonitorDescriptors(true));
+
+Object.defineProperties(SprayCoaterReadHandle.prototype, {
+  resolveCargoBelt: {
+    enumerable: true,
+    value(this: unknown): ConveyorBelt | undefined {
+      return resolveCargoBelt(this as SprayCoater);
+    },
+  },
+  resolveProliferatorBelt: {
+    enumerable: true,
+    value(this: unknown): ConveyorBelt | undefined {
+      return resolveProliferatorBelt(this as SprayCoater);
+    },
+  },
+});
 
 Object.defineProperty(FractionatorReadHandle.prototype, "ports", {
   enumerable: true,
@@ -2467,6 +2557,176 @@ Object.defineProperties(InterstellarLogisticsStationDraftHandle.prototype, {
   },
 });
 
+function applyPowerConsumerMethods(proto: object): void {
+  Object.defineProperties(proto, {
+    resolvePowerSuppliers: {
+      enumerable: true,
+      value(this: unknown): readonly PowerSupplier[] {
+        return resolvePowerSuppliers(this as PowerConsumer);
+      },
+    },
+    resolvePowerPlug: {
+      enumerable: true,
+      value(this: unknown): Vector3 {
+        return resolvePowerPlug(this as PowerConsumer);
+      },
+    },
+  });
+}
+
+for (const consumerProto of [
+  SorterReadHandle.prototype,
+  TrafficMonitorReadHandle.prototype,
+  SprayCoaterReadHandle.prototype,
+  FractionatorReadHandle.prototype,
+  ProductionReadHandle.prototype,
+  LabReadHandle.prototype,
+  LogisticsStationReadHandle.prototype,
+]) {
+  applyPowerConsumerMethods(consumerProto);
+}
+
+Object.defineProperties(PowerNodeReadHandle.prototype, {
+  resolveConnectedPowerNodes: {
+    enumerable: true,
+    value(this: unknown): readonly PowerNode[] {
+      return resolveConnectedPowerNodes(this as PowerNode);
+    },
+  },
+  resolvePowerTerminal: {
+    enumerable: true,
+    value(this: unknown): Vector3 {
+      return resolvePowerTerminal(this as PowerNode);
+    },
+  },
+});
+
+Object.defineProperty(PowerSupplierReadHandle.prototype, "resolvePoweredBuildings", {
+  enumerable: true,
+  value(this: unknown): readonly PowerConsumer[] {
+    return resolvePoweredBuildings(this as PowerSupplier);
+  },
+});
+
+for (const [slotProto, slotCount] of [
+  [ThermalPowerPlantReadHandle.prototype, 5],
+  [ArtificialStarReadHandle.prototype, 4],
+  [MiniFusionPowerPlantReadHandle.prototype, 5],
+] as const) {
+  Object.defineProperty(slotProto, "slots", {
+    enumerable: true,
+    get(this: unknown): readonly Slot[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getSlotArray(resolveEndpointOwner(h), slotCount);
+    },
+  });
+}
+
+function readRayReceiverMode(thisArg: unknown): RayReceiverMode {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags = store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+  return (flags & BUILDING_FLAGS.RAY_RECEIVER_PHOTON) !== 0
+    ? (1 as RayReceiverMode)
+    : (0 as RayReceiverMode);
+}
+
+Object.defineProperties(RayReceiverReadHandle.prototype, {
+  ports: {
+    enumerable: true,
+    get(this: unknown): readonly Port[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getPortArray(resolveEndpointOwner(h), 2);
+    },
+  },
+  mode: {
+    enumerable: true,
+    get(this: unknown): RayReceiverMode {
+      return readRayReceiverMode(this);
+    },
+  },
+});
+
+Object.defineProperty(RayReceiverDraftHandle.prototype, "mode", {
+  enumerable: true,
+  get(this: unknown): RayReceiverMode {
+    return readRayReceiverMode(this);
+  },
+  set(this: unknown, v: RayReceiverMode) {
+    const h = BaseBuildingHandle.require(this);
+    setRayReceiverMode(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+  },
+});
+
+function readEnergyExchangerMode(thisArg: unknown): EnergyExchangerMode {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags = store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+  if ((flags & BUILDING_FLAGS.EXCHANGER_CHARGE) !== 0) return 1 as EnergyExchangerMode;
+  if ((flags & BUILDING_FLAGS.EXCHANGER_DISCHARGE) !== 0) return -1 as EnergyExchangerMode;
+  return 0 as EnergyExchangerMode;
+}
+
+Object.defineProperties(EnergyExchangerReadHandle.prototype, {
+  ports: {
+    enumerable: true,
+    get(this: unknown): readonly Port[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getPortArray(resolveEndpointOwner(h), 4);
+    },
+  },
+  mode: {
+    enumerable: true,
+    get(this: unknown): EnergyExchangerMode {
+      return readEnergyExchangerMode(this);
+    },
+  },
+});
+
+Object.defineProperty(EnergyExchangerDraftHandle.prototype, "mode", {
+  enumerable: true,
+  get(this: unknown): EnergyExchangerMode {
+    return readEnergyExchangerMode(this);
+  },
+  set(this: unknown, v: EnergyExchangerMode) {
+    const h = BaseBuildingHandle.require(this);
+    setEnergyExchangerMode(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+  },
+});
+
+function readArtificialStarSandboxBoost(thisArg: unknown): boolean {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  return (
+    ((store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0) & BUILDING_FLAGS.SANDBOX_BOOST) !== 0
+  );
+}
+
+Object.defineProperty(ArtificialStarReadHandle.prototype, "sandboxBoost", {
+  enumerable: true,
+  get(this: unknown): boolean {
+    return readArtificialStarSandboxBoost(this);
+  },
+});
+
+Object.defineProperty(ArtificialStarDraftHandle.prototype, "sandboxBoost", {
+  enumerable: true,
+  get(this: unknown): boolean {
+    return readArtificialStarSandboxBoost(this);
+  },
+  set(this: unknown, v: boolean) {
+    const h = BaseBuildingHandle.require(this);
+    setArtificialStarSandboxBoost(
+      BaseBuildingHandle.requireSession(h),
+      BaseBuildingHandle.idOf(h),
+      v,
+    );
+  },
+});
+
 type BuildingHandleCtor = new (
   viewBinding: FactoryViewBinding,
   id: number,
@@ -2491,6 +2751,15 @@ const READ_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.fr
   [BuildingKind.TeslaTower]: TeslaTowerReadHandle,
   [BuildingKind.WirelessPowerTower]: WirelessPowerTowerReadHandle,
   [BuildingKind.SatelliteSubstation]: SatelliteSubstationReadHandle,
+  [BuildingKind.WindTurbine]: WindTurbineReadHandle,
+  [BuildingKind.ThermalPowerPlant]: ThermalPowerPlantReadHandle,
+  [BuildingKind.SolarPanel]: SolarPanelReadHandle,
+  [BuildingKind.Accumulator]: AccumulatorReadHandle,
+  [BuildingKind.RayReceiver]: RayReceiverReadHandle,
+  [BuildingKind.EnergyExchanger]: EnergyExchangerReadHandle,
+  [BuildingKind.ArtificialStar]: ArtificialStarReadHandle,
+  [BuildingKind.MiniFusionPowerPlant]: MiniFusionPowerPlantReadHandle,
+  [BuildingKind.GeothermalPowerStation]: GeothermalPowerStationReadHandle,
   [BuildingKind.DepotMkI]: DepotMkIReadHandle,
   [BuildingKind.DepotMkII]: DepotMkIIReadHandle,
   [BuildingKind.StorageTank]: StorageTankReadHandle,
@@ -2514,6 +2783,15 @@ const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.f
   [BuildingKind.TeslaTower]: TeslaTowerReadHandle,
   [BuildingKind.WirelessPowerTower]: WirelessPowerTowerReadHandle,
   [BuildingKind.SatelliteSubstation]: SatelliteSubstationReadHandle,
+  [BuildingKind.WindTurbine]: WindTurbineReadHandle,
+  [BuildingKind.ThermalPowerPlant]: ThermalPowerPlantReadHandle,
+  [BuildingKind.SolarPanel]: SolarPanelReadHandle,
+  [BuildingKind.Accumulator]: AccumulatorReadHandle,
+  [BuildingKind.RayReceiver]: RayReceiverDraftHandle,
+  [BuildingKind.EnergyExchanger]: EnergyExchangerDraftHandle,
+  [BuildingKind.ArtificialStar]: ArtificialStarDraftHandle,
+  [BuildingKind.MiniFusionPowerPlant]: MiniFusionPowerPlantReadHandle,
+  [BuildingKind.GeothermalPowerStation]: GeothermalPowerStationReadHandle,
   [BuildingKind.DepotMkI]: DepotMkIDraftHandle,
   [BuildingKind.DepotMkII]: DepotMkIIDraftHandle,
   [BuildingKind.StorageTank]: StorageTankDraftHandle,
@@ -2526,6 +2804,7 @@ for (const proto of [
   UprightBuildingHandle.prototype,
   ProductionReadHandle.prototype,
   PowerNodeReadHandle.prototype,
+  PowerSupplierReadHandle.prototype,
   DepotReadHandle.prototype,
   LogisticsStationReadHandle.prototype,
   ...Object.values(READ_CTORS).map((c) => c.prototype),

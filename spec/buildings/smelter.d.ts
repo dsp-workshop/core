@@ -2,6 +2,7 @@ import type { SmelterItemId } from "../catalog/items.js";
 import type { SmelterRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
+  CanConsumePower,
   CanProduce,
   CanProduceDraft,
   HasSlots,
@@ -16,7 +17,7 @@ export interface SmelterInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only smelter with 12 fixed sorter slots supporting in-place tier upgrades. */
-export interface Smelter extends UprightBuilding, HasSlots, CanProduce {
+export interface Smelter extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   /** Fixed building kind tag (`"Smelter"`). */
   readonly kind: typeof BuildingKind.Smelter;
   /** Active smelter tier. */

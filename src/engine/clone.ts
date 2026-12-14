@@ -283,6 +283,7 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
   };
 
   if (source.tankPool.count > 0) dst.tankPool = copyPortPool(source.tankPool);
+  if (source.port4Pool.count > 0) dst.port4Pool = copyPortPool(source.port4Pool);
   if (source.fractionatorPool.count > 0)
     dst.fractionatorPool = copyPortPool(source.fractionatorPool);
 

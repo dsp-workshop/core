@@ -1,6 +1,14 @@
 import type { BuildingItemId, ItemId } from "../catalog/items.js";
 import type { RecipeId } from "../catalog/recipes.js";
+import type { FactoryError } from "../error.js";
+import type { FactoryView } from "../factory.js";
 import type { Vector3 } from "../geometry.js";
+import type { Accumulator, AccumulatorInitOptions } from "./accumulator.js";
+import type {
+  ArtificialStar,
+  ArtificialStarDraft,
+  ArtificialStarInitOptions,
+} from "./artificial-star.js";
 import type {
   AssemblingMachine,
   AssemblingMachineDraft,
@@ -14,13 +22,26 @@ import type {
 import type { ConveyorBelt, ConveyorBeltDraft, ConveyorBeltInitOptions } from "./conveyor-belt.js";
 import type { DepotMkI, DepotMkIDraft, DepotMkIInitOptions } from "./depot-mk-i.js";
 import type { DepotMkII, DepotMkIIDraft, DepotMkIIInitOptions } from "./depot-mk-ii.js";
+import type {
+  EnergyExchanger,
+  EnergyExchangerDraft,
+  EnergyExchangerInitOptions,
+} from "./energy-exchanger.js";
 import type { Fractionator, FractionatorInitOptions } from "./fractionator.js";
+import type {
+  GeothermalPowerStation,
+  GeothermalPowerStationInitOptions,
+} from "./geothermal-power-station.js";
 import type {
   InterstellarLogisticsStation,
   InterstellarLogisticsStationDraft,
   InterstellarLogisticsStationInitOptions,
 } from "./interstellar-logistics-station.js";
 import type { Lab, LabDraft, LabInitOptions } from "./lab.js";
+import type {
+  MiniFusionPowerPlant,
+  MiniFusionPowerPlantInitOptions,
+} from "./mini-fusion-power-plant.js";
 import type {
   MiniatureParticleCollider,
   MiniatureParticleColliderDraft,
@@ -32,21 +53,25 @@ import type {
   PlanetaryLogisticsStationDraft,
   PlanetaryLogisticsStationInitOptions,
 } from "./planetary-logistics-station.js";
+import type { RayReceiver, RayReceiverDraft, RayReceiverInitOptions } from "./ray-receiver.js";
 import type {
   SatelliteSubstation,
   SatelliteSubstationInitOptions,
 } from "./satellite-substation.js";
 import type { Smelter, SmelterDraft, SmelterInitOptions } from "./smelter.js";
+import type { SolarPanel, SolarPanelInitOptions } from "./solar-panel.js";
 import type { Sorter, SorterDraft, SorterInitOptions } from "./sorter.js";
 import type { Splitter, SplitterDraft, SplitterInitOptions } from "./splitter.js";
 import type { SprayCoater, SprayCoaterInitOptions } from "./spray-coater.js";
 import type { StorageTank, StorageTankDraft, StorageTankInitOptions } from "./storage-tank.js";
 import type { TeslaTower, TeslaTowerInitOptions } from "./tesla-tower.js";
+import type { ThermalPowerPlant, ThermalPowerPlantInitOptions } from "./thermal-power-plant.js";
 import type {
   TrafficMonitor,
   TrafficMonitorDraft,
   TrafficMonitorInitOptions,
 } from "./traffic-monitor.js";
+import type { WindTurbine, WindTurbineInitOptions } from "./wind-turbine.js";
 import type { WirelessPowerTower, WirelessPowerTowerInitOptions } from "./wireless-power-tower.js";
 
 /** Supported building kind identifiers (single source of truth for {@link Building.kind}). */
@@ -66,6 +91,15 @@ export declare const BuildingKind: {
   readonly TeslaTower: "TeslaTower";
   readonly WirelessPowerTower: "WirelessPowerTower";
   readonly SatelliteSubstation: "SatelliteSubstation";
+  readonly WindTurbine: "WindTurbine";
+  readonly ThermalPowerPlant: "ThermalPowerPlant";
+  readonly SolarPanel: "SolarPanel";
+  readonly Accumulator: "Accumulator";
+  readonly RayReceiver: "RayReceiver";
+  readonly EnergyExchanger: "EnergyExchanger";
+  readonly ArtificialStar: "ArtificialStar";
+  readonly MiniFusionPowerPlant: "MiniFusionPowerPlant";
+  readonly GeothermalPowerStation: "GeothermalPowerStation";
   readonly DepotMkI: "DepotMkI";
   readonly DepotMkII: "DepotMkII";
   readonly StorageTank: "StorageTank";
@@ -381,13 +415,71 @@ export interface CanInterstellarTransportDraft extends CanInterstellarTransport 
   vesselAutoReplenish: boolean;
 }
 
-/** Discriminated union of all power-transmitting and power-supplying node buildings. */
-export type PowerNode = TeslaTower | WirelessPowerTower | SatelliteSubstation;
+/** Capability for power-grid node buildings participating in automatic transmission links. */
+export interface CanConnectPower {
+  /**
+   * Resolves all power nodes directly linked to this node by transmission lines using native DSP
+   * power connection radii within its owning factory or {@link FactoryView}.
+   *
+   * @returns Directly connected {@link PowerNode} handles in dense slot order.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
+   */
+  resolveConnectedPowerNodes(): readonly PowerNode[];
+  /**
+   * Resolves this node's 3D transmission-line terminal point in factory grid coordinates
+   * (native `powerPoint` transformed by building pose).
+   *
+   * @returns Transmission-line terminal coordinate in factory grid units.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
+   */
+  resolvePowerTerminal(): Vector3;
+}
 
-/** Discriminated union of all ground logistics station buildings. */
-export type LogisticsStation = PlanetaryLogisticsStation | InterstellarLogisticsStation;
+/**
+ * Capability for power-grid nodes with a non-zero power supply coverage area
+ * (local area supply to nearby consumers, independent of whether the building generates power).
+ */
+export interface CanSupplyPower extends CanConnectPower {
+  /**
+   * Resolves all power-consuming buildings covered by this node's supply radius within its owning
+   * factory or {@link FactoryView}.
+   *
+   * @returns Covered {@link PowerConsumer} handles in dense slot order.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
+   */
+  resolvePoweredBuildings(): readonly PowerConsumer[];
+}
 
-/** Discriminated union of all 20 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Capability for power-consuming buildings receiving automatic supply from covering power nodes. */
+export interface CanConsumePower {
+  /**
+   * Resolves all power-supplying nodes whose local supply coverage area includes this building
+   * within its owning factory or {@link FactoryView} (not upstream grid-wide generators).
+   *
+   * @returns Covering {@link PowerSupplier} handles in dense slot order (empty when unpowered).
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
+   */
+  resolvePowerSuppliers(): readonly PowerSupplier[];
+  /**
+   * Resolves this consumer's effective power reception plug point in factory grid coordinates
+   * (base layer position for stacked labs, input endpoint for sorters, or building placement).
+   *
+   * @returns Power plug coordinate in factory grid units.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
+   */
+  resolvePowerPlug(): Vector3;
+}
+
+/** Discriminated union of all power-grid node buildings participating in transmission links. */
+export type PowerNode = Extract<AnyBuilding, CanConnectPower>;
+
+/** Discriminated union of all power-grid nodes with a non-zero power supply coverage radius. */
+export type PowerSupplier = Extract<AnyBuilding, CanSupplyPower>;
+
+/** Discriminated union of all power-consuming buildings covered by power supply radii. */
+export type PowerConsumer = Extract<AnyBuilding, CanConsumePower>;
+
+/** Discriminated union of all 29 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -404,6 +496,15 @@ export type AnyBuilding =
   | TeslaTower
   | WirelessPowerTower
   | SatelliteSubstation
+  | WindTurbine
+  | ThermalPowerPlant
+  | SolarPanel
+  | Accumulator
+  | RayReceiver
+  | EnergyExchanger
+  | ArtificialStar
+  | MiniFusionPowerPlant
+  | GeothermalPowerStation
   | DepotMkI
   | DepotMkII
   | StorageTank
@@ -411,7 +512,7 @@ export type AnyBuilding =
   | InterstellarLogisticsStation;
 
 /**
- * Discriminated union of all 20 concrete building handles returned inside {@link FactoryDraft},
+ * Discriminated union of all 29 concrete building handles returned inside {@link FactoryDraft},
  * exposing mutable `*Draft` interfaces for buildings with configurable properties and read-only
  * interfaces for buildings without mutable per-building configuration.
  */
@@ -431,13 +532,22 @@ export type AnyBuildingDraft =
   | TeslaTower
   | WirelessPowerTower
   | SatelliteSubstation
+  | WindTurbine
+  | ThermalPowerPlant
+  | SolarPanel
+  | Accumulator
+  | RayReceiverDraft
+  | EnergyExchangerDraft
+  | ArtificialStarDraft
+  | MiniFusionPowerPlant
+  | GeothermalPowerStation
   | DepotMkIDraft
   | DepotMkIIDraft
   | StorageTankDraft
   | PlanetaryLogisticsStationDraft
   | InterstellarLogisticsStationDraft;
 
-/** Discriminated union of all 20 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 29 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -454,6 +564,15 @@ export type BuildingInitOptions =
   | TeslaTowerInitOptions
   | WirelessPowerTowerInitOptions
   | SatelliteSubstationInitOptions
+  | WindTurbineInitOptions
+  | ThermalPowerPlantInitOptions
+  | SolarPanelInitOptions
+  | AccumulatorInitOptions
+  | RayReceiverInitOptions
+  | EnergyExchangerInitOptions
+  | ArtificialStarInitOptions
+  | MiniFusionPowerPlantInitOptions
+  | GeothermalPowerStationInitOptions
   | DepotMkIInitOptions
   | DepotMkIIInitOptions
   | StorageTankInitOptions

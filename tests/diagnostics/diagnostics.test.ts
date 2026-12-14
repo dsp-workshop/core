@@ -382,7 +382,10 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     editFactory(factory, (d) => {
       tesla2Id = d.add({ itemId: ItemId.TeslaTower, position: { x: 0.2, y: 0, z: 0 } }).id;
     });
-    expect(diagnoseFactory(factory).map((d) => d.code)).toEqual([DiagnosticCode.COLLIDE]);
+    expect(diagnoseFactory(factory).map((d) => d.code)).toEqual([
+      DiagnosticCode.COLLIDE,
+      DiagnosticCode.POWER_TOO_CLOSE,
+    ]);
 
     // Undo removes colliding tower -> BVH updates cleanly
     expect(history.undo()).toBe(true);
@@ -391,12 +394,13 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     // Redo restores colliding tower -> BVH detects collision again
     expect(history.redo()).toBe(true);
     const afterRedo = diagnoseFactory(factory);
-    expect(afterRedo).toHaveLength(1);
+    expect(afterRedo).toHaveLength(2);
     expect(afterRedo[0]?.code).toBe(DiagnosticCode.COLLIDE);
     expect(afterRedo[0]?.refs.map((r) => r.buildingId).sort((a, b) => a - b)).toEqual([
       tesla1Id,
       tesla2Id,
     ]);
+    expect(afterRedo[1]?.code).toBe(DiagnosticCode.POWER_TOO_CLOSE);
 
     history.dispose();
   });

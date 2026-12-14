@@ -1,14 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { decodeBlueprint } from "@dspws/blueprint";
-import {
-  BuildingKind,
-  blueprintToFactory,
-  diagnoseFactory,
-  resolveCargoBelt,
-  resolveProliferatorBelt,
-  resolveTargetBelt,
-} from "@dspws/core";
+import { BuildingKind, blueprintToFactory, diagnoseFactory } from "@dspws/core";
 import { describe, expect, it } from "vitest";
 import { type ObbBox, obbIntersectsObb } from "../../src/diagnostics/narrow-phase.js";
 
@@ -41,9 +34,6 @@ interface FixtureManifest {
 }
 
 const NON_V1_FIXTURE_IDS = new Set([
-  "power/power-chain-tesla",
-  "power/power-chain-wireless",
-  "power/power-chain-satellite",
   "logistics-storage/storage-mkii-filtered-stack",
   "basic/native-sample",
 ]);
@@ -105,12 +95,12 @@ describe("diagnostics calibration parity", () => {
       const coater = factory.buildings.find((b) => b.kind === BuildingKind.SprayCoater);
       let isLinked = false;
       if (monitor !== undefined && monitor.kind === BuildingKind.TrafficMonitor) {
-        isLinked = resolveTargetBelt(monitor) !== undefined;
+        isLinked = monitor.resolveMonitoredBelt() !== undefined;
       } else if (coater !== undefined && coater.kind === BuildingKind.SprayCoater) {
         isLinked =
           c.role === 0
-            ? resolveCargoBelt(coater) !== undefined
-            : resolveProliferatorBelt(coater) !== undefined;
+            ? coater.resolveCargoBelt() !== undefined
+            : coater.resolveProliferatorBelt() !== undefined;
       }
       if (c.accepted) {
         expect(isLinked, `${c.id} linked=${c.linked}`).toBe(c.linked);
@@ -118,7 +108,7 @@ describe("diagnostics calibration parity", () => {
     }
   });
 
-  it("produces zero false-positive diagnostics across all 93 valid real-game blueprints and expected edge diagnostics for the 3 negative fixtures", () => {
+  it("produces zero false-positive diagnostics across all 93 valid real-game blueprints and expected edge diagnostics for the 6 elevated/negative fixtures", () => {
     const researchRoot = path.resolve(import.meta.dirname, "..", "..", "..", "research");
     const manifestPath = path.join(researchRoot, "fixtures", "blueprints", "manifest.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as FixtureManifest;
@@ -131,6 +121,18 @@ describe("diagnostics calibration parity", () => {
       const bpText = fs.readFileSync(path.join(researchRoot, sample.path), "utf8").trim();
       const factory = blueprintToFactory(decodeBlueprint(bpText));
       const diags = diagnoseFactory(factory);
+      if (
+        sample.id === "power/power-chain-tesla" ||
+        sample.id === "power/power-chain-wireless" ||
+        sample.id === "power/power-chain-satellite"
+      ) {
+        expect(diags).toEqual([
+          { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 3 }] },
+          { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 4 }] },
+          { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 5 }] },
+        ]);
+        continue;
+      }
       if (sample.id === "power/detached-lab") {
         expect(diags).toEqual([
           { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 2 }] },
@@ -159,7 +161,7 @@ describe("diagnostics calibration parity", () => {
       }
     }
 
-    expect(checked).toBe(96);
+    expect(checked).toBe(99);
     expect(validFailures, JSON.stringify(validFailures, null, 2)).toEqual([]);
   });
 });

@@ -2,6 +2,7 @@ import type { AssemblingMachineItemId } from "../catalog/items.js";
 import type { AssemblingMachineRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
+  CanConsumePower,
   CanProduce,
   CanProduceDraft,
   HasSlots,
@@ -16,7 +17,7 @@ export interface AssemblingMachineInitOptions extends UprightBuildingInitOptions
 }
 
 /** Read-only assembling machine with 12 fixed sorter slots supporting in-place tier upgrades. */
-export interface AssemblingMachine extends UprightBuilding, HasSlots, CanProduce {
+export interface AssemblingMachine extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   /** Fixed building kind tag (`"AssemblingMachine"`). */
   readonly kind: typeof BuildingKind.AssemblingMachine;
   /** Active assembling machine tier. */

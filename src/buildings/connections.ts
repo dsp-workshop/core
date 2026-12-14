@@ -7,6 +7,7 @@ import {
   EDGE_KIND,
   type FactoryStore,
   getPortPoolForKind,
+  getSlotPoolForKind,
   isValidItemId,
   KIND_CODE,
   PORT_DIR,
@@ -81,20 +82,9 @@ function hasAvailableBeltSorterEndpoint(store: FactoryStore, beltSlot: number): 
   return (occupied & mask) !== mask;
 }
 
-function getPortStrideForKindCode(kindCode: number): number {
-  switch (kindCode) {
-    case KIND_CODE.Splitter:
-      return 4;
-    case KIND_CODE.StorageTank:
-      return 4;
-    case KIND_CODE.Fractionator:
-      return 3;
-    case KIND_CODE.PlanetaryLogisticsStation:
-    case KIND_CODE.InterstellarLogisticsStation:
-      return 12;
-    default:
-      return 0;
-  }
+function getPortCountForSlot(store: FactoryStore, slot: number): number {
+  const itemId = (store.itemId[slot] ?? 0) as BuildingItemId;
+  return BUILDING_SPECS[itemId]?.portPoses.length ?? 0;
 }
 
 function readPortState(
@@ -108,7 +98,8 @@ function readPortState(
     return { beltSlot: -1, dir: PORT_DIR.None, edgeId: -1 };
   }
   const pool = getPortPoolForKind(store, kindCode);
-  if (pool === null || !Number.isInteger(portIndex) || portIndex < 0 || portIndex >= pool.stride) {
+  const maxPorts = getPortCountForSlot(store, buildingSlot);
+  if (pool === null || !Number.isInteger(portIndex) || portIndex < 0 || portIndex >= maxPorts) {
     throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Port index ${portIndex} out of range.`);
   }
   const off = sIdx * pool.stride + portIndex;
@@ -129,18 +120,7 @@ function readSlotState(
   if (sIdx < 0) {
     return { sorterSlot: -1, dir: SLOT_DIR.None, edgeId: -1 };
   }
-  const pool =
-    kindCode === KIND_CODE.Lab
-      ? store.labPool
-      : kindCode === KIND_CODE.DepotMkI || kindCode === KIND_CODE.DepotMkII
-        ? store.depotPool
-        : kindCode === KIND_CODE.AssemblingMachine ||
-            kindCode === KIND_CODE.Smelter ||
-            kindCode === KIND_CODE.ChemicalPlant ||
-            kindCode === KIND_CODE.OilRefinery ||
-            kindCode === KIND_CODE.MiniatureParticleCollider
-          ? store.productionPool
-          : null;
+  const pool = getSlotPoolForKind(store, kindCode);
   const maxSlots =
     BUILDING_SPECS[(store.itemId[buildingSlot] ?? 0) as BuildingItemId].slotPoses.length;
   if (pool === null || !Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= maxSlots) {
@@ -229,7 +209,7 @@ export function connectBeltToPort(
     throw new FactoryError(FactoryErrorCode.INVALID_STATE, "A building cannot connect to itself.");
   }
 
-  const stride = getPortStrideForKindCode(store.kind[portSlot] ?? 0);
+  const stride = getPortCountForSlot(store, portSlot);
   if (stride === 0 || !Number.isInteger(portIndex) || portIndex < 0 || portIndex >= stride) {
     throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Port index ${portIndex} out of range.`);
   }
@@ -289,7 +269,7 @@ export function connectPortToBelt(
     throw new FactoryError(FactoryErrorCode.INVALID_STATE, "A building cannot connect to itself.");
   }
 
-  const stride = getPortStrideForKindCode(store.kind[portSlot] ?? 0);
+  const stride = getPortCountForSlot(store, portSlot);
   if (stride === 0 || !Number.isInteger(portIndex) || portIndex < 0 || portIndex >= stride) {
     throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Port index ${portIndex} out of range.`);
   }

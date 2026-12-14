@@ -1,5 +1,10 @@
 import type { ItemId } from "../catalog/items.js";
-import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "./building.js";
+import type {
+  BuildingKind,
+  CanSupplyPower,
+  UprightBuilding,
+  UprightBuildingInitOptions,
+} from "./building.js";
 
 /** Creation options for adding a {@link SatelliteSubstation} via {@link FactoryDraft.add}. */
 export interface SatelliteSubstationInitOptions extends UprightBuildingInitOptions {
@@ -8,7 +13,7 @@ export interface SatelliteSubstationInitOptions extends UprightBuildingInitOptio
 }
 
 /** Read-only satellite substation wide-area power distribution and charging node. */
-export interface SatelliteSubstation extends UprightBuilding {
+export interface SatelliteSubstation extends UprightBuilding, CanSupplyPower {
   /** Fixed building kind tag (`"SatelliteSubstation"`). */
   readonly kind: typeof BuildingKind.SatelliteSubstation;
   /** Fixed satellite substation item identifier. */

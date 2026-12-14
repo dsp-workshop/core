@@ -1,6 +1,7 @@
-import type { AnyBuilding, PowerNode } from "../contracts.js";
+import type { PowerConsumer, PowerNode, PowerSupplier } from "../contracts.js";
 import type { EditSession } from "../engine/edit-patch.js";
-import { BuildingKind, type FactoryStore, KIND_CODE, slotOf } from "../engine/factory-store.js";
+import { FactoryError, FactoryErrorCode } from "../engine/error.js";
+import { type FactoryStore, KIND_CODE, slotOf } from "../engine/factory-store.js";
 import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
 import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
 import {
@@ -13,19 +14,13 @@ import {
   yawQuaternion,
 } from "../math/vec3.js";
 
-const NODE_CELL_GRIDS = 43.0;
+const NODE_CELL_GRIDS = 49.0;
 const CONSUMER_CELL_GRIDS = 22.0;
 
 const POWER_AXIS_MIN = -0x800000;
 const POWER_AXIS_MAX = 0x7fffff;
 const POWER_AXIS_BIAS = 0x800000;
 const POWER_AXIS_STRIDE = 0x1000000;
-
-const POWER_NODE_KINDS: readonly BuildingKind[] = [
-  BuildingKind.TeslaTower,
-  BuildingKind.WirelessPowerTower,
-  BuildingKind.SatelliteSubstation,
-];
 
 type BucketKey = number | string;
 
@@ -51,7 +46,8 @@ interface PowerSpatialCache {
 
 const POWER_CACHE_MAP = new WeakMap<FactoryStore, PowerSpatialCache>();
 const EMPTY_NODES: readonly PowerNode[] = Object.freeze([]);
-const EMPTY_BUILDINGS: readonly AnyBuilding[] = Object.freeze([]);
+const EMPTY_SUPPLIERS: readonly PowerSupplier[] = Object.freeze([]);
+const EMPTY_CONSUMERS: readonly PowerConsumer[] = Object.freeze([]);
 
 function withinPlanarDistance(first: Vector3, second: Vector3, metres: number): boolean {
   const dx = first.x - second.x;
@@ -219,11 +215,11 @@ function ensureConsumerGrid(
  * Resolves all power nodes directly linked to `node` within its owning factory or {@link FactoryView}.
  */
 export function resolveConnectedPowerNodes(node: PowerNode): readonly PowerNode[] {
-  const { viewBinding, store, slot, id } = requireLiveHandleInfo(
-    node,
-    POWER_NODE_KINDS,
-    "power node",
-  );
+  const { viewBinding, store, slot, id } = requireLiveHandleInfo(node, undefined, "power node");
+  const spec = BUILDING_SPECS[(store.itemId[slot] ?? 0) as BuildingItemId];
+  if (spec === undefined || !spec.isPowerNode) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a power node.");
+  }
   const cache = getOrCreatePowerCache(store);
   const grid = ensureNodeGrid(store, cache);
   const pos: Vector3 = {
@@ -231,8 +227,7 @@ export function resolveConnectedPowerNodes(node: PowerNode): readonly PowerNode[
     y: store.posY[slot] ?? 0,
     z: store.posZ[slot] ?? 0,
   };
-  const nodeConnectDistance =
-    BUILDING_SPECS[(store.itemId[slot] ?? 0) as BuildingItemId].powerConnectDistance;
+  const nodeConnectDistance = spec.powerConnectDistance;
   const cx = Math.floor(pos.x / NODE_CELL_GRIDS);
   const cy = Math.floor(pos.y / NODE_CELL_GRIDS);
 
@@ -242,8 +237,8 @@ export function resolveConnectedPowerNodes(node: PowerNode): readonly PowerNode[
       const bucket = grid.get(packPowerCoords(cx + dx, cy + dy));
       if (bucket === undefined) continue;
       for (let i = 0; i < bucket.length; i += 1) {
-        const candidate = bucket[i]!;
-        if (candidate.id === id) continue;
+        const candidate = bucket[i];
+        if (candidate === undefined || candidate.id === id) continue;
         const limit = Math.max(nodeConnectDistance, candidate.connectDistance);
         if (withinPlanarDistance(pos, candidate.pos, limit)) {
           const cSlot = slotOf(store, candidate.id);
@@ -259,23 +254,53 @@ export function resolveConnectedPowerNodes(node: PowerNode): readonly PowerNode[
   if (matchedSlots.length > 1) matchedSlots.sort((a, b) => a - b);
   const out = new Array<PowerNode>(matchedSlots.length);
   for (let i = 0; i < matchedSlots.length; i += 1) {
-    out[i] = getBuildingHandleBySlot(viewBinding, matchedSlots[i]!) as PowerNode;
+    const mSlot = matchedSlots[i];
+    if (mSlot !== undefined) {
+      out[i] = getBuildingHandleBySlot(viewBinding, mSlot) as PowerNode;
+    }
   }
   return Object.freeze(out);
 }
 
 /**
+ * Resolves `node`'s 3D transmission-line terminal point in factory grid coordinates.
+ */
+export function resolvePowerTerminal(node: PowerNode): Vector3 {
+  const { store, slot } = requireLiveHandleInfo(node, undefined, "power node");
+  const spec = BUILDING_SPECS[(store.itemId[slot] ?? 0) as BuildingItemId];
+  if (spec === undefined || !spec.isPowerNode) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a power node.");
+  }
+  const pos: Vector3 = {
+    x: store.posX[slot] ?? 0,
+    y: store.posY[slot] ?? 0,
+    z: store.posZ[slot] ?? 0,
+  };
+  const worldOffset = toGrid(
+    transformVec3ByQuat(spec.powerPoint, yawQuaternion(store.yaw[slot] ?? 0)),
+  );
+  return Object.freeze(vec3Add(pos, worldOffset));
+}
+
+/**
  * Resolves all power-consuming buildings covered by `node`'s supply radius within its owning factory or {@link FactoryView}.
  */
-export function resolvePoweredBuildings(node: PowerNode): readonly AnyBuilding[] {
-  const { viewBinding, store, slot } = requireLiveHandleInfo(node, POWER_NODE_KINDS, "power node");
+export function resolvePoweredBuildings(node: PowerSupplier): readonly PowerConsumer[] {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(node, undefined, "power supplier");
+  const spec = BUILDING_SPECS[(store.itemId[slot] ?? 0) as BuildingItemId];
+  if (spec === undefined || !spec.isPowerNode) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a power supplier.");
+  }
+  const coverMetres = spec.powerCoverRadius;
+  if (coverMetres <= 0) {
+    return EMPTY_CONSUMERS;
+  }
   const cache = getOrCreatePowerCache(store);
   const pos: Vector3 = {
     x: store.posX[slot] ?? 0,
     y: store.posY[slot] ?? 0,
     z: store.posZ[slot] ?? 0,
   };
-  const coverMetres = BUILDING_SPECS[(store.itemId[slot] ?? 0) as BuildingItemId].powerCoverRadius;
   const radiusGrids = coverMetres / GRID_METRES;
 
   const matchedSlots: number[] = [];
@@ -290,8 +315,8 @@ export function resolvePoweredBuildings(node: PowerNode): readonly AnyBuilding[]
         const bucket = grid.get(packPowerCoords(gx, gy));
         if (bucket === undefined) continue;
         for (let i = 0; i < bucket.length; i += 1) {
-          const entry = bucket[i]!;
-          if (withinPlanarDistance(pos, entry.point, coverMetres)) {
+          const entry = bucket[i];
+          if (entry !== undefined && withinPlanarDistance(pos, entry.point, coverMetres)) {
             const cSlot = slotOf(store, entry.id);
             if (cSlot >= 0) matchedSlots.push(cSlot);
           }
@@ -308,26 +333,29 @@ export function resolvePoweredBuildings(node: PowerNode): readonly AnyBuilding[]
     }
   }
 
-  if (matchedSlots.length === 0) return EMPTY_BUILDINGS;
+  if (matchedSlots.length === 0) return EMPTY_CONSUMERS;
   if (matchedSlots.length > 1) matchedSlots.sort((a, b) => a - b);
-  const out = new Array<AnyBuilding>(matchedSlots.length);
+  const out = new Array<PowerConsumer>(matchedSlots.length);
   for (let i = 0; i < matchedSlots.length; i += 1) {
-    out[i] = getBuildingHandleBySlot(viewBinding, matchedSlots[i]!);
+    const mSlot = matchedSlots[i];
+    if (mSlot !== undefined) {
+      out[i] = getBuildingHandleBySlot(viewBinding, mSlot) as PowerConsumer;
+    }
   }
   return Object.freeze(out);
 }
 
 /**
- * Resolves all power nodes whose supply radius covers `building` within its owning factory or {@link FactoryView}.
+ * Resolves all power-supplying nodes whose local supply coverage area includes `building` within its owning factory or {@link FactoryView}.
  */
-export function resolvePowerNodes(building: AnyBuilding): readonly PowerNode[] {
-  const { viewBinding, store, slot } = requireLiveHandleInfo(building, undefined, "building");
+export function resolvePowerSuppliers(building: PowerConsumer): readonly PowerSupplier[] {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(building, undefined, "power consumer");
   const includesFn = viewBinding.isFiltered
     ? (s: number) => viewBinding.includesSlot(s)
     : undefined;
   const point = getConsumerPowerPoint(store, slot, includesFn);
   if (point === null) {
-    return EMPTY_NODES;
+    return EMPTY_SUPPLIERS;
   }
 
   const cache = getOrCreatePowerCache(store);
@@ -341,8 +369,12 @@ export function resolvePowerNodes(building: AnyBuilding): readonly PowerNode[] {
       const bucket = grid.get(packPowerCoords(cx + dx, cy + dy));
       if (bucket === undefined) continue;
       for (let i = 0; i < bucket.length; i += 1) {
-        const candidate = bucket[i]!;
-        if (withinPlanarDistance(candidate.pos, point, candidate.coverRadius)) {
+        const candidate = bucket[i];
+        if (
+          candidate !== undefined &&
+          candidate.coverRadius > 0 &&
+          withinPlanarDistance(candidate.pos, point, candidate.coverRadius)
+        ) {
           const nSlot = slotOf(store, candidate.id);
           if (nSlot >= 0 && viewBinding.includesSlot(nSlot)) {
             matchedSlots.push(nSlot);
@@ -352,11 +384,29 @@ export function resolvePowerNodes(building: AnyBuilding): readonly PowerNode[] {
     }
   }
 
-  if (matchedSlots.length === 0) return EMPTY_NODES;
+  if (matchedSlots.length === 0) return EMPTY_SUPPLIERS;
   if (matchedSlots.length > 1) matchedSlots.sort((a, b) => a - b);
-  const out = new Array<PowerNode>(matchedSlots.length);
+  const out = new Array<PowerSupplier>(matchedSlots.length);
   for (let i = 0; i < matchedSlots.length; i += 1) {
-    out[i] = getBuildingHandleBySlot(viewBinding, matchedSlots[i]!) as PowerNode;
+    const mSlot = matchedSlots[i];
+    if (mSlot !== undefined) {
+      out[i] = getBuildingHandleBySlot(viewBinding, mSlot) as PowerSupplier;
+    }
   }
   return Object.freeze(out);
+}
+
+/**
+ * Resolves `building`'s effective power reception plug point in factory grid coordinates.
+ */
+export function resolvePowerPlug(building: PowerConsumer): Vector3 {
+  const { viewBinding, store, slot } = requireLiveHandleInfo(building, undefined, "power consumer");
+  const includesFn = viewBinding.isFiltered
+    ? (s: number) => viewBinding.includesSlot(s)
+    : undefined;
+  const point = getConsumerPowerPoint(store, slot, includesFn);
+  if (point === null) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a power consumer.");
+  }
+  return Object.freeze(point);
 }

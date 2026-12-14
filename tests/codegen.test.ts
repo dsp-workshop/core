@@ -146,8 +146,8 @@ describe("generated catalog", () => {
     expect(MONITOR_SANDBOX_MODE.Disabled).toBe(0);
   });
 
-  it("includes exactly 20 building kinds and 32 building specs while excluding 3007 and 3009", () => {
-    expect(Object.keys(BUILDING_SPECS)).toHaveLength(32);
+  it("includes exactly 29 building kinds and 41 building specs while excluding 3007 and 3009", () => {
+    expect(Object.keys(BUILDING_SPECS)).toHaveLength(41);
 
     const beltId: ConveyorBeltItemId = ItemId.ConveyorBeltMkI;
     const sorterId: SorterItemId = ItemId.SorterMkI;
@@ -167,7 +167,7 @@ describe("generated catalog", () => {
 
     const allBuildings = Object.values(BUILDING_SPECS);
     const allKinds: ReadonlySet<BuildingKind> = new Set(allBuildings.map((b) => b.kind));
-    expect(allKinds.size).toBe(20);
+    expect(allKinds.size).toBe(29);
     expect(allBuildings.filter((b) => b.kind === "ConveyorBelt")).toHaveLength(3);
     expect(allBuildings.filter((b) => b.kind === "Sorter")).toHaveLength(4);
     expect(allBuildings.filter((b) => b.kind === "AssemblingMachine")).toHaveLength(4);
@@ -186,6 +186,20 @@ describe("generated catalog", () => {
     expect(BUILDING_SPECS[ItemId.StorageTank].portPoses).toHaveLength(4);
     expect(BUILDING_SPECS[ItemId.PlanetaryLogisticsStation].portPoses).toHaveLength(12);
     expect(BUILDING_SPECS[ItemId.InterstellarLogisticsStation].portPoses).toHaveLength(12);
+    expect(BUILDING_SPECS[ItemId.WindTurbine].isPowerNode).toBe(true);
+    expect(BUILDING_SPECS[ItemId.WindTurbine].powerCoverRadius).toBeGreaterThan(0);
+    expect(BUILDING_SPECS[ItemId.ThermalPowerPlant].slotPoses).toHaveLength(5);
+    expect(BUILDING_SPECS[ItemId.SolarPanel].isPowerNode).toBe(true);
+    expect(BUILDING_SPECS[ItemId.SolarPanel].powerCoverRadius).toBe(0);
+    expect(BUILDING_SPECS[ItemId.Accumulator].isPowerNode).toBe(true);
+    expect(BUILDING_SPECS[ItemId.Accumulator].powerCoverRadius).toBe(0);
+    expect("2207" in BUILDING_SPECS).toBe(false);
+    expect(BUILDING_SPECS[ItemId.RayReceiver].portPoses).toHaveLength(2);
+    expect(BUILDING_SPECS[ItemId.EnergyExchanger].portPoses).toHaveLength(4);
+    expect(BUILDING_SPECS[ItemId.ArtificialStar].slotPoses).toHaveLength(4);
+    expect(BUILDING_SPECS[ItemId.MiniFusionPowerPlant].slotPoses).toHaveLength(5);
+    expect(BUILDING_SPECS[ItemId.GeothermalPowerStation].isPowerNode).toBe(true);
+    expect(BUILDING_SPECS[ItemId.GeothermalPowerStation].powerCoverRadius).toBe(0);
   });
 
   it("defines splitter model port variants from real alternateModels for models 38, 39, and 40", () => {

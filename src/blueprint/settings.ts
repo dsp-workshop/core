@@ -725,8 +725,9 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
     return slot;
   }
 
+  const normalizedItemId = rawItemId === ItemId.AccumulatorFull ? ItemId.Accumulator : rawItemId;
   const spec = (BUILDING_SPECS as Record<number, (typeof BUILDING_SPECS)[BuildingItemId]>)[
-    rawItemId
+    normalizedItemId
   ];
   if (spec === undefined || rawModelIndex !== spec.modelIndex) {
     throw unsupportedBuilding(
@@ -820,10 +821,73 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
     case ItemId.TeslaTower:
     case ItemId.WirelessPowerTower:
     case ItemId.SatelliteSubstation:
+    case ItemId.WindTurbine:
+    case ItemId.ThermalPowerPlant:
+    case ItemId.SolarPanel:
+    case ItemId.Accumulator:
+    case ItemId.MiniFusionPowerPlant:
+    case ItemId.GeothermalPowerStation:
     case ItemId.SprayCoater: {
       requireSafeBuildingPosAndParams(record);
       const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
       return addBuildingDirect(store, { itemId: rawItemId, position, yaw }).slot;
+    }
+
+    case ItemId.AccumulatorFull: {
+      // DSP immediately converts placed full accumulators (2207) to standard Accumulator (2206).
+      requireSafeBuildingPosAndParams(record);
+      const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+      return addBuildingDirect(store, { itemId: ItemId.Accumulator, position, yaw }).slot;
+    }
+
+    case ItemId.RayReceiver: {
+      const params = requireSafeBuildingPosAndParams(record);
+      const p0 = params.length > 0 ? (params[0] ?? 0) : 0;
+      if (p0 !== 0 && p0 !== ItemId.CriticalPhoton) {
+        throw invalidBlueprint(
+          `Native ray receiver ${record.index}: invalid product mode parameter ${p0}.`,
+        );
+      }
+      const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+      const { slot } = addBuildingDirect(store, { itemId: rawItemId, position, yaw });
+      if (p0 === ItemId.CriticalPhoton) {
+        store.flags[slot] = (store.flags[slot] ?? 0) | BUILDING_FLAGS.RAY_RECEIVER_PHOTON;
+      }
+      return slot;
+    }
+
+    case ItemId.EnergyExchanger: {
+      const params = requireSafeBuildingPosAndParams(record);
+      const p0 = params.length > 0 ? (params[0] ?? 0) : 0;
+      if (!Number.isInteger(p0) || p0 < -1 || p0 > 1) {
+        throw invalidBlueprint(
+          `Native energy exchanger ${record.index}: invalid mode parameter ${p0}.`,
+        );
+      }
+      const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+      const { slot } = addBuildingDirect(store, { itemId: rawItemId, position, yaw });
+      if (p0 === 1) {
+        store.flags[slot] = (store.flags[slot] ?? 0) | BUILDING_FLAGS.EXCHANGER_CHARGE;
+      } else if (p0 === -1) {
+        store.flags[slot] = (store.flags[slot] ?? 0) | BUILDING_FLAGS.EXCHANGER_DISCHARGE;
+      }
+      return slot;
+    }
+
+    case ItemId.ArtificialStar: {
+      const params = requireSafeBuildingPosAndParams(record);
+      const p0 = params.length > 0 ? (params[0] ?? 0) : 0;
+      if (p0 !== 0 && p0 !== 1) {
+        throw invalidBlueprint(
+          `Native artificial star ${record.index}: invalid sandbox boost parameter ${p0}.`,
+        );
+      }
+      const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+      const { slot } = addBuildingDirect(store, { itemId: rawItemId, position, yaw });
+      if (p0 === 1) {
+        store.flags[slot] = (store.flags[slot] ?? 0) | BUILDING_FLAGS.SANDBOX_BOOST;
+      }
+      return slot;
     }
 
     default:
@@ -1203,6 +1267,37 @@ export function exportBuildingToRecord(
       const outOn = (flags & BUILDING_FLAGS.TANK_OUTPUT_ENABLED) !== 0;
       const inOn = (flags & BUILDING_FLAGS.TANK_INPUT_ENABLED) !== 0;
       parameters = Int32Array.of(outOn ? 1 : -1, inOn ? 1 : -1);
+      break;
+    }
+
+    case KIND_CODE.RayReceiver: {
+      const flags = store.flags[slot] ?? 0;
+      const photon = (flags & BUILDING_FLAGS.RAY_RECEIVER_PHOTON) !== 0;
+      parameters = Int32Array.of(photon ? ItemId.CriticalPhoton : 0);
+      break;
+    }
+
+    case KIND_CODE.EnergyExchanger: {
+      const flags = store.flags[slot] ?? 0;
+      const mode =
+        (flags & BUILDING_FLAGS.EXCHANGER_CHARGE) !== 0
+          ? 1
+          : (flags & BUILDING_FLAGS.EXCHANGER_DISCHARGE) !== 0
+            ? -1
+            : 0;
+      parameters = Int32Array.of(mode);
+      break;
+    }
+
+    case KIND_CODE.ArtificialStar: {
+      const flags = store.flags[slot] ?? 0;
+      const boost = (flags & BUILDING_FLAGS.SANDBOX_BOOST) !== 0;
+      parameters = Int32Array.of(boost ? 1 : 0);
+      break;
+    }
+
+    case KIND_CODE.GeothermalPowerStation: {
+      parameters = Int32Array.of(0);
       break;
     }
 

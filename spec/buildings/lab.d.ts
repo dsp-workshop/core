@@ -2,6 +2,7 @@ import type { LabItemId } from "../catalog/items.js";
 import type { LabRecipeId } from "../catalog/recipes.js";
 import type {
   BuildingKind,
+  CanConsumePower,
   CanProduce,
   CanProduceDraft,
   CanStack,
@@ -22,7 +23,7 @@ export interface LabInitOptions extends UprightBuildingInitOptions {
  * Each layer has its own ID, placement, and model tier, while `researchMode`, `recipeId`,
  * and `forceAcceleration` are synchronized across the entire stack. Only the bottom layer exposes active slots.
  */
-export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce {
+export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce, CanConsumePower {
   /** Fixed building kind tag (`"Lab"`). */
   readonly kind: typeof BuildingKind.Lab;
   /** Active lab tier. */

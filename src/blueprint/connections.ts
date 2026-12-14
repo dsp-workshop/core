@@ -54,29 +54,14 @@ function readSorterEndPos(store: FactoryStore, slot: number, end: "in" | "out"):
       };
 }
 
-function getPortStride(kindCode: number): number {
-  if (kindCode === KIND_CODE.Splitter || kindCode === KIND_CODE.StorageTank) return 4;
-  if (kindCode === KIND_CODE.Fractionator) return 3;
-  if (
-    kindCode === KIND_CODE.PlanetaryLogisticsStation ||
-    kindCode === KIND_CODE.InterstellarLogisticsStation
-  ) {
-    return 12;
-  }
-  return 0;
+function getPortStride(store: FactoryStore, slot: number): number {
+  const itemId = (store.itemId[slot] ?? 0) as BuildingItemId;
+  return BUILDING_SPECS[itemId]?.portPoses.length ?? 0;
 }
 
-function hasSlots(kindCode: number): boolean {
-  return (
-    kindCode === KIND_CODE.AssemblingMachine ||
-    kindCode === KIND_CODE.Smelter ||
-    kindCode === KIND_CODE.ChemicalPlant ||
-    kindCode === KIND_CODE.OilRefinery ||
-    kindCode === KIND_CODE.MiniatureParticleCollider ||
-    kindCode === KIND_CODE.Lab ||
-    kindCode === KIND_CODE.DepotMkI ||
-    kindCode === KIND_CODE.DepotMkII
-  );
+function hasSlots(store: FactoryStore, slot: number): boolean {
+  const itemId = (store.itemId[slot] ?? 0) as BuildingItemId;
+  return (BUILDING_SPECS[itemId]?.slotPoses.length ?? 0) > 0;
 }
 
 function yawDeltaDegrees(upperYaw: number, lowerYaw: number): number {
@@ -266,7 +251,7 @@ function applyNonStackEdge(
   }
 
   if (
-    hasSlots(fromKind) &&
+    hasSlots(store, fromSlot) &&
     toKind === KIND_CODE.Sorter &&
     edge.toSlot === 1 &&
     Number.isInteger(edge.fromSlot)
@@ -283,7 +268,7 @@ function applyNonStackEdge(
 
   if (
     fromKind === KIND_CODE.Sorter &&
-    hasSlots(toKind) &&
+    hasSlots(store, toSlot) &&
     edge.fromSlot === 0 &&
     Number.isInteger(edge.toSlot)
   ) {
@@ -297,7 +282,7 @@ function applyNonStackEdge(
     return;
   }
 
-  const fromStride = getPortStride(fromKind);
+  const fromStride = getPortStride(store, fromSlot);
   if (fromStride > 0 && toKind === KIND_CODE.ConveyorBelt) {
     if (
       !Number.isInteger(edge.fromSlot) ||
@@ -325,7 +310,7 @@ function applyNonStackEdge(
     return;
   }
 
-  const toStride = getPortStride(toKind);
+  const toStride = getPortStride(store, toSlot);
   if (fromKind === KIND_CODE.ConveyorBelt && toStride > 0) {
     if (
       edge.fromSlot !== 0 ||

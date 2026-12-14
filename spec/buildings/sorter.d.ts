@@ -1,7 +1,23 @@
 import type { ItemId, SorterItemId } from "../catalog/items.js";
+import type { FactoryError } from "../error.js";
 import type { Pose } from "../geometry.js";
-import type { Building, BuildingKind, Slot } from "./building.js";
+import type { Building, BuildingKind, CanConsumePower, Slot } from "./building.js";
 import type { ConveyorBelt } from "./conveyor-belt.js";
+
+/** Derived transfer speed of a {@link Sorter} computed from its tier and grid span. */
+export type SorterSpeed =
+  | {
+      /** Standard sorter operating in discrete round trips per second. */
+      readonly mode: "roundTrip";
+      /** Round trips per second (`300000 / (inserterSTT * span)`). */
+      readonly rate: number;
+    }
+  | {
+      /** Pile sorter operating in bidirectional continuous item throughput. */
+      readonly mode: "item";
+      /** Items transferred per second (`120`). */
+      readonly rate: number;
+    };
 
 /** Read-only input or output endpoint of a {@link Sorter}, describing physical placement and cargo connection. */
 export interface SorterEndpoint extends Pose {
@@ -26,7 +42,7 @@ export interface SorterInitOptions {
 }
 
 /** Read-only cargo sorter with fixed input and output endpoints. */
-export interface Sorter extends Building {
+export interface Sorter extends Building, CanConsumePower {
   /** Fixed building kind tag (`"Sorter"`). */
   readonly kind: typeof BuildingKind.Sorter;
   /** Active sorter tier. */
@@ -37,6 +53,13 @@ export interface Sorter extends Building {
   readonly output: SorterEndpoint;
   /** Item filter restricting picked cargo, or `undefined` for unfiltered transfer. */
   readonly filterId: ItemId | undefined;
+  /**
+   * Resolves the native DSP transfer speed of this sorter from its tier and grid span.
+   *
+   * @returns Derived {@link SorterSpeed}.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this sorter has been removed.
+   */
+  resolveSpeed(): SorterSpeed;
 }
 
 /** Mutable {@link Sorter} handle valid only inside an active `editFactory` session. */
