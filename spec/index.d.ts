@@ -19,6 +19,10 @@ export type {
   AssemblingMachineDraft,
   AssemblingMachineInitOptions,
 } from "./buildings/assembling-machine.js";
+export type {
+  AutomaticPiler,
+  AutomaticPilerInitOptions,
+} from "./buildings/automatic-piler.js";
 export {
   type AnyBuilding,
   type AnyBuildingDraft,
@@ -92,6 +96,13 @@ export type {
   InterstellarLogisticsStationInitOptions,
 } from "./buildings/interstellar-logistics-station.js";
 export type { Lab, LabDraft, LabInitOptions } from "./buildings/lab.js";
+export {
+  DistributorDeliveryMode,
+  type LogisticsDistributor,
+  type LogisticsDistributorDraft,
+  type LogisticsDistributorInitOptions,
+  PlayerDeliveryMode,
+} from "./buildings/logistics-distributor.js";
 export type {
   MiniFusionPowerPlant,
   MiniFusionPowerPlantInitOptions,

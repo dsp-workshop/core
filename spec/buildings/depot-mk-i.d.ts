@@ -8,6 +8,7 @@ import type {
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "./building.js";
+import type { LogisticsDistributor } from "./logistics-distributor.js";
 import type { Splitter } from "./splitter.js";
 
 /** Creation options for adding a {@link DepotMkI} via {@link FactoryDraft.add}. */
@@ -29,8 +30,8 @@ export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanGridSt
   readonly itemId: typeof ItemId.DepotMkI;
   /** Immediately underlying Mk.I storage depot or splitter, or `undefined` if unstacked. */
   readonly stackBottom: DepotMkI | Splitter | undefined;
-  /** Immediately overlying Mk.I storage depot, or `undefined` if none. */
-  readonly stackTop: DepotMkI | undefined;
+  /** Immediately overlying Mk.I storage depot or logistics distributor, or `undefined` if none. */
+  readonly stackTop: DepotMkI | LogisticsDistributor | undefined;
 }
 
 /** Mutable {@link DepotMkI} handle valid only inside an active `editFactory` session. */

@@ -486,6 +486,13 @@ function validateStackPairKind(bottomKind: number, topKind: number): number {
   }
   if (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) return 8;
   if (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) return 8;
+  if (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) return 64;
+  if (
+    topKind === KIND_CODE.LogisticsDistributor &&
+    (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.DepotMkII)
+  ) {
+    return 9;
+  }
   return 0;
 }
 
@@ -720,7 +727,8 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       if (
         kindCode !== KIND_CODE.Sorter &&
         kindCode !== KIND_CODE.Splitter &&
-        kindCode !== KIND_CODE.TrafficMonitor
+        kindCode !== KIND_CODE.TrafficMonitor &&
+        kindCode !== KIND_CODE.LogisticsDistributor
       ) {
         throw invalidBytes(`Unexpected filterId ${filterId} on kind ${spec.kind} at slot ${slot}.`);
       }
@@ -789,6 +797,19 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         (bFlags & BUILDING_FLAGS.EJECTOR_ORBIT_MASK) >>> BUILDING_FLAGS.EJECTOR_ORBIT_SHIFT;
       if ((bFlags & ~validMask) !== 0 || orbitId > 20) {
         throw invalidBytes(`Invalid EM-Rail Ejector flags at slot ${slot}.`);
+      }
+    } else if (kindCode === KIND_CODE.LogisticsDistributor) {
+      const playerMode = bFlags & BUILDING_FLAGS.DIST_PLAYER_MODE_MASK;
+      const distMode = (bFlags & BUILDING_FLAGS.DIST_MODE_MASK) >>> BUILDING_FLAGS.DIST_MODE_SHIFT;
+      const recycleAll = (bFlags & BUILDING_FLAGS.DIST_RECYCLE_ALL) !== 0;
+      const watts = bFlags >>> BUILDING_FLAGS.DIST_POWER_WATTS_SHIFT;
+      if (
+        distMode > 2 ||
+        watts < 900_000 ||
+        watts > 9_000_000 ||
+        (recycleAll && (playerMode !== 1 || distMode !== 0))
+      ) {
+        throw invalidBytes(`Invalid logistics distributor flags at slot ${slot}.`);
       }
     } else if (bFlags !== 0) {
       throw invalidBytes(`Unexpected flags ${bFlags} at slot ${slot}.`);

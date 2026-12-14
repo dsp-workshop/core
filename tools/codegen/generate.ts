@@ -198,6 +198,8 @@ const BUILDING_KINDS = [
   "AdvancedMiningMachine",
   "EMRailEjector",
   "VerticalLaunchingSilo",
+  "AutomaticPiler",
+  "LogisticsDistributor",
 ] as const;
 
 type BuildingKindName = (typeof BUILDING_KINDS)[number];
@@ -250,10 +252,12 @@ const ALLOWED_BUILDING_KIND_BY_ITEM_ID = new Map<number, BuildingKindName>([
   [2311, "EMRailEjector"],
   [2312, "VerticalLaunchingSilo"],
   [2316, "AdvancedMiningMachine"],
+  [2040, "AutomaticPiler"],
+  [2107, "LogisticsDistributor"],
 ]);
 
 const EXCLUDED_PREFAB_IDS = new Set<number>([
-  2040, 2107, 2207, 2401, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010,
+  2207, 2401, 3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010,
 ]);
 
 const STANDARD_PALETTE_ENTRIES: readonly (readonly [string, number])[] = [

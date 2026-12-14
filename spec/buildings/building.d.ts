@@ -19,6 +19,7 @@ import type {
   AssemblingMachineDraft,
   AssemblingMachineInitOptions,
 } from "./assembling-machine.js";
+import type { AutomaticPiler, AutomaticPilerInitOptions } from "./automatic-piler.js";
 import type {
   ChemicalPlant,
   ChemicalPlantDraft,
@@ -48,6 +49,11 @@ import type {
   InterstellarLogisticsStationInitOptions,
 } from "./interstellar-logistics-station.js";
 import type { Lab, LabDraft, LabInitOptions } from "./lab.js";
+import type {
+  LogisticsDistributor,
+  LogisticsDistributorDraft,
+  LogisticsDistributorInitOptions,
+} from "./logistics-distributor.js";
 import type {
   MiniFusionPowerPlant,
   MiniFusionPowerPlantInitOptions,
@@ -129,6 +135,8 @@ export declare const BuildingKind: {
   readonly AdvancedMiningMachine: "AdvancedMiningMachine";
   readonly EMRailEjector: "EMRailEjector";
   readonly VerticalLaunchingSilo: "VerticalLaunchingSilo";
+  readonly AutomaticPiler: "AutomaticPiler";
+  readonly LogisticsDistributor: "LogisticsDistributor";
 };
 
 /** Discriminated string literal union of supported {@link BuildingKind} values. */
@@ -263,13 +271,13 @@ export interface CanGridStoreDraft extends CanGridStore {
 
 /** Read-only capability for logistics buildings with configurable maximum charging power. */
 export interface CanCharge {
-  /** Maximum charging power in MW (`6..60` default `12` for planetary stations; `30..300` default `60` for interstellar stations). */
+  /** Maximum charging power in MW (`0.9..9` default `1.8` for logistics distributors; `6..60` default `12` for planetary stations; `30..300` default `60` for interstellar stations). */
   readonly maxChargePower: number;
 }
 
 /** Mutable capability for logistics buildings with configurable maximum charging power inside an active `editFactory` session. */
 export interface CanChargeDraft extends CanCharge {
-  /** Maximum charging power in MW (`6..60` default `12` for planetary stations; `30..300` default `60` for interstellar stations). */
+  /** Maximum charging power in MW (`0.9..9` default `1.8` for logistics distributors; `6..60` default `12` for planetary stations; `30..300` default `60` for interstellar stations). */
   maxChargePower: number;
 }
 
@@ -503,7 +511,7 @@ export type PowerSupplier = Extract<AnyBuilding, CanSupplyPower>;
 /** Discriminated union of all power-consuming buildings covered by power supply radii. */
 export type PowerConsumer = Extract<AnyBuilding, CanConsumePower>;
 
-/** Discriminated union of all 35 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Discriminated union of all 37 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -539,10 +547,12 @@ export type AnyBuilding =
   | OilExtractor
   | AdvancedMiningMachine
   | EMRailEjector
-  | VerticalLaunchingSilo;
+  | VerticalLaunchingSilo
+  | AutomaticPiler
+  | LogisticsDistributor;
 
 /**
- * Discriminated union of all 35 concrete building handles returned inside {@link FactoryDraft},
+ * Discriminated union of all 37 concrete building handles returned inside {@link FactoryDraft},
  * exposing mutable `*Draft` interfaces for buildings with configurable properties and read-only
  * interfaces for buildings without mutable per-building configuration.
  */
@@ -581,9 +591,11 @@ export type AnyBuildingDraft =
   | OilExtractor
   | AdvancedMiningMachineDraft
   | EMRailEjectorDraft
-  | VerticalLaunchingSiloDraft;
+  | VerticalLaunchingSiloDraft
+  | AutomaticPiler
+  | LogisticsDistributorDraft;
 
-/** Discriminated union of all 35 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 37 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -619,4 +631,6 @@ export type BuildingInitOptions =
   | OilExtractorInitOptions
   | AdvancedMiningMachineInitOptions
   | EMRailEjectorInitOptions
-  | VerticalLaunchingSiloInitOptions;
+  | VerticalLaunchingSiloInitOptions
+  | AutomaticPilerInitOptions
+  | LogisticsDistributorInitOptions;

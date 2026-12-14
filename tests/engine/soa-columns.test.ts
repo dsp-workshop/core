@@ -98,11 +98,11 @@ describe("FactoryError and math utilities", () => {
 });
 
 describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
-  it("supports all 47 building item IDs across 35 kinds with Math.fround alignment", () => {
+  it("supports all 49 building item IDs across 37 kinds with Math.fround alignment", () => {
     const store = createFactoryStore();
     const columns = createFactoryColumns(store);
     const allIds = Object.keys(BUILDING_SPECS).map(Number) as BuildingItemId[];
-    expect(allIds).toHaveLength(47);
+    expect(allIds).toHaveLength(49);
 
     const createdIds: number[] = [];
     for (let i = 0; i < allIds.length; i += 1) {
@@ -146,13 +146,13 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
       }
     }
 
-    expect(columns.count).toBe(47);
-    expect(columns.buildingId.length).toBe(47);
+    expect(columns.count).toBe(49);
+    expect(columns.buildingId.length).toBe(49);
     expect(columns.posX.buffer).toBe(store.posX.buffer);
     expect(columns.itemId.buffer).toBe(store.itemId.buffer);
     expect(columns.variant.buffer).toBe(store.variant.buffer);
 
-    for (let slot = 0; slot < 47; slot += 1) {
+    for (let slot = 0; slot < 49; slot += 1) {
       const id = createdIds[slot] ?? -1;
       expect(columns.buildingId[slot]).toBe(id);
       expect(columns.slotOf(id)).toBe(slot);
@@ -171,7 +171,7 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
     const store = createFactoryStore();
     for (const badItemId of [
       ItemId.OrbitalCollector,
-      ItemId.AutomaticPiler,
+      ItemId.HoloBeacon,
       ItemId.SignalTower,
       ItemId.BattlefieldAnalysisBase,
       9999,

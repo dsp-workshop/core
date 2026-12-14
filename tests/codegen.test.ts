@@ -146,8 +146,8 @@ describe("generated catalog", () => {
     expect(MONITOR_SANDBOX_MODE.Disabled).toBe(0);
   });
 
-  it("includes exactly 35 building kinds and 47 building specs while excluding 3007 and 3009", () => {
-    expect(Object.keys(BUILDING_SPECS)).toHaveLength(47);
+  it("includes exactly 37 building kinds and 49 building specs while excluding 3007 and 3009", () => {
+    expect(Object.keys(BUILDING_SPECS)).toHaveLength(49);
 
     const beltId: ConveyorBeltItemId = ItemId.ConveyorBeltMkI;
     const sorterId: SorterItemId = ItemId.SorterMkI;
@@ -167,7 +167,7 @@ describe("generated catalog", () => {
 
     const allBuildings = Object.values(BUILDING_SPECS);
     const allKinds: ReadonlySet<BuildingKind> = new Set(allBuildings.map((b) => b.kind));
-    expect(allKinds.size).toBe(35);
+    expect(allKinds.size).toBe(37);
     expect(allBuildings.filter((b) => b.kind === "ConveyorBelt")).toHaveLength(3);
     expect(allBuildings.filter((b) => b.kind === "Sorter")).toHaveLength(4);
     expect(allBuildings.filter((b) => b.kind === "AssemblingMachine")).toHaveLength(4);
@@ -207,6 +207,10 @@ describe("generated catalog", () => {
     expect(BUILDING_SPECS[ItemId.AdvancedMiningMachine].portPoses).toHaveLength(9);
     expect(BUILDING_SPECS[ItemId.EMRailEjector].slotPoses).toHaveLength(4);
     expect(BUILDING_SPECS[ItemId.VerticalLaunchingSilo].slotPoses).toHaveLength(3);
+    expect(BUILDING_SPECS[ItemId.AutomaticPiler].portPoses).toHaveLength(2);
+    expect(BUILDING_SPECS[ItemId.AutomaticPiler].multiLevel).toBe(true);
+    expect(BUILDING_SPECS[ItemId.LogisticsDistributor].portPoses).toHaveLength(0);
+    expect(BUILDING_SPECS[ItemId.LogisticsDistributor].addonType).toBe(2);
     expect(BUILDING_SPECS[ItemId.TeslaTower].buildColliderExt.x).toBeGreaterThan(0);
   });
 

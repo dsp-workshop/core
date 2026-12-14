@@ -5,6 +5,7 @@ import {
   BlueprintLayout,
   dateToTicks,
 } from "@dspws/blueprint";
+import { getStackJointLocal } from "../buildings/stacking.js";
 import { cloneFactoryStoreView } from "../engine/clone.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
@@ -207,8 +208,12 @@ function validateShiftedGeometry(store: FactoryStore, records: readonly Blueprin
     const lowerRec = records[bottomSlot];
     const upperRec = records[slot];
     if (lowerRec === undefined || upperRec === undefined) continue;
-    const bottomSpec = BUILDING_SPECS[(store.itemId[bottomSlot] ?? 0) as BuildingItemId];
-    const joint = toGrid(transformVec3ByQuat(bottomSpec.lapJoint, yawQuaternion(lowerRec.yaw)));
+    const joint = toGrid(
+      transformVec3ByQuat(
+        getStackJointLocal(store.kind[slot] ?? 0, store.itemId[bottomSlot] ?? 0),
+        yawQuaternion(lowerRec.yaw),
+      ),
+    );
     const delta = vec3Sub(vec3Sub(recordPos(upperRec), recordPos(lowerRec)), joint);
     if (vec3LengthSq(toMetres(delta)) > STACK_POS_TOLERANCE_SQ) {
       throw invalidBlueprint(

@@ -1384,3 +1384,127 @@ export function setSiloSandboxBoost(session: EditSession, id: number, boost: boo
     : current & ~BUILDING_FLAGS.SANDBOX_BOOST;
   session.setDenseField(id, "flags", next, false);
 }
+
+// ============================================================================
+// Logistics Distributor Validators
+// ============================================================================
+
+function requireDistributorSlot(session: EditSession, id: number): number {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, id);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.LogisticsDistributor) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "Building is not a logistics distributor.",
+    );
+  }
+  return slot;
+}
+
+export function setDistributorFilterId(
+  session: EditSession,
+  id: number,
+  filterId: number | undefined,
+): void {
+  requireDistributorSlot(session, id);
+  if (filterId === undefined) {
+    session.setDenseField(id, "filterId", 0, false);
+    return;
+  }
+  if (typeof filterId !== "number" || !Number.isInteger(filterId) || !isValidItemId(filterId)) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Unknown item filterId: ${String(filterId)}.`,
+    );
+  }
+  session.setDenseField(id, "filterId", filterId, false);
+}
+
+export function setDistributorPlayerMode(session: EditSession, id: number, mode: number): void {
+  const slot = requireDistributorSlot(session, id);
+  if (mode !== 0 && mode !== 1 && mode !== 2 && mode !== 3) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid PlayerDeliveryMode: ${String(mode)}.`,
+    );
+  }
+  const current = session.store.flags[slot] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  let next = (current & ~BUILDING_FLAGS.DIST_PLAYER_MODE_MASK) | mode;
+  if (mode !== 1) {
+    next &= ~BUILDING_FLAGS.DIST_RECYCLE_ALL;
+  }
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setDistributorDeliveryMode(session: EditSession, id: number, mode: number): void {
+  const slot = requireDistributorSlot(session, id);
+  if (mode !== 0 && mode !== 1 && mode !== 2) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid DistributorDeliveryMode: ${String(mode)}.`,
+    );
+  }
+  const current = session.store.flags[slot] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  let next = (current & ~BUILDING_FLAGS.DIST_MODE_MASK) | (mode << BUILDING_FLAGS.DIST_MODE_SHIFT);
+  if (mode !== 0) {
+    next &= ~BUILDING_FLAGS.DIST_RECYCLE_ALL;
+  }
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setDistributorRecycleAll(
+  session: EditSession,
+  id: number,
+  recycleAll: boolean,
+): void {
+  const slot = requireDistributorSlot(session, id);
+  if (typeof recycleAll !== "boolean") {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "recycleAll must be a boolean value.",
+    );
+  }
+  const current = session.store.flags[slot] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  if (recycleAll) {
+    const playerMode = current & BUILDING_FLAGS.DIST_PLAYER_MODE_MASK;
+    if (playerMode !== 1) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_STATE,
+        "recycleAll can only be enabled when playerMode is PlayerDeliveryMode.Recycle.",
+      );
+    }
+    const next = (current & ~BUILDING_FLAGS.DIST_MODE_MASK) | BUILDING_FLAGS.DIST_RECYCLE_ALL;
+    session.setDenseField(id, "flags", next, false);
+    return;
+  }
+  session.setDenseField(id, "flags", current & ~BUILDING_FLAGS.DIST_RECYCLE_ALL, false);
+}
+
+export function setDistributorBotAutoReplenish(
+  session: EditSession,
+  id: number,
+  enabled: boolean,
+): void {
+  const slot = requireDistributorSlot(session, id);
+  if (typeof enabled !== "boolean") {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "botAutoReplenish must be a boolean value.",
+    );
+  }
+  const current = session.store.flags[slot] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  const next = enabled
+    ? current | BUILDING_FLAGS.DIST_BOT_AUTO_REPLENISH
+    : current & ~BUILDING_FLAGS.DIST_BOT_AUTO_REPLENISH;
+  session.setDenseField(id, "flags", next, false);
+}
+
+export function setDistributorMaxChargePower(session: EditSession, id: number, mw: number): void {
+  const slot = requireDistributorSlot(session, id);
+  const rounded = checkFiniteRange(mw, 0.9, 9, "maxChargePower");
+  const watts = Math.max(900_000, Math.min(9_000_000, Math.round(rounded * 1_000_000)));
+  const current = session.store.flags[slot] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  const next = (current & 0x3f) | (watts << BUILDING_FLAGS.DIST_POWER_WATTS_SHIFT);
+  session.setDenseField(id, "flags", next, false);
+}

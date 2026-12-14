@@ -1,5 +1,6 @@
 import type { BlueprintBuilding } from "@dspws/blueprint";
 import { computeSlotWorldGridPosition } from "../buildings/connections.js";
+import { getStackJointLocal } from "../buildings/stacking.js";
 import { FactoryError } from "../engine/error.js";
 import {
   BUILDING_FLAGS,
@@ -104,17 +105,32 @@ function applyStackLink(
 ): void {
   const bottomKind = store.kind[bottomSlot] ?? 0;
   const topKind = store.kind[topSlot] ?? 0;
+  const isDistributorPair =
+    topKind === KIND_CODE.LogisticsDistributor &&
+    (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.DepotMkII);
   const isSplitterPair = topKind === KIND_CODE.Splitter && bottomKind === KIND_CODE.Splitter;
   const isSupportedPair =
+    isDistributorPair ||
     isSplitterPair ||
     (topKind === KIND_CODE.Lab && bottomKind === KIND_CODE.Lab) ||
     (topKind === KIND_CODE.DepotMkI &&
       (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)) ||
     (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) ||
-    (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank);
+    (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) ||
+    (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler);
 
   if (!isSupportedPair) {
     throw invalidBlueprint(`Unsupported stacking pair (${edge.fromIdx} -> ${edge.toIdx}).`);
+  }
+  if (isDistributorPair && (edge.fromSlot !== 13 || edge.toSlot !== 0)) {
+    throw invalidBlueprint(
+      `Invalid logistics distributor mount slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
+    );
+  }
+  if (!isDistributorPair && (edge.fromSlot !== 15 || edge.toSlot !== 14)) {
+    throw invalidBlueprint(
+      `Invalid multi-level stacking slots (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx}:${edge.toSlot}).`,
+    );
   }
 
   const bottomYaw = store.yaw[bottomSlot] ?? 0;
@@ -125,8 +141,12 @@ function applyStackLink(
     );
   }
 
-  const bottomSpec = BUILDING_SPECS[(store.itemId[bottomSlot] ?? 0) as BuildingItemId];
-  const joint = toGrid(transformVec3ByQuat(bottomSpec.lapJoint, yawQuaternion(bottomYaw)));
+  const joint = toGrid(
+    transformVec3ByQuat(
+      getStackJointLocal(topKind, store.itemId[bottomSlot] ?? 0),
+      yawQuaternion(bottomYaw),
+    ),
+  );
   const delta = vec3Sub(
     vec3Sub(readSlotPos(store, topSlot), readSlotPos(store, bottomSlot)),
     joint,
@@ -401,7 +421,10 @@ export function importConnectionsAndStacks(
     if (seen.has(key)) return;
     seen.add(key);
     const entry: RawNativeEdge = { fromIdx, fromSlot, toIdx, toSlot };
-    if (fromSlot === 15 && toSlot === 14) {
+    if (
+      (fromSlot === 15 && toSlot === 14) ||
+      (fromSlot === 13 && toSlot === 0 && toKind === KIND_CODE.LogisticsDistributor)
+    ) {
       stacks.push(entry);
     } else {
       edges.push(entry);
@@ -448,8 +471,13 @@ export function exportConnectionsAndStacks(
       const rec = records[slot];
       if (rec !== undefined) {
         rec.inputObjIndex = bottom;
-        rec.inputFromSlot = 15;
-        rec.inputToSlot = 14;
+        if ((store.kind[slot] ?? 0) === KIND_CODE.LogisticsDistributor) {
+          rec.inputFromSlot = 13;
+          rec.inputToSlot = 0;
+        } else {
+          rec.inputFromSlot = 15;
+          rec.inputToSlot = 14;
+        }
       }
     }
   }

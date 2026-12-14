@@ -180,7 +180,7 @@ export declare const ItemId: {
 /** Union of all valid native item identifiers. */
 export type ItemId = (typeof ItemId)[keyof typeof ItemId];
 
-/** Union of all 41 supported building item identifiers in the factory model. */
+/** Union of all 49 supported building item identifiers in the factory model. */
 export type BuildingItemId =
   | typeof ItemId.ConveyorBeltMkI
   | typeof ItemId.ConveyorBeltMkII
@@ -191,11 +191,13 @@ export type BuildingItemId =
   | typeof ItemId.PileSorter
   | typeof ItemId.Splitter
   | typeof ItemId.TrafficMonitor
+  | typeof ItemId.AutomaticPiler
   | typeof ItemId.DepotMkI
   | typeof ItemId.DepotMkII
   | typeof ItemId.PlanetaryLogisticsStation
   | typeof ItemId.InterstellarLogisticsStation
   | typeof ItemId.StorageTank
+  | typeof ItemId.LogisticsDistributor
   | typeof ItemId.TeslaTower
   | typeof ItemId.WirelessPowerTower
   | typeof ItemId.WindTurbine

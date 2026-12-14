@@ -213,7 +213,9 @@ export type BuildingKind =
   | "OilExtractor"
   | "AdvancedMiningMachine"
   | "EMRailEjector"
-  | "VerticalLaunchingSilo";
+  | "VerticalLaunchingSilo"
+  | "AutomaticPiler"
+  | "LogisticsDistributor";
 
 export const ItemId = freezeDeep({
   Water: 1000,
@@ -430,11 +432,13 @@ export type BuildingItemId =
   | typeof ItemId.PileSorter
   | typeof ItemId.Splitter
   | typeof ItemId.TrafficMonitor
+  | typeof ItemId.AutomaticPiler
   | typeof ItemId.DepotMkI
   | typeof ItemId.DepotMkII
   | typeof ItemId.PlanetaryLogisticsStation
   | typeof ItemId.InterstellarLogisticsStation
   | typeof ItemId.StorageTank
+  | typeof ItemId.LogisticsDistributor
   | typeof ItemId.TeslaTower
   | typeof ItemId.WirelessPowerTower
   | typeof ItemId.WindTurbine
@@ -5476,6 +5480,123 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
     fracProductOutputMax: 0,
     fracFluidOutputMax: 0,
   },
+  2040: {
+    itemId: 2040,
+    kind: "AutomaticPiler",
+    modelIndex: 257,
+    modelCount: 1,
+    slotPoses: [],
+    portPoses: [
+      {
+        position: { x: 0, y: 0, z: 0.25 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+        forward: { x: 0, y: 0, z: 1 },
+      },
+      {
+        position: { x: 0, y: 0, z: -0.25 },
+        rotation: { x: 0, y: -1, z: 0, w: 0 },
+        forward: { x: 0, y: 0, z: -1 },
+      },
+    ],
+    lapJoint: { x: 0, y: 2.6659998893737793, z: 0 },
+    multiLevel: true,
+    multiLevelAllowPortsOrSlots: true,
+    multiLevelAllowRotate: false,
+    multiLevelAlternativeIds: [],
+    multiLevelAlternativeYawTransposes: [],
+    powerCoverRadius: 0,
+    powerConnectDistance: 0,
+    powerPoint: { x: 0, y: 0, z: 0 },
+    isPowerNode: false,
+    isPowerConsumer: true,
+    isPowerCharger: false,
+    workEnergyPerTick: 2400,
+    idleEnergyPerTick: 150,
+    storageCol: 0,
+    storageRow: 0,
+    fluidStorageCount: 0,
+    stationMaxItemCount: 0,
+    stationMaxItemKinds: 0,
+    stationMaxDroneCount: 0,
+    stationMaxShipCount: 0,
+    stationMaxEnergyAcc: 0,
+    stationDronePos: { x: 0, y: 0, z: 0 },
+    stationShipPos: { x: 0, y: 0, z: 0 },
+    colliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 1.2599999904632568, z: 0.6000000238418579 },
+        ext: { x: 0.5, y: 1.2599999904632568, z: 0.7749999761581421 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 0.5, z: 0 },
+        ext: { x: 0.5, y: 0.5, z: 1.4500000476837158 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 0.5, z: 0 },
+        ext: { x: 0.699999988079071, y: 0.5, z: 1.4500000476837158 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 1.25, z: 0.6000000238418579 },
+        ext: { x: 0.699999988079071, y: 1.25, z: 0.7749999761581421 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    buildColliderExt: { x: 0.5, y: 0.5, z: 1.4500000476837158 },
+    buildColliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 1.2599999904632568, z: 0.6000000238418579 },
+        ext: { x: 0.5, y: 1.2599999904632568, z: 0.7749999761581421 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 0.5, z: 0 },
+        ext: { x: 0.5, y: 0.5, z: 1.4500000476837158 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    landPoints: [
+      { x: 1.100000023841858, y: 0.30000001192092896, z: 1.5 },
+      { x: -1.100000023841858, y: 0.30000001192092896, z: 1.5 },
+      { x: 1.100000023841858, y: 0.30000001192092896, z: -1.5 },
+      { x: -1.100000023841858, y: 0.30000001192092896, z: -1.5 },
+    ],
+    waterPoints: [],
+    cullingHeight: 3,
+    inserterStackSize: 0,
+    beltSpeed: 0,
+    assemblerRecipeType: 0,
+    assemblerSpeed: 0,
+    labAssembleSpeed: 0,
+    labResearchSpeed: 0,
+    addonType: 0,
+    addonAreaPoses: [],
+    addonAreaColPoses: [],
+    addonAreaSize: [],
+    fracFluidInputMax: 0,
+    fracProductOutputMax: 0,
+    fracFluidOutputMax: 0,
+  },
   2101: {
     itemId: 2101,
     kind: "DepotMkI",
@@ -6278,6 +6399,83 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
     addonAreaPoses: [],
     addonAreaColPoses: [],
     addonAreaSize: [],
+    fracFluidInputMax: 0,
+    fracProductOutputMax: 0,
+    fracFluidOutputMax: 0,
+  },
+  2107: {
+    itemId: 2107,
+    kind: "LogisticsDistributor",
+    modelIndex: 371,
+    modelCount: 1,
+    slotPoses: [],
+    portPoses: [],
+    lapJoint: { x: 0, y: 0, z: 0 },
+    multiLevel: false,
+    multiLevelAllowPortsOrSlots: false,
+    multiLevelAllowRotate: false,
+    multiLevelAlternativeIds: [],
+    multiLevelAlternativeYawTransposes: [],
+    powerCoverRadius: 0,
+    powerConnectDistance: 0,
+    powerPoint: { x: 0, y: 0, z: 0 },
+    isPowerNode: false,
+    isPowerConsumer: true,
+    isPowerCharger: false,
+    workEnergyPerTick: 30000,
+    idleEnergyPerTick: 300,
+    storageCol: 0,
+    storageRow: 0,
+    fluidStorageCount: 0,
+    stationMaxItemCount: 0,
+    stationMaxItemKinds: 0,
+    stationMaxDroneCount: 0,
+    stationMaxShipCount: 0,
+    stationMaxEnergyAcc: 0,
+    stationDronePos: { x: 0, y: 0, z: 0 },
+    stationShipPos: { x: 0, y: 0, z: 0 },
+    colliders: [
+      {
+        idType: 50331648,
+        pos: { x: 0, y: 1.100000023841858, z: 0 },
+        ext: { x: 1.5, y: 0.8500000238418579, z: 1.600000023841858 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 1.100000023841858, z: 0 },
+        ext: { x: 1.5499999523162842, y: 0.949999988079071, z: 1.649999976158142 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    buildColliderExt: { x: 1.5499999523162842, y: 0.949999988079071, z: 1.649999976158142 },
+    buildColliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 1.100000023841858, z: 0 },
+        ext: { x: 1.5499999523162842, y: 0.949999988079071, z: 1.649999976158142 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    landPoints: [],
+    waterPoints: [],
+    cullingHeight: 2.299999952316284,
+    inserterStackSize: 0,
+    beltSpeed: 0,
+    assemblerRecipeType: 0,
+    assemblerSpeed: 0,
+    labAssembleSpeed: 0,
+    labResearchSpeed: 0,
+    addonType: 2,
+    addonAreaPoses: [{ position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }],
+    addonAreaColPoses: [{ position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }],
+    addonAreaSize: [{ x: 0.5, y: 0.5, z: 0.5 }],
     fracFluidInputMax: 0,
     fracProductOutputMax: 0,
     fracFluidOutputMax: 0,

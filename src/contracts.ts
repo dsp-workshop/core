@@ -769,7 +769,7 @@ export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanGridSt
   readonly kind: typeof BuildingKind.DepotMkI;
   readonly itemId: typeof ItemId.DepotMkI;
   readonly stackBottom: DepotMkI | Splitter | undefined;
-  readonly stackTop: DepotMkI | undefined;
+  readonly stackTop: DepotMkI | LogisticsDistributor | undefined;
 }
 
 /** Mutable {@link DepotMkI} handle valid only inside an active `editFactory` session. */
@@ -785,7 +785,7 @@ export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanGridS
   readonly kind: typeof BuildingKind.DepotMkII;
   readonly itemId: typeof ItemId.DepotMkII;
   readonly stackBottom: DepotMkII | undefined;
-  readonly stackTop: DepotMkII | undefined;
+  readonly stackTop: DepotMkII | LogisticsDistributor | undefined;
 }
 
 /** Mutable {@link DepotMkII} handle valid only inside an active `editFactory` session. */
@@ -968,7 +968,75 @@ export interface VerticalLaunchingSiloDraft extends VerticalLaunchingSilo {
   sandboxBoost: boolean;
 }
 
-/** Discriminated union of all 35 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Creation options for adding an {@link AutomaticPiler} via {@link FactoryDraft.add}. */
+export interface AutomaticPilerInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.AutomaticPiler;
+}
+
+/** Read-only automatic piler with two belt ports, vertical stacking, and power consumption. */
+export interface AutomaticPiler extends UprightBuilding, HasPorts, CanStack, CanConsumePower {
+  readonly kind: typeof BuildingKind.AutomaticPiler;
+  readonly itemId: typeof ItemId.AutomaticPiler;
+  readonly stackBottom: AutomaticPiler | undefined;
+  readonly stackTop: AutomaticPiler | undefined;
+}
+
+/** Delivery mode between a {@link LogisticsDistributor} and the player's Icarus inventory. */
+export const PlayerDeliveryMode = Object.freeze({
+  Disabled: 0,
+  Recycle: 1,
+  Both: 2,
+  Supply: 3,
+} as const);
+
+/** Union of valid {@link PlayerDeliveryMode} values. */
+export type PlayerDeliveryMode = (typeof PlayerDeliveryMode)[keyof typeof PlayerDeliveryMode];
+
+/** Delivery mode between a {@link LogisticsDistributor} and other distributors on the same planet. */
+export const DistributorDeliveryMode = Object.freeze({
+  Disabled: 0,
+  Supply: 1,
+  Demand: 2,
+} as const);
+
+/** Union of valid {@link DistributorDeliveryMode} values. */
+export type DistributorDeliveryMode =
+  (typeof DistributorDeliveryMode)[keyof typeof DistributorDeliveryMode];
+
+/** Creation options for adding a {@link LogisticsDistributor} via {@link FactoryDraft.add}. */
+export interface LogisticsDistributorInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.LogisticsDistributor;
+}
+
+/** Read-only logistics distributor mounted on a top-layer storage depot. */
+export interface LogisticsDistributor
+  extends UprightBuilding,
+    CanStack,
+    CanConsumePower,
+    CanCharge {
+  readonly kind: typeof BuildingKind.LogisticsDistributor;
+  readonly itemId: typeof ItemId.LogisticsDistributor;
+  readonly stackBottom: DepotMkI | DepotMkII | undefined;
+  readonly stackTop: undefined;
+  readonly filterId: ItemId | undefined;
+  readonly playerMode: PlayerDeliveryMode;
+  readonly distributorMode: DistributorDeliveryMode;
+  readonly recycleAll: boolean;
+  readonly botAutoReplenish: boolean;
+}
+
+/** Mutable {@link LogisticsDistributor} handle valid only inside an active `editFactory` session. */
+export interface LogisticsDistributorDraft
+  extends Omit<LogisticsDistributor, keyof CanCharge>,
+    CanChargeDraft {
+  filterId: ItemId | undefined;
+  playerMode: PlayerDeliveryMode;
+  distributorMode: DistributorDeliveryMode;
+  recycleAll: boolean;
+  botAutoReplenish: boolean;
+}
+
+/** Discriminated union of all 37 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -1004,9 +1072,11 @@ export type AnyBuilding =
   | OilExtractor
   | AdvancedMiningMachine
   | EMRailEjector
-  | VerticalLaunchingSilo;
+  | VerticalLaunchingSilo
+  | AutomaticPiler
+  | LogisticsDistributor;
 
-/** Discriminated union of all 35 concrete building handles returned inside {@link FactoryDraft}. */
+/** Discriminated union of all 37 concrete building handles returned inside {@link FactoryDraft}. */
 export type AnyBuildingDraft =
   | ConveyorBeltDraft
   | SorterDraft
@@ -1042,9 +1112,11 @@ export type AnyBuildingDraft =
   | OilExtractor
   | AdvancedMiningMachineDraft
   | EMRailEjectorDraft
-  | VerticalLaunchingSiloDraft;
+  | VerticalLaunchingSiloDraft
+  | AutomaticPiler
+  | LogisticsDistributorDraft;
 
-/** Discriminated union of all 35 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 37 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -1080,7 +1152,9 @@ export type BuildingInitOptions =
   | OilExtractorInitOptions
   | AdvancedMiningMachineInitOptions
   | EMRailEjectorInitOptions
-  | VerticalLaunchingSiloInitOptions;
+  | VerticalLaunchingSiloInitOptions
+  | AutomaticPilerInitOptions
+  | LogisticsDistributorInitOptions;
 
 /** Rigid-body placement options for merging or diagnosing a `source` factory view onto a `target`. */
 export interface MergeOptions {
@@ -1128,6 +1202,8 @@ export interface FactoryDraft {
   add(options: AdvancedMiningMachineInitOptions): AdvancedMiningMachineDraft;
   add(options: EMRailEjectorInitOptions): EMRailEjectorDraft;
   add(options: VerticalLaunchingSiloInitOptions): VerticalLaunchingSiloDraft;
+  add(options: AutomaticPilerInitOptions): AutomaticPiler;
+  add(options: LogisticsDistributorInitOptions): LogisticsDistributorDraft;
   add(options: BuildingInitOptions): AnyBuildingDraft;
   remove(building: Building | number): boolean;
   connect(from: ConveyorBelt, to: ConveyorBelt): void;
@@ -1151,6 +1227,8 @@ export interface FactoryDraft {
   stack(top: DepotMkI, bottom: DepotMkI | Splitter): void;
   stack(top: DepotMkII, bottom: DepotMkII): void;
   stack(top: StorageTank, bottom: StorageTank): void;
+  stack(top: AutomaticPiler, bottom: AutomaticPiler): void;
+  stack(top: LogisticsDistributor, bottom: DepotMkI | DepotMkII): void;
   unstack(building: CanStack): void;
   merge(source: FactoryView, options?: MergeOptions): ReadonlyMap<number, AnyBuildingDraft>;
 }
@@ -1217,6 +1295,7 @@ export const DiagnosticCode = Object.freeze({
   COLLIDE: "COLLIDE",
   BELT_OVERLAP: "BELT_OVERLAP",
   NEED_GROUND: "NEED_GROUND",
+  NEED_DEPOT: "NEED_DEPOT",
   STACK_LIMIT: "STACK_LIMIT",
   OUT_OF_HEIGHT: "OUT_OF_HEIGHT",
   OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS",

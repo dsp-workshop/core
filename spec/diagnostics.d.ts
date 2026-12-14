@@ -8,6 +8,8 @@ export declare const DiagnosticCode: {
   readonly BELT_OVERLAP: "BELT_OVERLAP";
   /** Elevated building lacks valid ground or stacked support beneath it. */
   readonly NEED_GROUND: "NEED_GROUND";
+  /** Logistics distributor lacks a valid top-layer storage depot (`DepotMkI` or `DepotMkII`) directly beneath it with matching yaw. */
+  readonly NEED_DEPOT: "NEED_DEPOT";
   /** Vertical stack exceeds the maximum supported stack height for this building family. */
   readonly STACK_LIMIT: "STACK_LIMIT";
   /** Building elevation lies outside the supported planetary build height range. */

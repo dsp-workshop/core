@@ -15,6 +15,22 @@ import {
 const STACK_POS_TOLERANCE_SQ = Math.fround(1e-8);
 const STACK_YAW_TOLERANCE_DEG = Math.fround(1e-4);
 
+/**
+ * Computes the native local-space metre offset from `bottom` to `top` for a stacking pair.
+ * Logistics distributors mount onto a depot's top collider face (`colliders[0].pos.y + ext.y`),
+ * whereas multi-level buildings stack via `bottomSpec.lapJoint`.
+ */
+export function getStackJointLocal(topKind: number, bottomItemId: number): Vector3 {
+  const bottomSpec = BUILDING_SPECS[bottomItemId as BuildingItemId];
+  if (topKind === KIND_CODE.LogisticsDistributor) {
+    const c0 = bottomSpec.colliders[0];
+    if (c0 !== undefined) {
+      return { x: 0, y: Math.fround(c0.pos.y + c0.ext.y), z: 0 };
+    }
+  }
+  return bottomSpec.lapJoint;
+}
+
 function readSlotPos(store: FactoryStore, slot: number): Vector3 {
   return {
     x: store.posX[slot] ?? 0,
@@ -49,7 +65,7 @@ export function stackBuildings(session: EditSession, topId: number, bottomId: nu
 
   const topKind = store.kind[topSlot] ?? 0;
   const bottomKind = store.kind[bottomSlot] ?? 0;
-  const bottomSpec = BUILDING_SPECS[(store.itemId[bottomSlot] ?? 0) as BuildingItemId];
+  const bottomItemId = store.itemId[bottomSlot] ?? 0;
   const isSplitterPair = topKind === KIND_CODE.Splitter && bottomKind === KIND_CODE.Splitter;
   const isSupportedPair =
     isSplitterPair ||
@@ -57,7 +73,10 @@ export function stackBuildings(session: EditSession, topId: number, bottomId: nu
     (topKind === KIND_CODE.DepotMkI &&
       (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)) ||
     (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) ||
-    (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank);
+    (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) ||
+    (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) ||
+    (topKind === KIND_CODE.LogisticsDistributor &&
+      (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.DepotMkII));
 
   if (!isSupportedPair) {
     throw new FactoryError(
@@ -75,7 +94,9 @@ export function stackBuildings(session: EditSession, topId: number, bottomId: nu
     );
   }
 
-  const joint = toGrid(transformVec3ByQuat(bottomSpec.lapJoint, yawQuaternion(bottomYaw)));
+  const joint = toGrid(
+    transformVec3ByQuat(getStackJointLocal(topKind, bottomItemId), yawQuaternion(bottomYaw)),
+  );
   const delta = vec3Sub(
     vec3Sub(readSlotPos(store, topSlot), readSlotPos(store, bottomSlot)),
     joint,

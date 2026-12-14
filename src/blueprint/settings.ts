@@ -31,6 +31,7 @@ import {
 } from "../math/vec3.js";
 
 const MONITOR_PARAMETER_COUNT = 128;
+const DISTRIBUTOR_PARAMETER_COUNT = 128;
 const DEPOT_PARAMETER_COUNT = 110;
 const TANK_PARAMETER_COUNT = 2;
 const SPLITTER_PARAMETER_COUNT = 6;
@@ -769,6 +770,103 @@ function importAdvancedMinerRecord(
 
   return slot;
 }
+
+function importDistributorRecord(
+  store: FactoryStore,
+  record: BlueprintBuilding,
+  position: Vector3,
+): number {
+  const params = requireSafeBuildingPosAndParams(record);
+  if (params.length > 0 && params.length < DISTRIBUTOR_PARAMETER_COUNT) {
+    throw invalidBlueprint(
+      `Native logistics distributor ${record.index}: expected 0 or >= ${DISTRIBUTOR_PARAMETER_COUNT} parameters, got ${params.length}.`,
+    );
+  }
+  const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+
+  let filterId = 0;
+  let recycleAll = false;
+  if (record.filterId > 0) {
+    if (!Number.isInteger(record.filterId) || !isValidItemId(record.filterId)) {
+      throw invalidBlueprint(
+        `Native logistics distributor ${record.index}: unsupported filterId ${record.filterId}.`,
+      );
+    }
+    filterId = record.filterId;
+  } else if (record.filterId < 0) {
+    recycleAll = true;
+    if (record.filterId !== -1) {
+      const candidate = -record.filterId;
+      if (!Number.isInteger(candidate) || !isValidItemId(candidate)) {
+        throw invalidBlueprint(
+          `Native logistics distributor ${record.index}: unsupported negative filterId ${record.filterId}.`,
+        );
+      }
+      filterId = candidate;
+    }
+  }
+
+  let playerMode = 2; // PlayerDeliveryMode.Both
+  let distributorMode = 0; // DistributorDeliveryMode.Disabled
+  let watts = 1_800_000; // 1.8 MW default
+  let botAutoReplenish = false;
+
+  if (params.length >= DISTRIBUTOR_PARAMETER_COUNT) {
+    const rawPlayer = params[0] ?? 2;
+    const rawDist = params[1] ?? 0;
+    const rawWorkEnergy = params[2] ?? 0;
+    const rawAuto = params[3] ?? 0;
+    if (
+      !Number.isInteger(rawPlayer) ||
+      rawPlayer < 0 ||
+      rawPlayer > 3 ||
+      !Number.isInteger(rawDist) ||
+      rawDist < 0 ||
+      rawDist > 2 ||
+      (rawAuto !== 0 && rawAuto !== 1)
+    ) {
+      throw invalidBlueprint(
+        `Native logistics distributor ${record.index}: invalid parameters [${rawPlayer}, ${rawDist}, ${rawWorkEnergy}, ${rawAuto}].`,
+      );
+    }
+    playerMode = rawPlayer;
+    distributorMode = rawDist;
+    botAutoReplenish = rawAuto === 1;
+
+    if (rawWorkEnergy > 0) {
+      const rawMw = rawWorkEnergy / STATION_WORK_ENERGY_SCALE;
+      if (rawMw < 0.9 - 0.01 || rawMw > 9 + 0.01) {
+        throw invalidBlueprint(
+          `Native logistics distributor ${record.index}: workEnergyPerTick ${rawWorkEnergy} out of valid charging power range.`,
+        );
+      }
+      const clampedMw = Math.fround(Math.max(0.9, Math.min(9, rawMw)));
+      watts = Math.max(900_000, Math.min(9_000_000, Math.round(clampedMw * 1_000_000)));
+    }
+  }
+
+  if (recycleAll && playerMode !== 1) {
+    recycleAll = false;
+  }
+  if (recycleAll) {
+    distributorMode = 0;
+  }
+
+  const { slot } = addBuildingDirect(store, {
+    itemId: record.itemId,
+    position,
+    yaw,
+  });
+  let flags =
+    playerMode |
+    (distributorMode << BUILDING_FLAGS.DIST_MODE_SHIFT) |
+    (watts << BUILDING_FLAGS.DIST_POWER_WATTS_SHIFT);
+  if (recycleAll) flags |= BUILDING_FLAGS.DIST_RECYCLE_ALL;
+  if (botAutoReplenish) flags |= BUILDING_FLAGS.DIST_BOT_AUTO_REPLENISH;
+  store.flags[slot] = flags;
+  store.filterId[slot] = filterId;
+  return slot;
+}
 export function importBuildingFromRecord(store: FactoryStore, record: BlueprintBuilding): number {
   const rawItemId = record.itemId;
   const rawModelIndex = record.modelIndex;
@@ -897,6 +995,10 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
     case ItemId.AdvancedMiningMachine:
       return importAdvancedMinerRecord(store, record, position);
 
+    case ItemId.LogisticsDistributor:
+      return importDistributorRecord(store, record, position);
+
+    case ItemId.AutomaticPiler:
     case ItemId.MiningMachine:
     case ItemId.WaterPump:
     case ItemId.OilExtractor:
@@ -1421,6 +1523,24 @@ export function exportBuildingToRecord(
       const boost = (flags & BUILDING_FLAGS.SANDBOX_BOOST) !== 0;
       const autoOrbit = (flags & BUILDING_FLAGS.AUTO_ORBIT) !== 0;
       parameters = Int32Array.of(orbitId, boost ? 1 : 0, autoOrbit ? 1 : 0);
+      break;
+    }
+
+    case KIND_CODE.LogisticsDistributor: {
+      const flags = store.flags[slot] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+      const playerMode = flags & BUILDING_FLAGS.DIST_PLAYER_MODE_MASK;
+      const distMode = (flags & BUILDING_FLAGS.DIST_MODE_MASK) >>> BUILDING_FLAGS.DIST_MODE_SHIFT;
+      const recycleAll = (flags & BUILDING_FLAGS.DIST_RECYCLE_ALL) !== 0;
+      const autoReplenish = (flags & BUILDING_FLAGS.DIST_BOT_AUTO_REPLENISH) !== 0;
+      const watts = flags >>> BUILDING_FLAGS.DIST_POWER_WATTS_SHIFT;
+      const rawFilter = store.filterId[slot] ?? 0;
+      filterId = recycleAll ? (rawFilter > 0 ? -rawFilter : -1) : rawFilter;
+      const p = new Int32Array(DISTRIBUTOR_PARAMETER_COUNT);
+      p[0] = playerMode;
+      p[1] = distMode;
+      p[2] = Math.round(watts / 60);
+      p[3] = autoReplenish ? 1 : 0;
+      parameters = p;
       break;
     }
 

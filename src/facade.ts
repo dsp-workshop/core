@@ -64,6 +64,12 @@ import {
   setConveyorBeltSignal,
   setDepotBannedCount,
   setDepotCellFilter,
+  setDistributorBotAutoReplenish,
+  setDistributorDeliveryMode,
+  setDistributorFilterId,
+  setDistributorMaxChargePower,
+  setDistributorPlayerMode,
+  setDistributorRecycleAll,
   setEjectorAutoOrbit,
   setEjectorOrbitId,
   setEjectorSandboxBoost,
@@ -118,6 +124,7 @@ import {
 import type {
   AnyBuilding,
   AnyBuildingDraft,
+  AutomaticPiler,
   Building,
   BuildingInitOptions,
   CanStack,
@@ -126,6 +133,7 @@ import type {
   ConveyorBeltSignal,
   DepotMkI,
   DepotMkII,
+  DistributorDeliveryMode,
   EnergyExchangerMode,
   Factory,
   FactoryDraft,
@@ -135,6 +143,7 @@ import type {
   HasSlots,
   Lab,
   MergeOptions,
+  PlayerDeliveryMode,
   Port,
   PowerConsumer,
   PowerNode,
@@ -1133,6 +1142,9 @@ class EMRailEjectorReadHandle extends UprightBuildingHandle {}
 class EMRailEjectorDraftHandle extends EMRailEjectorReadHandle {}
 class VerticalLaunchingSiloReadHandle extends UprightBuildingHandle {}
 class VerticalLaunchingSiloDraftHandle extends VerticalLaunchingSiloReadHandle {}
+class AutomaticPilerReadHandle extends UprightBuildingHandle {}
+class LogisticsDistributorReadHandle extends UprightBuildingHandle {}
+class LogisticsDistributorDraftHandle extends LogisticsDistributorReadHandle {}
 
 Object.defineProperties(BaseBuildingHandle.prototype, {
   isRemoved: {
@@ -2643,6 +2655,8 @@ for (const consumerProto of [
   AdvancedMiningMachineReadHandle.prototype,
   EMRailEjectorReadHandle.prototype,
   VerticalLaunchingSiloReadHandle.prototype,
+  AutomaticPilerReadHandle.prototype,
+  LogisticsDistributorReadHandle.prototype,
 ]) {
   applyPowerConsumerMethods(consumerProto);
 }
@@ -3118,6 +3132,224 @@ Object.defineProperty(VerticalLaunchingSiloDraftHandle.prototype, "sandboxBoost"
   },
 });
 
+Object.defineProperties(AutomaticPilerReadHandle.prototype, {
+  ports: {
+    enumerable: true,
+    get(this: unknown): readonly Port[] {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return getPortArray(resolveEndpointOwner(h), 2);
+    },
+  },
+  stackBottom: {
+    enumerable: true,
+    get(this: unknown): AutomaticPiler | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
+      const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return bottom >= 0 && view.includesSlot(bottom)
+        ? (getReadHandleBySlot(view, bottom) as AutomaticPiler)
+        : undefined;
+    },
+  },
+  stackTop: {
+    enumerable: true,
+    get(this: unknown): AutomaticPiler | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
+      const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return top >= 0 && view.includesSlot(top)
+        ? (getReadHandleBySlot(view, top) as AutomaticPiler)
+        : undefined;
+    },
+  },
+});
+
+function readDistributorFilterId(thisArg: unknown): ItemId | undefined {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const filterId = store.filterId[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+  return filterId === 0 ? undefined : (filterId as ItemId);
+}
+
+function readDistributorPlayerMode(thisArg: unknown): PlayerDeliveryMode {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags =
+    store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  return (flags & BUILDING_FLAGS.DIST_PLAYER_MODE_MASK) as PlayerDeliveryMode;
+}
+
+function readDistributorDeliveryMode(thisArg: unknown): DistributorDeliveryMode {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags =
+    store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  return ((flags & BUILDING_FLAGS.DIST_MODE_MASK) >>>
+    BUILDING_FLAGS.DIST_MODE_SHIFT) as DistributorDeliveryMode;
+}
+
+function readDistributorRecycleAll(thisArg: unknown): boolean {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags =
+    store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  return (flags & BUILDING_FLAGS.DIST_RECYCLE_ALL) !== 0;
+}
+
+function readDistributorBotAutoReplenish(thisArg: unknown): boolean {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags =
+    store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  return (flags & BUILDING_FLAGS.DIST_BOT_AUTO_REPLENISH) !== 0;
+}
+
+function readDistributorMaxChargePower(thisArg: unknown): number {
+  const h = BaseBuildingHandle.require(thisArg);
+  const store = BaseBuildingHandle.storeOf(h);
+  const flags =
+    store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  const watts = flags >>> BUILDING_FLAGS.DIST_POWER_WATTS_SHIFT;
+  return Math.fround(watts / 1_000_000);
+}
+
+Object.defineProperties(LogisticsDistributorReadHandle.prototype, {
+  stackBottom: {
+    enumerable: true,
+    get(this: unknown): DepotMkI | DepotMkII | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
+      const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return bottom >= 0 && view.includesSlot(bottom)
+        ? (getReadHandleBySlot(view, bottom) as DepotMkI | DepotMkII)
+        : undefined;
+    },
+  },
+  stackTop: {
+    enumerable: true,
+    get(this: unknown): undefined {
+      const h = BaseBuildingHandle.require(this);
+      BaseBuildingHandle.requireLiveSlot(h);
+      return undefined;
+    },
+  },
+  filterId: {
+    enumerable: true,
+    get(this: unknown): ItemId | undefined {
+      return readDistributorFilterId(this);
+    },
+  },
+  playerMode: {
+    enumerable: true,
+    get(this: unknown): PlayerDeliveryMode {
+      return readDistributorPlayerMode(this);
+    },
+  },
+  distributorMode: {
+    enumerable: true,
+    get(this: unknown): DistributorDeliveryMode {
+      return readDistributorDeliveryMode(this);
+    },
+  },
+  recycleAll: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readDistributorRecycleAll(this);
+    },
+  },
+  botAutoReplenish: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readDistributorBotAutoReplenish(this);
+    },
+  },
+  maxChargePower: {
+    enumerable: true,
+    get(this: unknown): number {
+      return readDistributorMaxChargePower(this);
+    },
+  },
+});
+
+Object.defineProperties(LogisticsDistributorDraftHandle.prototype, {
+  filterId: {
+    enumerable: true,
+    get(this: unknown): ItemId | undefined {
+      return readDistributorFilterId(this);
+    },
+    set(this: unknown, v: ItemId | undefined) {
+      const h = BaseBuildingHandle.require(this);
+      setDistributorFilterId(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  playerMode: {
+    enumerable: true,
+    get(this: unknown): PlayerDeliveryMode {
+      return readDistributorPlayerMode(this);
+    },
+    set(this: unknown, v: PlayerDeliveryMode) {
+      const h = BaseBuildingHandle.require(this);
+      setDistributorPlayerMode(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  distributorMode: {
+    enumerable: true,
+    get(this: unknown): DistributorDeliveryMode {
+      return readDistributorDeliveryMode(this);
+    },
+    set(this: unknown, v: DistributorDeliveryMode) {
+      const h = BaseBuildingHandle.require(this);
+      setDistributorDeliveryMode(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+  recycleAll: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readDistributorRecycleAll(this);
+    },
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setDistributorRecycleAll(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+    },
+  },
+  botAutoReplenish: {
+    enumerable: true,
+    get(this: unknown): boolean {
+      return readDistributorBotAutoReplenish(this);
+    },
+    set(this: unknown, v: boolean) {
+      const h = BaseBuildingHandle.require(this);
+      setDistributorBotAutoReplenish(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+  maxChargePower: {
+    enumerable: true,
+    get(this: unknown): number {
+      return readDistributorMaxChargePower(this);
+    },
+    set(this: unknown, v: number) {
+      const h = BaseBuildingHandle.require(this);
+      setDistributorMaxChargePower(
+        BaseBuildingHandle.requireSession(h),
+        BaseBuildingHandle.idOf(h),
+        v,
+      );
+    },
+  },
+});
+
 type BuildingHandleCtor = new (
   viewBinding: FactoryViewBinding,
   id: number,
@@ -3162,6 +3394,8 @@ const READ_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.fr
   [BuildingKind.AdvancedMiningMachine]: AdvancedMiningMachineReadHandle,
   [BuildingKind.EMRailEjector]: EMRailEjectorReadHandle,
   [BuildingKind.VerticalLaunchingSilo]: VerticalLaunchingSiloReadHandle,
+  [BuildingKind.AutomaticPiler]: AutomaticPilerReadHandle,
+  [BuildingKind.LogisticsDistributor]: LogisticsDistributorReadHandle,
 });
 
 const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.freeze({
@@ -3200,6 +3434,8 @@ const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.f
   [BuildingKind.AdvancedMiningMachine]: AdvancedMiningMachineDraftHandle,
   [BuildingKind.EMRailEjector]: EMRailEjectorDraftHandle,
   [BuildingKind.VerticalLaunchingSilo]: VerticalLaunchingSiloDraftHandle,
+  [BuildingKind.AutomaticPiler]: AutomaticPilerReadHandle,
+  [BuildingKind.LogisticsDistributor]: LogisticsDistributorDraftHandle,
 });
 
 for (const proto of [

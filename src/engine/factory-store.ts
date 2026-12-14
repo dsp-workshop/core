@@ -54,6 +54,8 @@ export const BuildingKind = Object.freeze({
   AdvancedMiningMachine: "AdvancedMiningMachine",
   EMRailEjector: "EMRailEjector",
   VerticalLaunchingSilo: "VerticalLaunchingSilo",
+  AutomaticPiler: "AutomaticPiler",
+  LogisticsDistributor: "LogisticsDistributor",
 } as const);
 
 /** Discriminated string literal union of supported {@link BuildingKind} values. */
@@ -96,6 +98,8 @@ export const KIND_CODE = Object.freeze({
   AdvancedMiningMachine: 32,
   EMRailEjector: 33,
   VerticalLaunchingSilo: 34,
+  AutomaticPiler: 35,
+  LogisticsDistributor: 36,
 } as const);
 
 export type KindCode = (typeof KIND_CODE)[keyof typeof KIND_CODE];
@@ -136,6 +140,8 @@ export const CODE_TO_KIND: readonly BuildingKind[] = Object.freeze([
   BuildingKind.AdvancedMiningMachine,
   BuildingKind.EMRailEjector,
   BuildingKind.VerticalLaunchingSilo,
+  BuildingKind.AutomaticPiler,
+  BuildingKind.LogisticsDistributor,
 ]);
 
 export const KIND_TO_CODE: Readonly<Record<BuildingKind, KindCode>> = KIND_CODE;
@@ -152,6 +158,19 @@ export const BUILDING_FLAGS = Object.freeze({
   AUTO_ORBIT: 1 << 8,
   EJECTOR_ORBIT_SHIFT: 9,
   EJECTOR_ORBIT_MASK: 0x1f << 9,
+  // LogisticsDistributor packs all its per-building state exclusively into its flags uint32:
+  // bits 0..1 = playerMode (0..3, default 2 = Both)
+  // bits 2..3 = distributorMode (0..2, default 0 = Disabled)
+  // bit 4 = recycleAll (0..1)
+  // bit 5 = botAutoReplenish (0..1)
+  // bits 6..29 = maxChargePower in watts (900_000..9_000_000, default 1_800_000 = 1.8 MW)
+  DIST_PLAYER_MODE_MASK: 0x3,
+  DIST_MODE_SHIFT: 2,
+  DIST_MODE_MASK: 0x3 << 2,
+  DIST_RECYCLE_ALL: 1 << 4,
+  DIST_BOT_AUTO_REPLENISH: 1 << 5,
+  DIST_POWER_WATTS_SHIFT: 6,
+  DIST_DEFAULT_FLAGS: 2 | (1_800_000 << 6),
 } as const);
 
 export const EDGE_KIND = Object.freeze({
@@ -973,6 +992,7 @@ export function allocDecodedSparseEntry(
     case KIND_CODE.MiningMachine:
     case KIND_CODE.WaterPump:
     case KIND_CODE.OilExtractor:
+    case KIND_CODE.AutomaticPiler:
       allocPortEntry(store.port4Pool, store, slot);
       return;
     case KIND_CODE.Fractionator:
@@ -1851,6 +1871,7 @@ export function getPortPoolForKind(store: FactoryStore, kindCode: number): PortP
     case KIND_CODE.MiningMachine:
     case KIND_CODE.WaterPump:
     case KIND_CODE.OilExtractor:
+    case KIND_CODE.AutomaticPiler:
       return store.port4Pool;
     case KIND_CODE.Fractionator:
       return store.fractionatorPool;
@@ -1923,6 +1944,7 @@ function updateSparseOwnerSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.MiningMachine:
     case KIND_CODE.WaterPump:
     case KIND_CODE.OilExtractor:
+    case KIND_CODE.AutomaticPiler:
       store.port4Pool.ownerSlot[sIdx] = slot;
       return;
     case KIND_CODE.Fractionator:
@@ -1986,6 +2008,7 @@ function freeSparseEntryForSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.MiningMachine:
     case KIND_CODE.WaterPump:
     case KIND_CODE.OilExtractor:
+    case KIND_CODE.AutomaticPiler:
       freePortPoolEntry(store, store.port4Pool, sIdx);
       return;
     case KIND_CODE.Fractionator:
@@ -2408,7 +2431,9 @@ export function addBuildingDirect(
   store.flags[slot] =
     kindCode === KIND_CODE.StorageTank
       ? BUILDING_FLAGS.TANK_INPUT_ENABLED | BUILDING_FLAGS.TANK_OUTPUT_ENABLED
-      : 0;
+      : kindCode === KIND_CODE.LogisticsDistributor
+        ? BUILDING_FLAGS.DIST_DEFAULT_FLAGS
+        : 0;
   store.recipeId[slot] = 0;
   store.filterId[slot] = 0;
   store.beltOutSlot[slot] = -1;
@@ -2441,6 +2466,7 @@ export function addBuildingDirect(
     case KIND_CODE.MiningMachine:
     case KIND_CODE.WaterPump:
     case KIND_CODE.OilExtractor:
+    case KIND_CODE.AutomaticPiler:
       allocPortEntry(store.port4Pool, store, slot);
       break;
     case KIND_CODE.Fractionator:
@@ -2814,6 +2840,7 @@ export function restoreBuildingSnapshotAtSlot(
     case KIND_CODE.MiningMachine:
     case KIND_CODE.WaterPump:
     case KIND_CODE.OilExtractor:
+    case KIND_CODE.AutomaticPiler:
       allocPortEntry(store.port4Pool, store, destSlot);
       break;
     case KIND_CODE.Fractionator:
@@ -3819,6 +3846,13 @@ export function stackDirect(store: FactoryStore, topSlot: number, bottomSlot: nu
     maxLayers = 8;
   } else if (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) {
     maxLayers = 8;
+  } else if (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) {
+    maxLayers = 64;
+  } else if (
+    topKind === KIND_CODE.LogisticsDistributor &&
+    (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.DepotMkII)
+  ) {
+    maxLayers = 8;
   } else {
     throw new FactoryError(
       FactoryErrorCode.INVALID_ARGUMENT,
@@ -3826,7 +3860,7 @@ export function stackDirect(store: FactoryStore, topSlot: number, bottomSlot: nu
     );
   }
 
-  // Walk bottom chain to detect cycles and count layers
+  // Walk bottom chain to detect cycles and count non-distributor layers
   let baseBottom = bottomSlot;
   let bottomCount = 1;
   while ((store.stackBottomSlot[baseBottom] ?? -1) >= 0) {
@@ -3840,14 +3874,16 @@ export function stackDirect(store: FactoryStore, topSlot: number, bottomSlot: nu
     }
   }
 
-  // Walk downward/upward from topSlot to count upper chain and detect cycles
-  let upperCount = 1;
+  // Walk upward from topSlot to count upper non-distributor layers and detect cycles
+  let upperCount = topKind === KIND_CODE.LogisticsDistributor ? 0 : 1;
   let cursor = store.stackTopSlot[topSlot] ?? -1;
   while (cursor >= 0) {
     if (cursor === bottomSlot) {
       throw new FactoryError(FactoryErrorCode.INVALID_STATE, "Stacking would create a cycle.");
     }
-    upperCount += 1;
+    if ((store.kind[cursor] ?? 0) !== KIND_CODE.LogisticsDistributor) {
+      upperCount += 1;
+    }
     cursor = store.stackTopSlot[cursor] ?? -1;
     if (bottomCount + upperCount > maxLayers) {
       break;

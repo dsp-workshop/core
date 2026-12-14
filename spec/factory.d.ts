@@ -11,6 +11,7 @@ import type {
   AssemblingMachineDraft,
   AssemblingMachineInitOptions,
 } from "./buildings/assembling-machine.js";
+import type { AutomaticPiler, AutomaticPilerInitOptions } from "./buildings/automatic-piler.js";
 import type {
   AnyBuilding,
   AnyBuildingDraft,
@@ -43,6 +44,11 @@ import type {
   InterstellarLogisticsStationInitOptions,
 } from "./buildings/interstellar-logistics-station.js";
 import type { Lab, LabDraft, LabInitOptions } from "./buildings/lab.js";
+import type {
+  LogisticsDistributor,
+  LogisticsDistributorDraft,
+  LogisticsDistributorInitOptions,
+} from "./buildings/logistics-distributor.js";
 import type {
   MiniFusionPowerPlant,
   MiniFusionPowerPlantInitOptions,
@@ -195,6 +201,10 @@ export interface FactoryDraft {
   add(options: EMRailEjectorInitOptions): EMRailEjectorDraft;
   /** Adds a new vertical launching silo to the factory. */
   add(options: VerticalLaunchingSiloInitOptions): VerticalLaunchingSiloDraft;
+  /** Adds a new automatic piler to the factory. */
+  add(options: AutomaticPilerInitOptions): AutomaticPiler;
+  /** Adds a new logistics distributor to the factory. */
+  add(options: LogisticsDistributorInitOptions): LogisticsDistributorDraft;
   /** Adds a new building matching the discriminated `itemId` inside `options`. */
   add(options: BuildingInitOptions): AnyBuildingDraft;
 
@@ -257,6 +267,10 @@ export interface FactoryDraft {
   stack(top: DepotMkII, bottom: DepotMkII): void;
   /** Stacks `top` fluid storage tank directly on top of another storage tank (maximum height `8` layers). */
   stack(top: StorageTank, bottom: StorageTank): void;
+  /** Stacks `top` automatic piler directly on top of another automatic piler with matching yaw. */
+  stack(top: AutomaticPiler, bottom: AutomaticPiler): void;
+  /** Stacks `top` logistics distributor directly on top of a Mk.I or Mk.II storage depot with matching yaw. */
+  stack(top: LogisticsDistributor, bottom: DepotMkI | DepotMkII): void;
 
   /**
    * Detaches `building` from its underlying stacked building without affecting `stackTop`.

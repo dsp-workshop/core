@@ -1,5 +1,6 @@
 import { addonPassesBeltPose, addonPassesBeltWorld } from "../analysis/addons.js";
 import { resolveMainInputSlot } from "../analysis/belt-inputs.js";
+import { getStackJointLocal } from "../buildings/stacking.js";
 import {
   type DiagnoseMergeOptions,
   type DiagnoseOptions,
@@ -442,12 +443,24 @@ function getStackLimit(kindCode: number): number {
   return 0;
 }
 
+function isMultiLevelGroundStackKind(kindCode: number): boolean {
+  return (
+    kindCode === KIND_CODE.Lab ||
+    kindCode === KIND_CODE.Splitter ||
+    kindCode === KIND_CODE.DepotMkI ||
+    kindCode === KIND_CODE.DepotMkII ||
+    kindCode === KIND_CODE.StorageTank ||
+    kindCode === KIND_CODE.AutomaticPiler
+  );
+}
+
 function isGroundOptionalKind(kindCode: number): boolean {
   return (
     kindCode === KIND_CODE.ConveyorBelt ||
     kindCode === KIND_CODE.Sorter ||
     kindCode === KIND_CODE.TrafficMonitor ||
-    kindCode === KIND_CODE.SprayCoater
+    kindCode === KIND_CODE.SprayCoater ||
+    kindCode === KIND_CODE.LogisticsDistributor
   );
 }
 
@@ -458,7 +471,10 @@ function canStackKinds(topKind: number, bottomKind: number): boolean {
     (topKind === KIND_CODE.DepotMkI &&
       (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)) ||
     (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) ||
-    (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank)
+    (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) ||
+    (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) ||
+    (topKind === KIND_CODE.LogisticsDistributor &&
+      (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.DepotMkII))
   );
 }
 
@@ -725,9 +741,14 @@ function runSingleViewDiagnostics(
       }
     }
 
-    // 2. STACK_LIMIT & NEED_GROUND
-    const maxStack = getStackLimit(kindCode);
-    if (maxStack > 0) {
+    // 2. STACK_LIMIT, NEED_GROUND, and NEED_DEPOT
+    if (kindCode === KIND_CODE.LogisticsDistributor) {
+      const bottom = store.stackBottomSlot[slot] ?? -1;
+      if (bottom < 0 || (includesFn !== undefined && !includesFn(bottom))) {
+        pushDiag(diagnostics, DiagnosticCode.NEED_DEPOT, [buildingRef(id)]);
+      }
+    } else if (isMultiLevelGroundStackKind(kindCode)) {
+      const maxStack = getStackLimit(kindCode);
       let depth = 1;
       let cur = slot;
       while (true) {
@@ -737,9 +758,9 @@ function runSingleViewDiagnostics(
         }
         cur = bottom;
         depth += 1;
-        if (depth > maxStack + 16) break;
+        if (depth > 128) break;
       }
-      if (depth > maxStack) {
+      if (maxStack > 0 && depth > maxStack) {
         pushDiag(diagnostics, DiagnosticCode.STACK_LIMIT, [buildingRef(id)]);
       }
       const baseZ = store.posZ[cur] ?? 0;
@@ -1133,8 +1154,19 @@ function findMergeStackSupport(
     if (targetIncludes !== undefined && !targetIncludes(tSlot)) continue;
     const tKind = target.kind[tSlot] ?? 0;
     if (!canStackKinds(item.kindCode, tKind)) continue;
-    const tSpec = BUILDING_SPECS[(target.itemId[tSlot] ?? 0) as BuildingItemId];
-    const tJointY = tSpec.lapJoint.y;
+    if (item.kindCode === KIND_CODE.LogisticsDistributor) {
+      const existingTop = target.stackTopSlot[tSlot] ?? -1;
+      if (existingTop >= 0 && (targetIncludes === undefined || targetIncludes(existingTop))) {
+        continue;
+      }
+      let yawDelta = Math.fround((item.yaw - (target.yaw[tSlot] ?? 0)) % 360);
+      if (yawDelta > 180) yawDelta -= 360;
+      else if (yawDelta < -180) yawDelta += 360;
+      if (Math.abs(yawDelta) > 0.01) {
+        continue;
+      }
+    }
+    const tJointY = getStackJointLocal(item.kindCode, target.itemId[tSlot] ?? 0).y;
     if (tJointY <= 0) continue;
     const tPosM = toMetres({
       x: target.posX[tSlot] ?? 0,
@@ -1332,6 +1364,7 @@ export function diagnoseMerge(
     if (
       d.code === DiagnosticCode.OUT_OF_HEIGHT ||
       d.code === DiagnosticCode.NEED_GROUND ||
+      d.code === DiagnosticCode.NEED_DEPOT ||
       d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS ||
       (zShift !== 0 && d.code === DiagnosticCode.EJECTOR_BLOCKED)
     ) {
@@ -1395,9 +1428,21 @@ export function diagnoseMerge(
       pushMergeDiag(out, DiagnosticCode.OUT_OF_HEIGHT, [buildingRef(item.srcId)], []);
     }
 
-    // Ground & combined stack checks
-    const maxStack = getStackLimit(item.kindCode);
-    if (maxStack > 0) {
+    // Ground, depot mount, & combined stack checks
+    if (item.kindCode === KIND_CODE.LogisticsDistributor) {
+      const srcBottom = sourceStore.stackBottomSlot[item.srcSlot] ?? -1;
+      if (srcBottom < 0 || (srcIncludes !== undefined && !srcIncludes(srcBottom))) {
+        let support = rootSupportCache.get(item.srcSlot);
+        if (support === undefined) {
+          support = findMergeStackSupport(targetStore, targetBvh, item, targetIncludes);
+          rootSupportCache.set(item.srcSlot, support);
+        }
+        if (support === null) {
+          pushMergeDiag(out, DiagnosticCode.NEED_DEPOT, [buildingRef(item.srcId)], []);
+        }
+      }
+    } else if (isMultiLevelGroundStackKind(item.kindCode)) {
+      const maxStack = getStackLimit(item.kindCode);
       let curSrc = item.srcSlot;
       let srcDepth = 1;
       while (true) {
@@ -1405,7 +1450,7 @@ export function diagnoseMerge(
         if (b < 0 || (srcIncludes !== undefined && !srcIncludes(b))) break;
         curSrc = b;
         srcDepth += 1;
-        if (srcDepth > 32) break;
+        if (srcDepth > 128) break;
       }
       const curPosZ =
         curSrc === item.srcSlot
@@ -1434,7 +1479,7 @@ export function diagnoseMerge(
         }
         if (support === null) {
           pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.srcId)], []);
-        } else if (support.combinedDepth + srcDepth > maxStack) {
+        } else if (maxStack > 0 && support.combinedDepth + srcDepth > maxStack) {
           pushMergeDiag(
             out,
             DiagnosticCode.STACK_LIMIT,
@@ -1720,8 +1765,11 @@ export function diagnoseMerge(
       queryScratch,
     );
     const support =
-      maxStack > 0 && item.pos.z > GROUND_HEIGHT_EPS
-        ? findMergeStackSupport(targetStore, targetBvh, item, targetIncludes)
+      (isMultiLevelGroundStackKind(item.kindCode) ||
+        item.kindCode === KIND_CODE.LogisticsDistributor) &&
+      item.pos.z > GROUND_HEIGHT_EPS
+        ? (rootSupportCache.get(item.srcSlot) ??
+          findMergeStackSupport(targetStore, targetBvh, item, targetIncludes))
         : null;
 
     for (let q = 0; q < queryScratch.length; q += 1) {
