@@ -1,3 +1,4 @@
+import { BUILDING_SPECS, type BuildingItemId, ItemId, RECIPES, type RecipeId } from "../catalog.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
@@ -19,13 +20,6 @@ import {
   STATION_PORT_STRIDE,
   STATION_STORAGE_STRIDE,
 } from "../engine/factory-store.js";
-import {
-  BUILDING_SPECS,
-  type BuildingItemId,
-  ItemId,
-  RECIPES,
-  type RecipeId,
-} from "../generated/catalog.js";
 import { validateFiniteAngle } from "../math/vec3.js";
 
 const MONITOR_TICKS_PER_SECOND = 60;

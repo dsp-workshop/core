@@ -1,28 +1,25 @@
+import type {
+  AssemblingMachineItemId,
+  AssemblingMachineRecipeId,
+  BuildingItemId,
+  ChemicalPlantItemId,
+  ChemicalPlantRecipeId,
+  ConveyorBeltItemId,
+  GroundCombatDroneItemId,
+  ItemId,
+  LabItemId,
+  LabRecipeId,
+  MiniatureParticleColliderRecipeId,
+  OilRefineryRecipeId,
+  RecipeId,
+  SignalIconId,
+  SmelterItemId,
+  SmelterRecipeId,
+  SorterItemId,
+  ToneId,
+} from "./catalog.js";
 import type { FactoryColumns } from "./engine/columns-view.js";
 import type { BuildingKind } from "./engine/factory-store.js";
-import {
-  type AssemblingMachineItemId,
-  type AssemblingMachineRecipeId,
-  type BuildingItemId,
-  type ChemicalPlantItemId,
-  type ChemicalPlantRecipeId,
-  type ConveyorBeltItemId,
-  type GroundCombatDroneItemId,
-  type ItemId,
-  type LabItemId,
-  type LabRecipeId,
-  type MiniatureParticleColliderRecipeId,
-  MONITOR_COMPARISON,
-  MONITOR_SANDBOX_MODE,
-  MONITOR_TRIGGER,
-  type OilRefineryRecipeId,
-  type RecipeId,
-  type SignalIconId,
-  type SmelterItemId,
-  type SmelterRecipeId,
-  type SorterItemId,
-  type ToneId,
-} from "./generated/catalog.js";
 import type { CircularSector, CubicBezier3, OrientedRect, Pose, Vector3 } from "./math/vec3.js";
 
 /** Physical port arrangement variant of a splitter. */
@@ -39,40 +36,40 @@ export const SplitterLayout = Object.freeze({
 export type SplitterLayout = (typeof SplitterLayout)[keyof typeof SplitterLayout];
 
 /** Cargo flow comparison operators for traffic monitors. */
-export const TrafficMonitorComparison: {
-  readonly Equal: 0;
-  readonly NotEqual: 1;
-  readonly GreaterThanOrEqual: 2;
-  readonly GreaterThan: 3;
-  readonly LessThanOrEqual: 4;
-  readonly LessThan: 5;
-} = MONITOR_COMPARISON;
+export const TrafficMonitorComparison = Object.freeze({
+  Equal: 0,
+  NotEqual: 1,
+  GreaterThanOrEqual: 2,
+  GreaterThan: 3,
+  LessThanOrEqual: 4,
+  LessThan: 5,
+} as const);
 
 /** Union of traffic monitor comparison operators. */
 export type TrafficMonitorComparison =
   (typeof TrafficMonitorComparison)[keyof typeof TrafficMonitorComparison];
 
 /** Warning and speaker trigger conditions for traffic monitors. */
-export const TrafficMonitorTrigger: {
-  readonly Disabled: 0;
-  readonly Fail: 1;
-  readonly Pass: 2;
-  readonly Occupied: 3;
-  readonly NotOccupied: 4;
-  readonly OccupiedAndFail: 5;
-  readonly NearbyGapAndFail: 6;
-} = MONITOR_TRIGGER;
+export const TrafficMonitorTrigger = Object.freeze({
+  Disabled: 0,
+  Fail: 1,
+  Pass: 2,
+  Occupied: 3,
+  NotOccupied: 4,
+  OccupiedAndFail: 5,
+  NearbyGapAndFail: 6,
+} as const);
 
 /** Union of traffic monitor trigger conditions. */
 export type TrafficMonitorTrigger =
   (typeof TrafficMonitorTrigger)[keyof typeof TrafficMonitorTrigger];
 
 /** Sandbox item generation or consumption modes for traffic monitors. */
-export const TrafficMonitorSandboxMode: {
-  readonly Disabled: 0;
-  readonly Supply: 1;
-  readonly Recycle: 2;
-} = MONITOR_SANDBOX_MODE;
+export const TrafficMonitorSandboxMode = Object.freeze({
+  Disabled: 0,
+  Supply: 1,
+  Recycle: 2,
+} as const);
 
 /** Union of traffic monitor sandbox modes. */
 export type TrafficMonitorSandboxMode =

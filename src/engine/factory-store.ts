@@ -6,7 +6,7 @@ import {
   RECIPES,
   RecipeType,
   SIGNAL_ICONS,
-} from "../generated/catalog.js";
+} from "../catalog.js";
 import {
   type Pose,
   type Quaternion,

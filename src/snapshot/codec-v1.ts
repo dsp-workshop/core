@@ -1,3 +1,4 @@
+import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
   allocDecodedSparseEntry,
@@ -25,7 +26,6 @@ import {
   STATION_STORAGE_STRIDE,
   slotOf,
 } from "../engine/factory-store.js";
-import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
 import { crc32 } from "../math/crc32.js";
 import { GRID_METRES, LAYER_METRES } from "../math/vec3.js";
 

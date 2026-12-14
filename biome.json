@@ -6,7 +6,6 @@
       "tests/**",
       "spec/**",
       "scripts/**",
-      "tools/**",
       "*.ts",
       "*.mjs",
       "*.json",

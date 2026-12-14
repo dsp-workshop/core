@@ -1,13 +1,13 @@
-import { DiagnosticCode } from "../contracts.js";
-import type { FactoryStore } from "../engine/factory-store.js";
-import { KIND_CODE } from "../engine/factory-store.js";
 import {
   BUILDING_SPECS,
   type BuildingItemId,
   type ColliderSpec,
   SPLITTER_MODEL_PORTS,
   type SplitterModelIndex,
-} from "../generated/catalog.js";
+} from "../catalog.js";
+import { DiagnosticCode } from "../contracts.js";
+import type { FactoryStore } from "../engine/factory-store.js";
+import { KIND_CODE } from "../engine/factory-store.js";
 import {
   exchangeRotation,
   GRID_METRES,

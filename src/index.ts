@@ -1,5 +1,25 @@
 export type { BlueprintExportOptions } from "./blueprint/projection.js";
 export {
+  type AssemblingMachineItemId,
+  type AssemblingMachineRecipeId,
+  type BuildingItemId,
+  type ChemicalPlantItemId,
+  type ChemicalPlantRecipeId,
+  type ConveyorBeltItemId,
+  type GroundCombatDroneItemId,
+  ItemId,
+  type LabItemId,
+  type LabRecipeId,
+  type MiniatureParticleColliderRecipeId,
+  type OilRefineryRecipeId,
+  RecipeId,
+  SignalIconId,
+  type SmelterItemId,
+  type SmelterRecipeId,
+  type SorterItemId,
+  ToneId,
+} from "./catalog.js";
+export {
   type Accumulator,
   type AccumulatorInitOptions,
   type AdvancedMiningMachine,
@@ -226,26 +246,6 @@ export {
   projectBlueprintToFactory as blueprintToFactory,
   projectFactoryToBlueprint as factoryToBlueprint,
 } from "./facade.js";
-export {
-  type AssemblingMachineItemId,
-  type AssemblingMachineRecipeId,
-  type BuildingItemId,
-  type ChemicalPlantItemId,
-  type ChemicalPlantRecipeId,
-  type ConveyorBeltItemId,
-  type GroundCombatDroneItemId,
-  ItemId,
-  type LabItemId,
-  type LabRecipeId,
-  type MiniatureParticleColliderRecipeId,
-  type OilRefineryRecipeId,
-  RecipeId,
-  SignalIconId,
-  type SmelterItemId,
-  type SmelterRecipeId,
-  type SorterItemId,
-  ToneId,
-} from "./generated/catalog.js";
 export { createHistory } from "./history/index.js";
 export type {
   CircularSector,

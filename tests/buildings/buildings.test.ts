@@ -23,8 +23,8 @@ import {
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
 import { computeSlotWorldGridPosition } from "../../src/buildings/connections.js";
+import { BUILDING_SPECS } from "../../src/catalog.js";
 import { createFactoryStore, requireSlot } from "../../src/engine/factory-store.js";
-import { BUILDING_SPECS } from "../../src/generated/catalog.js";
 import { toGrid, transformVec3ByQuat, vec3Add, yawQuaternion } from "../../src/math/vec3.js";
 
 function mustAt<T>(items: readonly T[], index: number): T {

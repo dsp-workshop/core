@@ -143,6 +143,15 @@ import {
   setTurretGroup,
   setTurretLayerPriority,
 } from "./buildings/validators.js";
+import {
+  BUILDING_SPECS,
+  type BuildingItemId,
+  type GroundCombatDroneItemId,
+  type ItemId,
+  type LabRecipeId,
+  type SignalIconId,
+  type ToneId,
+} from "./catalog.js";
 import type {
   AmmoTurret,
   AnyBuilding,
@@ -234,15 +243,6 @@ import {
   registerFactoryViewBinding,
   requireFactoryViewBinding,
 } from "./engine/view.js";
-import {
-  BUILDING_SPECS,
-  type BuildingItemId,
-  type GroundCombatDroneItemId,
-  type ItemId,
-  type LabRecipeId,
-  type SignalIconId,
-  type ToneId,
-} from "./generated/catalog.js";
 import type { CircularSector, OrientedRect, Quaternion, Vector3 } from "./math/vec3.js";
 import { decodeFactoryStoreV1, encodeFactoryStoreV1 } from "./snapshot/codec-v1.js";
 

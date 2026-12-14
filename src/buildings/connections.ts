@@ -1,3 +1,4 @@
+import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
@@ -16,7 +17,6 @@ import {
   SORTER_TARGET_KIND,
   slotOf,
 } from "../engine/factory-store.js";
-import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
 import {
   toGrid,
   toWorld,

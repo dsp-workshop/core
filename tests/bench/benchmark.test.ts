@@ -18,7 +18,7 @@ import {
   SplitterLayout,
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
-import { BUILDING_SPECS, type BuildingItemId } from "../../src/generated/catalog.js";
+import { BUILDING_SPECS, type BuildingItemId } from "../../src/catalog.js";
 
 interface BenchmarkRow {
   readonly scale: number;

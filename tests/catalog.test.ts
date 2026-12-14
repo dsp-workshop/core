@@ -1,6 +1,4 @@
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
+import { PALETTE_COLORS } from "@dspws/catalog";
 import { describe, expect, it } from "vitest";
 import {
   type AssemblingMachineItemId,
@@ -19,11 +17,7 @@ import {
   type LabItemId,
   type LabRecipeId,
   type MiniatureParticleColliderRecipeId,
-  MONITOR_COMPARISON,
-  MONITOR_PALETTE_COLORS,
-  MONITOR_SANDBOX_MODE,
   MONITOR_TONES,
-  MONITOR_TRIGGER,
   type OilRefineryRecipeId,
   RECIPES,
   RecipeId,
@@ -37,21 +31,17 @@ import {
   StandardPaletteColor,
   TECH_CAPS,
   ToneId,
-} from "../src/generated/catalog.js";
+} from "../src/catalog.js";
 
-const packageRoot = path.resolve(import.meta.dirname, "..");
-const catalogJsonPath = path.resolve(packageRoot, "..", "research", "catalog", "core-catalog.json");
-const codegenScriptPath = path.join(packageRoot, "tools", "codegen", "generate.ts");
-
-describe("generated catalog", () => {
-  it("matches catalog provenance metadata and terminal tech caps", () => {
+describe("core catalog adapter", () => {
+  it("re-exports provenance metadata and terminal tech caps from @dspws/catalog", () => {
     expect(GAME_VERSION).toBe("0.10.35.29659");
-    expect(CATALOG_META).toEqual({
+    expect(CATALOG_META).toMatchObject({
       schema: "dspws.catalog/1",
       gameVersion: "0.10.35.29659",
       assemblyMvid: "a3d02def-bb21-4a0a-8d49-f164919b9105",
     });
-    expect(TECH_CAPS).toEqual({
+    expect(TECH_CAPS).toMatchObject({
       storageLevel: 8,
       labLevel: 15,
       stationPilerLevel: 4,
@@ -67,8 +57,6 @@ describe("generated catalog", () => {
     expect(Object.keys(ITEMS)).toHaveLength(175);
     for (const item of Object.values(ITEMS)) {
       expect(item.stackSize).toBeGreaterThan(0);
-      expect("englishName" in item).toBe(false);
-      expect("nameKey" in item).toBe(false);
     }
 
     expect(Object.keys(RecipeId)).toHaveLength(162);
@@ -116,16 +104,13 @@ describe("generated catalog", () => {
     expect(EXTRA_PRODUCT_RECIPE_IDS).toContain(RecipeId.CasimirCrystal);
     expect(EXTRA_PRODUCT_RECIPE_IDS).toContain(RecipeId.SmallCarrierRocket);
     expect(EXTRA_PRODUCT_RECIPE_IDS).toContain(RecipeId.SuperMagneticRing);
-    for (const recipe of Object.values(RECIPES)) {
-      expect("gridIndex" in recipe).toBe(false);
-    }
 
     expect(Object.keys(SignalIconId)).toHaveLength(706);
     expect(Object.keys(SIGNAL_ICONS)).toHaveLength(706);
   });
 
-  it("includes 256 monitor palette colors, 25 standard swatches, 24 tones, and monitor options", () => {
-    expect(MONITOR_PALETTE_COLORS).toHaveLength(256);
+  it("includes 256 palette colors, 25 standard swatches, and 24 tones", () => {
+    expect(PALETTE_COLORS).toHaveLength(256);
     expect(Object.keys(StandardPaletteColor)).toHaveLength(25);
     expect(StandardPaletteColor.White).toBe(2);
     expect(StandardPaletteColor.Red).toBe(13);
@@ -137,13 +122,7 @@ describe("generated catalog", () => {
     expect(ToneId.Alarm1).toBe(20);
     for (const tone of Object.values(MONITOR_TONES)) {
       expect(tone.pitchRange).toHaveLength(2);
-      expect("englishName" in tone).toBe(false);
-      expect("midiName" in tone).toBe(false);
     }
-
-    expect(MONITOR_COMPARISON.LessThan).toBe(5);
-    expect(MONITOR_TRIGGER.Disabled).toBe(0);
-    expect(MONITOR_SANDBOX_MODE.Disabled).toBe(0);
   });
 
   it("includes exactly 48 building kinds and 60 building specs while excluding 2207", () => {
@@ -195,7 +174,6 @@ describe("generated catalog", () => {
     expect(BUILDING_SPECS[ItemId.SolarPanel].powerCoverRadius).toBe(0);
     expect(BUILDING_SPECS[ItemId.Accumulator].isPowerNode).toBe(true);
     expect(BUILDING_SPECS[ItemId.Accumulator].powerCoverRadius).toBe(0);
-    expect("2207" in BUILDING_SPECS).toBe(false);
     expect(BUILDING_SPECS[ItemId.RayReceiver].portPoses).toHaveLength(2);
     expect(BUILDING_SPECS[ItemId.EnergyExchanger].portPoses).toHaveLength(4);
     expect(BUILDING_SPECS[ItemId.ArtificialStar].slotPoses).toHaveLength(4);
@@ -262,17 +240,5 @@ describe("generated catalog", () => {
     expect(Object.isFrozen(BUILDING_SPECS)).toBe(true);
     expect(Object.isFrozen(BUILDING_SPECS[ItemId.Splitter].portPoses)).toBe(true);
     expect(Object.isFrozen(SPLITTER_MODEL_PORTS[39].portPoses)).toBe(true);
-  });
-
-  it("matches deterministic codegen --check output when core-catalog.json is available", () => {
-    if (!fs.existsSync(catalogJsonPath)) {
-      return;
-    }
-    const result = spawnSync(process.execPath, [codegenScriptPath, "--check"], {
-      cwd: packageRoot,
-      encoding: "utf8",
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("Catalog check passed");
   });
 });

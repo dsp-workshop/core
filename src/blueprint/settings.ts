@@ -1,5 +1,6 @@
 import type { BlueprintBuilding } from "@dspws/blueprint";
 import { computeSorterReach } from "../analysis/sorter.js";
+import { BUILDING_SPECS, type BuildingItemId, ItemId, RECIPES, type RecipeId } from "../catalog.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
   addBuildingDirect,
@@ -28,13 +29,6 @@ import {
   STATION_PORT_STRIDE,
   STATION_STORAGE_STRIDE,
 } from "../engine/factory-store.js";
-import {
-  BUILDING_SPECS,
-  type BuildingItemId,
-  ItemId,
-  RECIPES,
-  type RecipeId,
-} from "../generated/catalog.js";
 import {
   eulerYawPitchTiltToQuat,
   quatToEulerYawPitchTilt,

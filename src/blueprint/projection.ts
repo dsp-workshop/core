@@ -6,6 +6,12 @@ import {
   dateToTicks,
 } from "@dspws/blueprint";
 import { getStackJointLocal } from "../buildings/stacking.js";
+import {
+  BUILDING_SPECS,
+  type BuildingItemId,
+  GAME_VERSION,
+  type SignalIconId,
+} from "../catalog.js";
 import { cloneFactoryStoreView } from "../engine/clone.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
@@ -16,12 +22,6 @@ import {
   KIND_CODE,
 } from "../engine/factory-store.js";
 import type { FactoryViewBinding } from "../engine/view.js";
-import {
-  BUILDING_SPECS,
-  type BuildingItemId,
-  GAME_VERSION,
-  type SignalIconId,
-} from "../generated/catalog.js";
 import {
   toGrid,
   toMetres,

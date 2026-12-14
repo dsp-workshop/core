@@ -1,5 +1,5 @@
+import { BUILDING_SPECS, ItemId } from "../catalog.js";
 import type { FactoryStore } from "../engine/factory-store.js";
-import { BUILDING_SPECS, ItemId } from "../generated/catalog.js";
 import {
   type CircularSector,
   GRID_METRES,

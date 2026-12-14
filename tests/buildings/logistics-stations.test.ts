@@ -19,7 +19,7 @@ import {
   TransportMode,
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
-import { BUILDING_SPECS } from "../../src/generated/catalog.js";
+import { BUILDING_SPECS } from "../../src/catalog.js";
 import {
   GRID_METRES,
   toGrid,

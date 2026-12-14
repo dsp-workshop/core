@@ -1,7 +1,7 @@
+import { ItemId } from "../catalog.js";
 import type { Sorter, SorterSpeed } from "../contracts.js";
 import { BuildingKind, type FactoryStore, SORTER_TARGET_KIND } from "../engine/factory-store.js";
 import { requireLiveHandleInfo } from "../facade.js";
-import { ItemId } from "../generated/catalog.js";
 import { GRID_ANGLE, toWorld, vec3Length, vec3Normalize, vec3Sub } from "../math/vec3.js";
 
 const SORTER_ROUND_TRIP_NUMERATOR = 300_000;

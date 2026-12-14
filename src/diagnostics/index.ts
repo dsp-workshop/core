@@ -2,6 +2,13 @@ import { addonPassesBeltPose, addonPassesBeltWorld } from "../analysis/addons.js
 import { resolveMainInputSlot } from "../analysis/belt-inputs.js";
 import { getStackJointLocal } from "../buildings/stacking.js";
 import {
+  BUILDING_SPECS,
+  type BuildingItemId,
+  LAYER_METRES,
+  SPLITTER_MODEL_PORTS,
+  type SplitterModelIndex,
+} from "../catalog.js";
+import {
   type DiagnoseMergeOptions,
   type DiagnoseOptions,
   type Diagnostic,
@@ -29,13 +36,6 @@ import {
   transformScalarYaw,
 } from "../engine/merge.js";
 import { type FactoryViewBinding, requireFactoryViewBinding } from "../engine/view.js";
-import {
-  BUILDING_SPECS,
-  type BuildingItemId,
-  LAYER_METRES,
-  SPLITTER_MODEL_PORTS,
-  type SplitterModelIndex,
-} from "../generated/catalog.js";
 import {
   GRID_METRES,
   type Quaternion,

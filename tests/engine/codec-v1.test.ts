@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ItemId, RecipeId, SignalIconId, ToneId } from "../../src/catalog.js";
 import { createFactoryColumns } from "../../src/engine/columns-view.js";
 import { runEdit } from "../../src/engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../../src/engine/error.js";
@@ -8,7 +9,6 @@ import {
   EDGE_KIND,
   slotOf,
 } from "../../src/engine/factory-store.js";
-import { ItemId, RecipeId, SignalIconId, ToneId } from "../../src/generated/catalog.js";
 import { crc32 } from "../../src/math/crc32.js";
 import { eulerYawPitchTiltToQuat } from "../../src/math/vec3.js";
 import { decodeFactoryStoreV1, encodeFactoryStoreV1 } from "../../src/snapshot/codec-v1.js";

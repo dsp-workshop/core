@@ -1,5 +1,5 @@
+import { GRID_METRES, LAYER_METRES, SURFACE_RADIUS } from "../catalog.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
-import { GRID_METRES, LAYER_METRES, SURFACE_RADIUS } from "../generated/catalog.js";
 
 /**
  * 3D coordinate or vector in factory units.

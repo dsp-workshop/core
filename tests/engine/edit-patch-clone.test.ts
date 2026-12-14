@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ItemId, RecipeId } from "../../src/catalog.js";
 import { cloneFactoryStore, cloneFactoryStoreView } from "../../src/engine/clone.js";
 import { createFactoryColumns } from "../../src/engine/columns-view.js";
 import { applyPatch, runEdit } from "../../src/engine/edit-patch.js";
@@ -12,7 +13,6 @@ import {
   slotOf,
 } from "../../src/engine/factory-store.js";
 import { createFilteredViewBinding, createRootViewBinding } from "../../src/engine/view.js";
-import { ItemId, RecipeId } from "../../src/generated/catalog.js";
 
 function cloneSelection(store: FactoryStore, ids: readonly number[]): FactoryStore {
   return cloneFactoryStoreView(createFilteredViewBinding(createRootViewBinding(store), ids));

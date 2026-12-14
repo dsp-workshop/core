@@ -1,7 +1,7 @@
+import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import { type FactoryStore, KIND_CODE, requireSlot } from "../engine/factory-store.js";
-import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
 import {
   toGrid,
   toMetres,

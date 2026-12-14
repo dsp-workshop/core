@@ -26,7 +26,7 @@ import {
   RayReceiverMode,
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
-import { BUILDING_SPECS } from "../../src/generated/catalog.js";
+import { BUILDING_SPECS } from "../../src/catalog.js";
 import { crc32 } from "../../src/math/crc32.js";
 import {
   GRID_METRES,

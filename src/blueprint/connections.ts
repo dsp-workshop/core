@@ -1,6 +1,7 @@
 import type { BlueprintBuilding } from "@dspws/blueprint";
 import { computeSlotWorldGridPosition } from "../buildings/connections.js";
 import { getStackJointLocal } from "../buildings/stacking.js";
+import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import { FactoryError } from "../engine/error.js";
 import {
   BUILDING_FLAGS,
@@ -10,7 +11,6 @@ import {
   KIND_CODE,
   stackDirect,
 } from "../engine/factory-store.js";
-import { BUILDING_SPECS, type BuildingItemId } from "../generated/catalog.js";
 import {
   toGrid,
   toMetres,

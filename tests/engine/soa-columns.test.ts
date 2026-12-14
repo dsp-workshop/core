@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveMainInputSlot } from "../../src/analysis/belt-inputs.js";
+import { BUILDING_SPECS, type BuildingItemId, ItemId, RecipeId } from "../../src/catalog.js";
 import { createFactoryColumns } from "../../src/engine/columns-view.js";
 import { FactoryError, FactoryErrorCode } from "../../src/engine/error.js";
 import {
@@ -17,12 +18,6 @@ import {
   stackDirect,
   unstackDirect,
 } from "../../src/engine/factory-store.js";
-import {
-  BUILDING_SPECS,
-  type BuildingItemId,
-  ItemId,
-  RecipeId,
-} from "../../src/generated/catalog.js";
 import { crc32 } from "../../src/math/crc32.js";
 import {
   eulerYawPitchTiltToQuat,

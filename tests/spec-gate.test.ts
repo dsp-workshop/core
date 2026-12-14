@@ -35,23 +35,25 @@ function createTempPackageCopy(): string {
   fs.cpSync(path.join(packageRoot, "spec"), path.join(tmpDir, "spec"), { recursive: true });
   fs.cpSync(path.join(packageRoot, "src"), path.join(tmpDir, "src"), { recursive: true });
 
-  // Stage @dspws/blueprint contract in isolated temp node_modules for tsc declaration checks
-  const depSource = path.join(packageRoot, "node_modules", "@dspws", "blueprint");
-  const tmpDepDir = path.join(tmpDir, "node_modules", "@dspws", "blueprint");
-  fs.mkdirSync(path.join(tmpDepDir, "dist"), { recursive: true });
+  // Stage @dspws/* contracts in isolated temp node_modules for tsc declaration checks
+  for (const depName of ["blueprint", "catalog"]) {
+    const depSource = path.join(packageRoot, "node_modules", "@dspws", depName);
+    const tmpDepDir = path.join(tmpDir, "node_modules", "@dspws", depName);
+    fs.mkdirSync(path.join(tmpDepDir, "dist"), { recursive: true });
 
-  if (fs.existsSync(path.join(depSource, "dist", "index.d.ts"))) {
-    fs.copyFileSync(path.join(depSource, "package.json"), path.join(tmpDepDir, "package.json"));
-    fs.cpSync(path.join(depSource, "dist"), path.join(tmpDepDir, "dist"), { recursive: true });
-  } else {
-    const workspaceBlueprint = path.resolve(packageRoot, "..", "blueprint");
-    fs.copyFileSync(
-      path.join(workspaceBlueprint, "package.json"),
-      path.join(tmpDepDir, "package.json"),
-    );
-    fs.cpSync(path.join(workspaceBlueprint, "spec"), path.join(tmpDepDir, "dist"), {
-      recursive: true,
-    });
+    if (fs.existsSync(path.join(depSource, "dist", "index.d.ts"))) {
+      fs.copyFileSync(path.join(depSource, "package.json"), path.join(tmpDepDir, "package.json"));
+      fs.cpSync(path.join(depSource, "dist"), path.join(tmpDepDir, "dist"), { recursive: true });
+    } else {
+      const workspaceDep = path.resolve(packageRoot, "..", depName);
+      fs.copyFileSync(
+        path.join(workspaceDep, "package.json"),
+        path.join(tmpDepDir, "package.json"),
+      );
+      fs.cpSync(path.join(workspaceDep, "spec"), path.join(tmpDepDir, "dist"), {
+        recursive: true,
+      });
+    }
   }
 
   return tmpDir;
@@ -132,12 +134,13 @@ describe("@dspws/core public contract", () => {
     expect(() => blueprintToFactory(multiArea)).toThrowError(FactoryError);
   });
 
-  it("declares @dspws/blueprint as its sole workspace dependency", () => {
+  it("declares @dspws/blueprint and @dspws/catalog as its sole workspace dependencies", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")) as {
       dependencies?: Record<string, string>;
     };
     expect(pkg.dependencies).toEqual({
       "@dspws/blueprint": "workspace:*",
+      "@dspws/catalog": "workspace:*",
     });
   });
 });
