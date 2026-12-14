@@ -3,7 +3,6 @@ import {
   GAME_VERSION as CATALOG_GAME_VERSION,
   GRID_METRES as CATALOG_GRID_METRES,
   LAYER_METRES as CATALOG_LAYER_METRES,
-  CATALOG_META as CATALOG_PACKAGE_META,
   SURFACE_RADIUS as CATALOG_SURFACE_RADIUS,
   TECH_CAPS as CATALOG_TECH_CAPS,
   type AssemblingMachineItemId as CatalogAssemblingMachineItemId,
@@ -54,7 +53,6 @@ export type SignalIconSpec = SignalIconProto;
 export type ToneSpec = ToneProto;
 
 export const GAME_VERSION: typeof CATALOG_GAME_VERSION = CATALOG_GAME_VERSION;
-export const CATALOG_META = CATALOG_PACKAGE_META;
 export const TECH_CAPS = CATALOG_TECH_CAPS;
 export const CARGO_TABLES = CATALOG_CARGO_TABLES;
 export const GRID_METRES: number = CATALOG_GRID_METRES;

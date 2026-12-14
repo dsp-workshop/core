@@ -6,7 +6,6 @@ import {
   BUILDING_SPECS,
   type BuildingItemId,
   type BuildingKind,
-  CATALOG_META,
   type ChemicalPlantItemId,
   type ChemicalPlantRecipeId,
   type ConveyorBeltItemId,
@@ -34,13 +33,8 @@ import {
 } from "../src/catalog.js";
 
 describe("core catalog adapter", () => {
-  it("re-exports provenance metadata and terminal tech caps from @dspws/catalog", () => {
+  it("re-exports game version and terminal tech caps from @dspws/catalog", () => {
     expect(GAME_VERSION).toBe("0.10.35.29659");
-    expect(CATALOG_META).toMatchObject({
-      schema: "dspws.catalog/1",
-      gameVersion: "0.10.35.29659",
-      assemblyMvid: "a3d02def-bb21-4a0a-8d49-f164919b9105",
-    });
     expect(TECH_CAPS).toMatchObject({
       storageLevel: 8,
       labLevel: 15,

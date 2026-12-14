@@ -212,4 +212,4 @@ pnpm build
 pnpm check
 ```
 
-`pnpm check` runs TypeScript type checking (`src` compiled under `"types": []`, `tests`, and catalog codegen), Biome lint and formatting checks, the bidirectional API specification gate (`check:spec` against [spec/index.d.ts](./spec/index.d.ts)), and the Vitest suite.
+`pnpm check` runs TypeScript type checking (`src` compiled under `"types": []` and `tests`), Biome lint and formatting checks, the bidirectional API specification gate (`check:spec` against [spec/index.d.ts](./spec/index.d.ts)), and the Vitest suite.
