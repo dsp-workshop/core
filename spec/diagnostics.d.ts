@@ -50,7 +50,7 @@ export declare const DiagnosticCode: {
   readonly SHIELD_TOO_CLOSE: "SHIELD_TOO_CLOSE";
   /** Two battlefield analysis bases lie closer than the minimum native spacing (`10 m`). */
   readonly BATTLE_BASE_TOO_CLOSE: "BATTLE_BASE_TOO_CLOSE";
-  /** Planet-wide building count exceeds the native per-planet limit (e.g. `80` for planetary shield generators). */
+  /** Planet-wide building count exceeds the native per-planet limit (`80` for planetary shield generators, `256` for holo beacons). */
   readonly EXCEEDED_MAXIMUM: "EXCEEDED_MAXIMUM";
 };
 

@@ -98,11 +98,11 @@ describe("FactoryError and math utilities", () => {
 });
 
 describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
-  it("supports all 59 building item IDs across 47 kinds with Math.fround alignment", () => {
+  it("supports all 60 building item IDs across 48 kinds with Math.fround alignment", () => {
     const store = createFactoryStore();
     const columns = createFactoryColumns(store);
     const allIds = Object.keys(BUILDING_SPECS).map(Number) as BuildingItemId[];
-    expect(allIds).toHaveLength(59);
+    expect(allIds).toHaveLength(60);
 
     const createdIds: number[] = [];
     for (let i = 0; i < allIds.length; i += 1) {
@@ -146,13 +146,13 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
       }
     }
 
-    expect(columns.count).toBe(59);
-    expect(columns.buildingId.length).toBe(59);
+    expect(columns.count).toBe(60);
+    expect(columns.buildingId.length).toBe(60);
     expect(columns.posX.buffer).toBe(store.posX.buffer);
     expect(columns.itemId.buffer).toBe(store.itemId.buffer);
     expect(columns.variant.buffer).toBe(store.variant.buffer);
 
-    for (let slot = 0; slot < 59; slot += 1) {
+    for (let slot = 0; slot < 60; slot += 1) {
       const id = createdIds[slot] ?? -1;
       expect(columns.buildingId[slot]).toBe(id);
       expect(columns.slotOf(id)).toBe(slot);
@@ -169,7 +169,7 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
 
   it("rejects unsupported buildings and non-finite coordinates or zero quaternions", () => {
     const store = createFactoryStore();
-    for (const badItemId of [ItemId.OrbitalCollector, ItemId.HoloBeacon, 9999]) {
+    for (const badItemId of [ItemId.OrbitalCollector, ItemId.Foundation, 9999]) {
       expect(() =>
         addBuildingDirect(store, { itemId: badItemId, position: { x: 0, y: 0, z: 0 } }),
       ).toThrowError(FactoryError);

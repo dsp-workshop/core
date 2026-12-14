@@ -6,6 +6,8 @@ import {
   BUILDING_FLAGS,
   encodeBattleBaseDroneId,
   type FactoryStore,
+  HOLO_BEACON_MAX_COMMENT_COLOR,
+  HOLO_BEACON_MAX_COMMENT_LENGTH,
   isTurretKindCode,
   isValidItemId,
   isValidRecipeForKind,
@@ -1673,4 +1675,209 @@ export function setBattleBaseCombatDroneId(
   const shift = index * 2;
   const next = ((current & ~(0x3 << shift)) | (code << shift)) >>> 0;
   session.setBattleBaseCombatDroneMask(id, next);
+}
+
+function requireHoloBeaconSlot(session: EditSession, id: number): number {
+  session.assertOpen();
+  const slot = requireSlot(session.store, id);
+  if ((session.store.kind[slot] ?? 0) !== KIND_CODE.HoloBeacon) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a holo beacon.");
+  }
+  return slot;
+}
+
+export function setHoloBeaconColor(session: EditSession, id: number, color: number): void {
+  requireHoloBeaconSlot(session, id);
+  const valid = checkIntRange(color, 0, 255, "color");
+  session.setHoloBeaconField(id, "color", valid);
+}
+
+export function setHoloBeaconHeight(session: EditSession, id: number, height: number): void {
+  requireHoloBeaconSlot(session, id);
+  const valid = checkFiniteRange(height, 5, 37.5, "height");
+  const heightCm = Math.max(500, Math.min(3750, Math.round(valid * 100)));
+  session.setHoloBeaconField(id, "heightCm", heightCm);
+}
+
+export function setHoloBeaconRadius(session: EditSession, id: number, radius: number): void {
+  requireHoloBeaconSlot(session, id);
+  const valid = checkFiniteRange(radius, 0, 5, "radius");
+  const radiusCm = Math.max(0, Math.min(500, Math.round(valid * 100)));
+  session.setHoloBeaconField(id, "radiusCm", radiusCm);
+}
+
+export function setHoloBeaconVisibility(session: EditSession, id: number, value: number): void {
+  requireHoloBeaconSlot(session, id);
+  if (value !== 0 && value !== 1 && value !== 2 && value !== 3 && value !== 4) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid HoloBeaconVisibility: ${String(value)}.`,
+    );
+  }
+  session.setHoloBeaconField(id, "visibility", value);
+}
+
+export function setHoloBeaconDetailLevel(session: EditSession, id: number, value: number): void {
+  requireHoloBeaconSlot(session, id);
+  if (value !== 0 && value !== 1 && value !== 2 && value !== 3) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid HoloBeaconDetailLevel: ${String(value)}.`,
+    );
+  }
+  session.setHoloBeaconField(id, "detailLevel", value);
+}
+
+export function setHoloBeaconIconId(
+  session: EditSession,
+  id: number,
+  iconId: number | undefined,
+): void {
+  requireHoloBeaconSlot(session, id);
+  if (iconId === undefined) {
+    session.setHoloBeaconField(id, "iconId", 0);
+    return;
+  }
+  if (typeof iconId !== "number" || !Number.isInteger(iconId) || !isValidSignalIconId(iconId)) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Invalid SignalIconId: ${String(iconId)}.`,
+    );
+  }
+  session.setHoloBeaconField(id, "iconId", iconId);
+}
+
+export function setHoloBeaconDigitalSignalChannel(
+  session: EditSession,
+  id: number,
+  channel: number,
+): void {
+  requireHoloBeaconSlot(session, id);
+  const valid = checkIntRange(channel, 0, 999, "digitalSignalChannel");
+  session.setHoloBeaconField(id, "digitalSignalChannel", valid);
+}
+
+export function setHoloBeaconAttractDarkFogRelay(
+  session: EditSession,
+  id: number,
+  enabled: boolean,
+): void {
+  requireHoloBeaconSlot(session, id);
+  if (typeof enabled !== "boolean") {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "attractDarkFogRelay must be a boolean value.",
+    );
+  }
+  session.setHoloBeaconField(id, "attractDarkFogRelay", enabled ? 1 : 0);
+}
+
+export function setHoloBeaconWord(session: EditSession, id: number, word: string): void {
+  requireHoloBeaconSlot(session, id);
+  if (typeof word !== "string") {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "word must be a string.");
+  }
+  session.setHoloBeaconText(id, "word", word);
+}
+
+export function setHoloBeaconName(session: EditSession, id: number, name: string): void {
+  requireHoloBeaconSlot(session, id);
+  if (typeof name !== "string") {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "name must be a string.");
+  }
+  session.setHoloBeaconText(id, "name", name);
+}
+
+export function setHoloBeaconTags(session: EditSession, id: number, tags: readonly string[]): void {
+  requireHoloBeaconSlot(session, id);
+  if (!Array.isArray(tags)) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "tags must be an array of strings.");
+  }
+  const normalized: string[] = new Array(tags.length);
+  for (let i = 0; i < tags.length; i += 1) {
+    const t = tags[i];
+    if (typeof t !== "string" || t.length === 0) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `tags[${i}] must be a non-empty string.`,
+      );
+    }
+    if (t.includes(";") || t.includes("；") || t.includes("\n") || t.includes("\r")) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `tags[${i}] cannot contain semicolons or line breaks.`,
+      );
+    }
+    normalized[i] = t;
+  }
+  session.setHoloBeaconTags(id, normalized);
+}
+
+export function setHoloBeaconComment(session: EditSession, id: number, comment: string): void {
+  const slot = requireHoloBeaconSlot(session, id);
+  if (typeof comment !== "string") {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "comment must be a string.");
+  }
+  if (comment.length > HOLO_BEACON_MAX_COMMENT_LENGTH) {
+    throw new FactoryError(
+      FactoryErrorCode.OUT_OF_RANGE,
+      `comment length ${comment.length} exceeds maximum ${HOLO_BEACON_MAX_COMMENT_LENGTH}.`,
+    );
+  }
+  const hIdx = session.store.sparseIndex[slot] ?? -1;
+  const prevColors = session.store.holoBeaconPool.commentColors[hIdx];
+  let nextColors: Int16Array | undefined;
+  if (prevColors !== undefined && comment.length > 0) {
+    const keepLen = Math.min(prevColors.length, comment.length);
+    let hasColor = false;
+    for (let i = 0; i < keepLen; i += 1) {
+      if ((prevColors[i] ?? -1) >= 0) {
+        hasColor = true;
+        break;
+      }
+    }
+    if (hasColor) {
+      nextColors = new Int16Array(comment.length).fill(-1);
+      for (let i = 0; i < keepLen; i += 1) {
+        nextColors[i] = prevColors[i] ?? -1;
+      }
+    }
+  }
+  session.setHoloBeaconComment(id, comment, nextColors);
+}
+
+export function setHoloBeaconCommentColors(
+  session: EditSession,
+  id: number,
+  colors: readonly (number | undefined)[],
+): void {
+  const slot = requireHoloBeaconSlot(session, id);
+  if (!Array.isArray(colors)) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      "commentColors must be an array of palette indices or undefined.",
+    );
+  }
+  const hIdx = session.store.sparseIndex[slot] ?? -1;
+  const comment = session.store.holoBeaconPool.comment[hIdx] ?? "";
+  if (colors.length > comment.length) {
+    throw new FactoryError(
+      FactoryErrorCode.OUT_OF_RANGE,
+      `commentColors length ${colors.length} exceeds comment length ${comment.length}.`,
+    );
+  }
+  let hasColor = false;
+  const buf = comment.length > 0 ? new Int16Array(comment.length).fill(-1) : undefined;
+  for (let i = 0; i < colors.length; i += 1) {
+    const c = colors[i];
+    if (c === undefined) {
+      continue;
+    }
+    const valid = checkIntRange(c, 0, HOLO_BEACON_MAX_COMMENT_COLOR, `commentColors[${i}]`);
+    if (buf !== undefined) {
+      buf[i] = valid;
+    }
+    hasColor = true;
+  }
+  session.setHoloBeaconComment(id, comment, hasColor ? buf : undefined);
 }

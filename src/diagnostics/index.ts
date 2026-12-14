@@ -102,6 +102,7 @@ const PLASMA_MIN_DIST_SQ = 110.25; // 10.5 m squared (native literal)
 const SHIELD_MIN_DIST_SQ = 1296; // 36.0 m squared (native literal)
 const BATTLE_BASE_MIN_DIST_SQ = 100; // 10.0 m squared (native literal)
 const MAX_SHIELD_GENERATORS = 80;
+const MAX_HOLO_BEACONS = 256;
 const EJECTOR_BLOCK_MIN_TOP_HEIGHT_M = 4.9;
 const EJECTOR_BLOCK_BASE_RADIUS_M = 7.2;
 const EJECTOR_BLOCK_ADVANCED_MINER_RADIUS_M = 14.6;
@@ -1088,11 +1089,24 @@ function runSingleViewDiagnostics(
     );
   }
 
-  // 5a. EXCEEDED_MAXIMUM (PlanetaryShieldGenerator planet cap = 80)
+  // 5a. EXCEEDED_MAXIMUM (PlanetaryShieldGenerator planet cap = 80, HoloBeacon planet cap = 256)
   const selfShields = spacingBuckets[SHIELD_SPACING_GROUP_INDEX]!;
   if (selfShields.length > MAX_SHIELD_GENERATORS) {
     for (let i = MAX_SHIELD_GENERATORS; i < selfShields.length; i += 1) {
       pushDiag(diagnostics, DiagnosticCode.EXCEEDED_MAXIMUM, [buildingRef(selfShields[i]!.id)]);
+    }
+  }
+  if (store.holoBeaconPool.count > MAX_HOLO_BEACONS) {
+    let beaconSeen = 0;
+    for (let i = 0; i < slots.length; i += 1) {
+      const slot = slots[i]!;
+      if ((store.kind[slot] ?? 0) !== KIND_CODE.HoloBeacon) continue;
+      beaconSeen += 1;
+      if (beaconSeen > MAX_HOLO_BEACONS) {
+        pushDiag(diagnostics, DiagnosticCode.EXCEEDED_MAXIMUM, [
+          buildingRef(store.buildingId[slot] ?? 0),
+        ]);
+      }
     }
   }
 
@@ -2070,6 +2084,34 @@ export function diagnoseMerge(
               [],
             );
           }
+        }
+      }
+    }
+  }
+
+  // 4a-bis. EXCEEDED_MAXIMUM for HoloBeacon (planet cap = 256)
+  if (sourceStore.holoBeaconPool.count > 0) {
+    const srcBeaconIds: number[] = [];
+    for (let i = 0; i < srcItems.length; i += 1) {
+      const si = srcItems[i]!;
+      if (si.kindCode === KIND_CODE.HoloBeacon) {
+        srcBeaconIds.push(si.srcId);
+      }
+    }
+    if (srcBeaconIds.length > 0) {
+      let tgtBeaconCount = 0;
+      if (targetStore.holoBeaconPool.count > 0) {
+        for (let i = 0; i < targetSlots.length; i += 1) {
+          const tSlot = targetSlots[i]!;
+          if ((targetStore.kind[tSlot] ?? 0) === KIND_CODE.HoloBeacon) {
+            tgtBeaconCount += 1;
+          }
+        }
+      }
+      if (tgtBeaconCount + srcBeaconIds.length > MAX_HOLO_BEACONS) {
+        const startIdx = Math.max(0, MAX_HOLO_BEACONS - tgtBeaconCount);
+        for (let i = startIdx; i < srcBeaconIds.length; i += 1) {
+          pushMergeDiag(out, DiagnosticCode.EXCEEDED_MAXIMUM, [buildingRef(srcBeaconIds[i]!)], []);
         }
       }
     }

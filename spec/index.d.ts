@@ -264,6 +264,13 @@ export type {
 } from "./buildings/production/oil-refinery.js";
 export type { Smelter, SmelterDraft, SmelterInitOptions } from "./buildings/production/smelter.js";
 export {
+  type HoloBeacon,
+  HoloBeaconDetailLevel,
+  type HoloBeaconDraft,
+  type HoloBeaconInitOptions,
+  HoloBeaconVisibility,
+} from "./buildings/utility/holo-beacon.js";
+export {
   type AssemblingMachineItemId,
   type AssemblingMachineRecipeId,
   type BuildingItemId,

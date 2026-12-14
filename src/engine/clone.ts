@@ -402,6 +402,52 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
     dst.sprayCoaterPool.ownerSlot.set(ssc.ownerSlot.subarray(0, ssc.count));
   }
 
+  const shp = source.holoBeaconPool;
+  if (shp.count > 0) {
+    const cap = Math.max(4, shp.count);
+    const word = new Array<string>(cap).fill("");
+    const tags = new Array<readonly string[]>(cap).fill(Object.freeze([]));
+    const name = new Array<string>(cap).fill("");
+    const comment = new Array<string>(cap).fill("");
+    const commentColors = new Array<Int16Array | undefined>(cap).fill(undefined);
+    for (let i = 0; i < shp.count; i += 1) {
+      word[i] = shp.word[i] ?? "";
+      tags[i] = Object.freeze([...(shp.tags[i] ?? [])]);
+      name[i] = shp.name[i] ?? "";
+      comment[i] = shp.comment[i] ?? "";
+      const c = shp.commentColors[i];
+      commentColors[i] = c !== undefined ? c.slice() : undefined;
+    }
+    dst.holoBeaconPool = {
+      count: shp.count,
+      capacity: cap,
+      ownerSlot: new Int32Array(cap).fill(-1),
+      color: new Uint8Array(cap),
+      heightCm: new Uint16Array(cap),
+      radiusCm: new Uint16Array(cap),
+      visibility: new Uint8Array(cap),
+      detailLevel: new Uint8Array(cap),
+      iconId: new Uint16Array(cap),
+      digitalSignalChannel: new Uint16Array(cap),
+      attractDarkFogRelay: new Uint8Array(cap),
+      word,
+      tags,
+      name,
+      comment,
+      commentColors,
+    };
+    const dhp = dst.holoBeaconPool;
+    dhp.ownerSlot.set(shp.ownerSlot.subarray(0, shp.count));
+    dhp.color.set(shp.color.subarray(0, shp.count));
+    dhp.heightCm.set(shp.heightCm.subarray(0, shp.count));
+    dhp.radiusCm.set(shp.radiusCm.subarray(0, shp.count));
+    dhp.visibility.set(shp.visibility.subarray(0, shp.count));
+    dhp.detailLevel.set(shp.detailLevel.subarray(0, shp.count));
+    dhp.iconId.set(shp.iconId.subarray(0, shp.count));
+    dhp.digitalSignalChannel.set(shp.digitalSignalChannel.subarray(0, shp.count));
+    dhp.attractDarkFogRelay.set(shp.attractDarkFogRelay.subarray(0, shp.count));
+  }
+
   return dst;
 }
 

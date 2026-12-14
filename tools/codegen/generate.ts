@@ -211,6 +211,7 @@ const BUILDING_KINDS = [
   "PlanetaryShieldGenerator",
   "BattlefieldAnalysisBase",
   "SRPlasmaTurret",
+  "HoloBeacon",
 ] as const;
 
 type BuildingKindName = (typeof BUILDING_KINDS)[number];
@@ -275,9 +276,10 @@ const ALLOWED_BUILDING_KIND_BY_ITEM_ID = new Map<number, BuildingKindName>([
   [3008, "PlanetaryShieldGenerator"],
   [3009, "BattlefieldAnalysisBase"],
   [3010, "SRPlasmaTurret"],
+  [2401, "HoloBeacon"],
 ]);
 
-const EXCLUDED_PREFAB_IDS = new Set<number>([2207, 2401]);
+const EXCLUDED_PREFAB_IDS = new Set<number>([2207]);
 
 const STANDARD_PALETTE_ENTRIES: readonly (readonly [string, number])[] = [
   ["White", 2],

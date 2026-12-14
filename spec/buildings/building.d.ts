@@ -161,6 +161,7 @@ import type {
   OilRefineryInitOptions,
 } from "./production/oil-refinery.js";
 import type { Smelter, SmelterDraft, SmelterInitOptions } from "./production/smelter.js";
+import type { HoloBeacon, HoloBeaconDraft, HoloBeaconInitOptions } from "./utility/holo-beacon.js";
 
 /** Supported building kind identifiers (single source of truth for {@link Building.kind}). */
 export declare const BuildingKind: {
@@ -211,6 +212,7 @@ export declare const BuildingKind: {
   readonly PlanetaryShieldGenerator: "PlanetaryShieldGenerator";
   readonly BattlefieldAnalysisBase: "BattlefieldAnalysisBase";
   readonly SRPlasmaTurret: "SRPlasmaTurret";
+  readonly HoloBeacon: "HoloBeacon";
 };
 
 /** Discriminated string literal union of supported {@link BuildingKind} values. */
@@ -305,7 +307,7 @@ export interface FixedArrayDraft<T> extends ReadonlyArray<T> {
   [index: number]: T;
 }
 
-/** Discriminated union of all 47 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Discriminated union of all 48 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -353,10 +355,11 @@ export type AnyBuilding =
   | SignalTower
   | PlanetaryShieldGenerator
   | BattlefieldAnalysisBase
-  | SRPlasmaTurret;
+  | SRPlasmaTurret
+  | HoloBeacon;
 
 /**
- * Discriminated union of all 47 concrete building handles returned inside {@link FactoryDraft},
+ * Discriminated union of all 48 concrete building handles returned inside {@link FactoryDraft},
  * exposing mutable `*Draft` interfaces for buildings with configurable properties and read-only
  * interfaces for buildings without mutable per-building configuration.
  */
@@ -407,9 +410,10 @@ export type AnyBuildingDraft =
   | SignalTower
   | PlanetaryShieldGenerator
   | BattlefieldAnalysisBaseDraft
-  | SRPlasmaTurretDraft;
+  | SRPlasmaTurretDraft
+  | HoloBeaconDraft;
 
-/** Discriminated union of all 47 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 48 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -457,4 +461,5 @@ export type BuildingInitOptions =
   | SignalTowerInitOptions
   | PlanetaryShieldGeneratorInitOptions
   | BattlefieldAnalysisBaseInitOptions
-  | SRPlasmaTurretInitOptions;
+  | SRPlasmaTurretInitOptions
+  | HoloBeaconInitOptions;

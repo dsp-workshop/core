@@ -68,6 +68,18 @@ export type StationScalarField =
   | "vesselAutoReplenish"
   | "miningSpeed";
 
+export type HoloBeaconNumericField =
+  | "color"
+  | "heightCm"
+  | "radiusCm"
+  | "visibility"
+  | "detailLevel"
+  | "iconId"
+  | "digitalSignalChannel"
+  | "attractDarkFogRelay";
+
+export type HoloBeaconTextField = "word" | "name";
+
 type PatchOp =
   | {
       readonly op: "removeBuilding";
@@ -122,6 +134,29 @@ type PatchOp =
       readonly op: "setBattleBaseCombatDroneMask";
       readonly buildingId: number;
       readonly mask: number;
+    }
+  | {
+      readonly op: "setHoloBeaconField";
+      readonly buildingId: number;
+      readonly field: HoloBeaconNumericField;
+      readonly value: number;
+    }
+  | {
+      readonly op: "setHoloBeaconText";
+      readonly buildingId: number;
+      readonly field: HoloBeaconTextField;
+      readonly value: string;
+    }
+  | {
+      readonly op: "setHoloBeaconTags";
+      readonly buildingId: number;
+      readonly tags: readonly string[];
+    }
+  | {
+      readonly op: "setHoloBeaconComment";
+      readonly buildingId: number;
+      readonly comment: string;
+      readonly commentColors: Int16Array | undefined;
     }
   | {
       readonly op: "setStationScalar";
@@ -202,6 +237,7 @@ function estimateOpBytes(op: PatchOp): number {
     case "setDepotBannedCount":
     case "setDepotCellFilter":
     case "setBattleBaseCombatDroneMask":
+    case "setHoloBeaconField":
     case "setStationScalar":
     case "setStationPortBinding":
     case "stackLink":
@@ -214,6 +250,16 @@ function estimateOpBytes(op: PatchOp): number {
     case "connectEdge":
     case "disconnectEdge":
       return 64;
+    case "setHoloBeaconText":
+      return 32 + op.value.length * 2;
+    case "setHoloBeaconTags":
+      return 32 + op.tags.reduce((acc, t) => acc + t.length * 2 + 8, 0);
+    case "setHoloBeaconComment":
+      return (
+        48 +
+        op.comment.length * 2 +
+        (op.commentColors !== undefined ? op.commentColors.byteLength : 0)
+      );
   }
 }
 
@@ -371,6 +417,67 @@ function writeMonitorField(
       return;
     case "digitalSignalChannel":
       mp.digitalSignalChannel[mIdx] = value;
+      return;
+  }
+}
+
+function readHoloBeaconField(
+  store: FactoryStore,
+  hIdx: number,
+  field: HoloBeaconNumericField,
+): number {
+  const hp = store.holoBeaconPool;
+  switch (field) {
+    case "color":
+      return hp.color[hIdx] ?? 83;
+    case "heightCm":
+      return hp.heightCm[hIdx] ?? 1250;
+    case "radiusCm":
+      return hp.radiusCm[hIdx] ?? 150;
+    case "visibility":
+      return hp.visibility[hIdx] ?? 2;
+    case "detailLevel":
+      return hp.detailLevel[hIdx] ?? 2;
+    case "iconId":
+      return hp.iconId[hIdx] ?? 0;
+    case "digitalSignalChannel":
+      return hp.digitalSignalChannel[hIdx] ?? 0;
+    case "attractDarkFogRelay":
+      return hp.attractDarkFogRelay[hIdx] ?? 0;
+  }
+}
+
+function writeHoloBeaconField(
+  store: FactoryStore,
+  hIdx: number,
+  field: HoloBeaconNumericField,
+  value: number,
+): void {
+  const hp = store.holoBeaconPool;
+  switch (field) {
+    case "color":
+      hp.color[hIdx] = value;
+      return;
+    case "heightCm":
+      hp.heightCm[hIdx] = value;
+      return;
+    case "radiusCm":
+      hp.radiusCm[hIdx] = value;
+      return;
+    case "visibility":
+      hp.visibility[hIdx] = value;
+      return;
+    case "detailLevel":
+      hp.detailLevel[hIdx] = value;
+      return;
+    case "iconId":
+      hp.iconId[hIdx] = value;
+      return;
+    case "digitalSignalChannel":
+      hp.digitalSignalChannel[hIdx] = value;
+      return;
+    case "attractDarkFogRelay":
+      hp.attractDarkFogRelay[hIdx] = value;
       return;
   }
 }
@@ -732,6 +839,84 @@ function applyOp(
         });
       }
       store.depotPool.combatDroneMask[dIdx] = op.mask;
+      deltaOut?.onUpdate(op.buildingId);
+      return;
+    }
+
+    case "setHoloBeaconField": {
+      const slot = requireSlot(store, op.buildingId);
+      const hIdx = store.sparseIndex[slot] ?? -1;
+      if (hIdx < 0) return;
+      if (inverseOut !== null) {
+        inverseOut.push({
+          op: "setHoloBeaconField",
+          buildingId: op.buildingId,
+          field: op.field,
+          value: readHoloBeaconField(store, hIdx, op.field),
+        });
+      }
+      writeHoloBeaconField(store, hIdx, op.field, op.value);
+      deltaOut?.onUpdate(op.buildingId);
+      return;
+    }
+
+    case "setHoloBeaconText": {
+      const slot = requireSlot(store, op.buildingId);
+      const hIdx = store.sparseIndex[slot] ?? -1;
+      if (hIdx < 0) return;
+      const hp = store.holoBeaconPool;
+      const prev = op.field === "word" ? (hp.word[hIdx] ?? "") : (hp.name[hIdx] ?? "");
+      if (inverseOut !== null) {
+        inverseOut.push({
+          op: "setHoloBeaconText",
+          buildingId: op.buildingId,
+          field: op.field,
+          value: prev,
+        });
+      }
+      if (op.field === "word") {
+        hp.word[hIdx] = op.value;
+      } else {
+        hp.name[hIdx] = op.value;
+      }
+      deltaOut?.onUpdate(op.buildingId);
+      return;
+    }
+
+    case "setHoloBeaconTags": {
+      const slot = requireSlot(store, op.buildingId);
+      const hIdx = store.sparseIndex[slot] ?? -1;
+      if (hIdx < 0) return;
+      const hp = store.holoBeaconPool;
+      if (inverseOut !== null) {
+        inverseOut.push({
+          op: "setHoloBeaconTags",
+          buildingId: op.buildingId,
+          tags: Object.freeze([...(hp.tags[hIdx] ?? [])]),
+        });
+      }
+      hp.tags[hIdx] = Object.freeze([...op.tags]);
+      deltaOut?.onUpdate(op.buildingId);
+      return;
+    }
+
+    case "setHoloBeaconComment": {
+      const slot = requireSlot(store, op.buildingId);
+      const hIdx = store.sparseIndex[slot] ?? -1;
+      if (hIdx < 0) return;
+      const hp = store.holoBeaconPool;
+      if (inverseOut !== null) {
+        const prevColors = hp.commentColors[hIdx];
+        inverseOut.push({
+          op: "setHoloBeaconComment",
+          buildingId: op.buildingId,
+          comment: hp.comment[hIdx] ?? "",
+          commentColors: prevColors !== undefined ? prevColors.slice() : undefined,
+        });
+      }
+      hp.comment[hIdx] = op.comment;
+      hp.commentColors[hIdx] =
+        op.commentColors !== undefined ? op.commentColors.slice() : undefined;
       deltaOut?.onUpdate(op.buildingId);
       return;
     }
@@ -1205,6 +1390,110 @@ export class EditSession {
       mask: prev,
     });
     this.store.depotPool.combatDroneMask[dIdx] = mask;
+    this.delta.onUpdate(buildingId);
+  }
+
+  setHoloBeaconField(buildingId: number, field: HoloBeaconNumericField, nextValue: number): void {
+    this.assertOpen();
+    const slot = requireSlot(this.store, buildingId);
+    if ((this.store.kind[slot] ?? 0) !== KIND_CODE.HoloBeacon) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a holo beacon.");
+    }
+    const hIdx = this.store.sparseIndex[slot] ?? -1;
+    const prev = readHoloBeaconField(this.store, hIdx, field);
+    if (prev === nextValue) {
+      return;
+    }
+    this.undoOps.push({
+      op: "setHoloBeaconField",
+      buildingId,
+      field,
+      value: prev,
+    });
+    writeHoloBeaconField(this.store, hIdx, field, nextValue);
+    this.delta.onUpdate(buildingId);
+  }
+
+  setHoloBeaconText(buildingId: number, field: HoloBeaconTextField, nextValue: string): void {
+    this.assertOpen();
+    const slot = requireSlot(this.store, buildingId);
+    if ((this.store.kind[slot] ?? 0) !== KIND_CODE.HoloBeacon) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a holo beacon.");
+    }
+    const hIdx = this.store.sparseIndex[slot] ?? -1;
+    const hp = this.store.holoBeaconPool;
+    const prev = field === "word" ? (hp.word[hIdx] ?? "") : (hp.name[hIdx] ?? "");
+    if (prev === nextValue) {
+      return;
+    }
+    this.undoOps.push({
+      op: "setHoloBeaconText",
+      buildingId,
+      field,
+      value: prev,
+    });
+    if (field === "word") {
+      hp.word[hIdx] = nextValue;
+    } else {
+      hp.name[hIdx] = nextValue;
+    }
+    this.delta.onUpdate(buildingId);
+  }
+
+  setHoloBeaconTags(buildingId: number, nextTags: readonly string[]): void {
+    this.assertOpen();
+    const slot = requireSlot(this.store, buildingId);
+    if ((this.store.kind[slot] ?? 0) !== KIND_CODE.HoloBeacon) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a holo beacon.");
+    }
+    const hIdx = this.store.sparseIndex[slot] ?? -1;
+    const hp = this.store.holoBeaconPool;
+    const prev = hp.tags[hIdx] ?? [];
+    if (prev.length === nextTags.length && prev.every((v, i) => v === nextTags[i])) {
+      return;
+    }
+    this.undoOps.push({
+      op: "setHoloBeaconTags",
+      buildingId,
+      tags: Object.freeze([...prev]),
+    });
+    hp.tags[hIdx] = Object.freeze([...nextTags]);
+    this.delta.onUpdate(buildingId);
+  }
+
+  setHoloBeaconComment(
+    buildingId: number,
+    nextComment: string,
+    nextCommentColors: Int16Array | undefined,
+  ): void {
+    this.assertOpen();
+    const slot = requireSlot(this.store, buildingId);
+    if ((this.store.kind[slot] ?? 0) !== KIND_CODE.HoloBeacon) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a holo beacon.");
+    }
+    const hIdx = this.store.sparseIndex[slot] ?? -1;
+    const hp = this.store.holoBeaconPool;
+    const prevComment = hp.comment[hIdx] ?? "";
+    const prevColors = hp.commentColors[hIdx];
+    const sameColors =
+      prevColors === undefined && nextCommentColors === undefined
+        ? true
+        : prevColors !== undefined &&
+          nextCommentColors !== undefined &&
+          prevColors.length === nextCommentColors.length &&
+          prevColors.every((v, i) => v === nextCommentColors[i]);
+    if (prevComment === nextComment && sameColors) {
+      return;
+    }
+    this.undoOps.push({
+      op: "setHoloBeaconComment",
+      buildingId,
+      comment: prevComment,
+      commentColors: prevColors !== undefined ? prevColors.slice() : undefined,
+    });
+    hp.comment[hIdx] = nextComment;
+    hp.commentColors[hIdx] =
+      nextCommentColors !== undefined ? nextCommentColors.slice() : undefined;
     this.delta.onUpdate(buildingId);
   }
 

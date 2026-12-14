@@ -66,6 +66,7 @@ export const BuildingKind = Object.freeze({
   PlanetaryShieldGenerator: "PlanetaryShieldGenerator",
   BattlefieldAnalysisBase: "BattlefieldAnalysisBase",
   SRPlasmaTurret: "SRPlasmaTurret",
+  HoloBeacon: "HoloBeacon",
 } as const);
 
 /** Discriminated string literal union of supported {@link BuildingKind} values. */
@@ -120,6 +121,7 @@ export const KIND_CODE = Object.freeze({
   PlanetaryShieldGenerator: 44,
   BattlefieldAnalysisBase: 45,
   SRPlasmaTurret: 46,
+  HoloBeacon: 47,
 } as const);
 
 export type KindCode = (typeof KIND_CODE)[keyof typeof KIND_CODE];
@@ -172,6 +174,7 @@ export const CODE_TO_KIND: readonly BuildingKind[] = Object.freeze([
   BuildingKind.PlanetaryShieldGenerator,
   BuildingKind.BattlefieldAnalysisBase,
   BuildingKind.SRPlasmaTurret,
+  BuildingKind.HoloBeacon,
 ]);
 
 export const KIND_TO_CODE: Readonly<Record<BuildingKind, KindCode>> = KIND_CODE;
@@ -232,6 +235,14 @@ export const BUILDING_FLAGS = Object.freeze({
 export const BATTLE_BASE_DRONE_SLOT_COUNT = 12;
 export const BATTLE_BASE_DRONE_CODE_TO_ID: readonly number[] = Object.freeze([0, 5101, 5102, 5103]);
 export const BATTLE_BASE_DEFAULT_DRONE_MASK = 0x555555;
+
+export const HOLO_BEACON_DEFAULT_COLOR = 83;
+export const HOLO_BEACON_DEFAULT_HEIGHT_CM = 1250;
+export const HOLO_BEACON_DEFAULT_RADIUS_CM = 150;
+export const HOLO_BEACON_DEFAULT_VISIBILITY = 2;
+export const HOLO_BEACON_DEFAULT_DETAIL_LEVEL = 2;
+export const HOLO_BEACON_MAX_COMMENT_LENGTH = 2000;
+export const HOLO_BEACON_MAX_COMMENT_COLOR = 167;
 
 export function encodeBattleBaseDroneId(itemId: number): number {
   switch (itemId) {
@@ -437,6 +448,25 @@ export interface MonitorPool {
   digitalSignalChannel: Uint16Array;
 }
 
+export interface HoloBeaconPool {
+  count: number;
+  capacity: number;
+  ownerSlot: Int32Array;
+  color: Uint8Array;
+  heightCm: Uint16Array;
+  radiusCm: Uint16Array;
+  visibility: Uint8Array;
+  detailLevel: Uint8Array;
+  iconId: Uint16Array;
+  digitalSignalChannel: Uint16Array;
+  attractDarkFogRelay: Uint8Array;
+  word: string[];
+  tags: (readonly string[])[];
+  name: string[];
+  comment: string[];
+  commentColors: (Int16Array | undefined)[];
+}
+
 export const STATION_PORT_STRIDE = 12;
 export const STATION_STORAGE_STRIDE = 5;
 
@@ -543,6 +573,7 @@ export interface FactoryStore {
   productionPool: SlotPool;
   fractionatorPool: PortPool;
   stationPool: StationPool;
+  holoBeaconPool: HoloBeaconPool;
 }
 
 export interface BuildingAddInput {
@@ -598,6 +629,22 @@ export interface StationSettingsSnapshot {
   readonly miningSpeed: number;
 }
 
+export interface HoloBeaconSettingsSnapshot {
+  readonly color: number;
+  readonly heightCm: number;
+  readonly radiusCm: number;
+  readonly visibility: number;
+  readonly detailLevel: number;
+  readonly iconId: number;
+  readonly digitalSignalChannel: number;
+  readonly attractDarkFogRelay: number;
+  readonly word: string;
+  readonly tags: readonly string[];
+  readonly name: string;
+  readonly comment: string;
+  readonly commentColors: Int16Array | undefined;
+}
+
 export interface BuildingSnapshot {
   readonly buildingId: number;
   readonly gen: number;
@@ -627,6 +674,7 @@ export interface BuildingSnapshot {
   readonly depotCellFilters?: Uint16Array;
   readonly depotCombatDroneMask?: number;
   readonly stationSettings?: StationSettingsSnapshot;
+  readonly holoBeaconSettings?: HoloBeaconSettingsSnapshot;
 }
 
 function createInt32Filled(length: number, value: number): Int32Array {
@@ -797,6 +845,27 @@ function createMonitorPool(capacity: number): MonitorPool {
   };
 }
 
+function createHoloBeaconPool(capacity: number): HoloBeaconPool {
+  return {
+    count: 0,
+    capacity,
+    ownerSlot: createInt32Filled(capacity, -1),
+    color: new Uint8Array(capacity),
+    heightCm: new Uint16Array(capacity),
+    radiusCm: new Uint16Array(capacity),
+    visibility: new Uint8Array(capacity),
+    detailLevel: new Uint8Array(capacity),
+    iconId: new Uint16Array(capacity),
+    digitalSignalChannel: new Uint16Array(capacity),
+    attractDarkFogRelay: new Uint8Array(capacity),
+    word: new Array<string>(capacity).fill(""),
+    tags: new Array<readonly string[]>(capacity).fill(Object.freeze([])),
+    name: new Array<string>(capacity).fill(""),
+    comment: new Array<string>(capacity).fill(""),
+    commentColors: new Array<Int16Array | undefined>(capacity).fill(undefined),
+  };
+}
+
 function createStationPool(capacity: number): StationPool {
   return {
     ...createPortPool(capacity, STATION_PORT_STRIDE),
@@ -893,6 +962,7 @@ export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryS
     productionPool: createSlotPool(16),
     fractionatorPool: createPortPool(16, 3),
     stationPool: createStationPool(16),
+    holoBeaconPool: createHoloBeaconPool(4),
   };
 }
 
@@ -982,6 +1052,7 @@ export function createFactoryStoreForClone(
     productionPool: createSlotPool(16),
     fractionatorPool: createPortPool(16, 3),
     stationPool: createStationPool(16),
+    holoBeaconPool: createHoloBeaconPool(4),
   };
 }
 
@@ -1027,6 +1098,7 @@ export function reserveDecodedStoreCapacities(
     readonly depots: number;
     readonly tanks: number;
     readonly stations: number;
+    readonly holoBeacons?: number;
   },
 ): void {
   if (counts.edges > store.edgeCapacity) {
@@ -1063,6 +1135,9 @@ export function reserveDecodedStoreCapacities(
   if (counts.stations > store.stationPool.capacity) {
     store.stationPool = createStationPool(counts.stations);
   }
+  if (counts.holoBeacons !== undefined && counts.holoBeacons > store.holoBeaconPool.capacity) {
+    store.holoBeaconPool = createHoloBeaconPool(counts.holoBeacons);
+  }
 }
 
 /** Reserves exact `BeltPool` capacity when `store.beltPool` is still empty during bulk decode. */
@@ -1095,6 +1170,9 @@ export function allocDecodedSparseEntry(
       return;
     case KIND_CODE.TrafficMonitor:
       allocMonitorEntry(store, slot);
+      return;
+    case KIND_CODE.HoloBeacon:
+      allocHoloBeaconEntry(store, slot);
       return;
     case KIND_CODE.SprayCoater:
       allocSprayCoaterEntry(store, slot);
@@ -1415,6 +1493,33 @@ function ensureMonitorPoolCapacity(pool: MonitorPool, needed: number): void {
   pool.capacity = cap;
 }
 
+function ensureHoloBeaconPoolCapacity(pool: HoloBeaconPool, needed: number): void {
+  if (needed <= pool.capacity) {
+    return;
+  }
+  let cap = pool.capacity;
+  while (cap < needed) {
+    cap *= 2;
+  }
+  pool.ownerSlot = growInt32(pool.ownerSlot, cap, -1);
+  pool.color = growUint8(pool.color, cap);
+  pool.heightCm = growUint16(pool.heightCm, cap);
+  pool.radiusCm = growUint16(pool.radiusCm, cap);
+  pool.visibility = growUint8(pool.visibility, cap);
+  pool.detailLevel = growUint8(pool.detailLevel, cap);
+  pool.iconId = growUint16(pool.iconId, cap);
+  pool.digitalSignalChannel = growUint16(pool.digitalSignalChannel, cap);
+  pool.attractDarkFogRelay = growUint8(pool.attractDarkFogRelay, cap);
+  while (pool.word.length < cap) {
+    pool.word.push("");
+    pool.tags.push(Object.freeze([]));
+    pool.name.push("");
+    pool.comment.push("");
+    pool.commentColors.push(undefined);
+  }
+  pool.capacity = cap;
+}
+
 function ensureStationPoolCapacity(pool: StationPool, needed: number): void {
   const prevCap = pool.capacity;
   ensurePortPoolCapacity(pool, needed);
@@ -1671,6 +1776,29 @@ function allocMonitorEntry(store: FactoryStore, slot: number): number {
   pool.outerFalloff[idx] = 720;
   pool.sandboxMode[idx] = 0;
   pool.digitalSignalChannel[idx] = 0;
+  store.sparseIndex[slot] = idx;
+  return idx;
+}
+
+function allocHoloBeaconEntry(store: FactoryStore, slot: number): number {
+  const pool = store.holoBeaconPool;
+  const idx = pool.count;
+  ensureHoloBeaconPoolCapacity(pool, idx + 1);
+  pool.count = idx + 1;
+  pool.ownerSlot[idx] = slot;
+  pool.color[idx] = HOLO_BEACON_DEFAULT_COLOR;
+  pool.heightCm[idx] = HOLO_BEACON_DEFAULT_HEIGHT_CM;
+  pool.radiusCm[idx] = HOLO_BEACON_DEFAULT_RADIUS_CM;
+  pool.visibility[idx] = HOLO_BEACON_DEFAULT_VISIBILITY;
+  pool.detailLevel[idx] = HOLO_BEACON_DEFAULT_DETAIL_LEVEL;
+  pool.iconId[idx] = 0;
+  pool.digitalSignalChannel[idx] = 0;
+  pool.attractDarkFogRelay[idx] = 0;
+  pool.word[idx] = "";
+  pool.tags[idx] = Object.freeze([]);
+  pool.name[idx] = "";
+  pool.comment[idx] = "";
+  pool.commentColors[idx] = undefined;
   store.sparseIndex[slot] = idx;
   return idx;
 }
@@ -1938,6 +2066,38 @@ function freeMonitorPoolEntry(store: FactoryStore, idx: number): void {
   pool.ownerSlot[last] = -1;
 }
 
+function freeHoloBeaconPoolEntry(store: FactoryStore, idx: number): void {
+  const pool = store.holoBeaconPool;
+  const last = pool.count - 1;
+  pool.count = last;
+  if (idx !== last) {
+    const movedOwner = pool.ownerSlot[last] ?? -1;
+    pool.ownerSlot[idx] = movedOwner;
+    pool.color[idx] = pool.color[last] ?? HOLO_BEACON_DEFAULT_COLOR;
+    pool.heightCm[idx] = pool.heightCm[last] ?? HOLO_BEACON_DEFAULT_HEIGHT_CM;
+    pool.radiusCm[idx] = pool.radiusCm[last] ?? HOLO_BEACON_DEFAULT_RADIUS_CM;
+    pool.visibility[idx] = pool.visibility[last] ?? HOLO_BEACON_DEFAULT_VISIBILITY;
+    pool.detailLevel[idx] = pool.detailLevel[last] ?? HOLO_BEACON_DEFAULT_DETAIL_LEVEL;
+    pool.iconId[idx] = pool.iconId[last] ?? 0;
+    pool.digitalSignalChannel[idx] = pool.digitalSignalChannel[last] ?? 0;
+    pool.attractDarkFogRelay[idx] = pool.attractDarkFogRelay[last] ?? 0;
+    pool.word[idx] = pool.word[last] ?? "";
+    pool.tags[idx] = pool.tags[last] ?? Object.freeze([]);
+    pool.name[idx] = pool.name[last] ?? "";
+    pool.comment[idx] = pool.comment[last] ?? "";
+    pool.commentColors[idx] = pool.commentColors[last];
+    if (movedOwner >= 0) {
+      store.sparseIndex[movedOwner] = idx;
+    }
+  }
+  pool.ownerSlot[last] = -1;
+  pool.word[last] = "";
+  pool.tags[last] = Object.freeze([]);
+  pool.name[last] = "";
+  pool.comment[last] = "";
+  pool.commentColors[last] = undefined;
+}
+
 function freeStationPoolEntry(store: FactoryStore, idx: number): void {
   const pool = store.stationPool;
   const last = pool.count - 1;
@@ -2061,6 +2221,9 @@ function updateSparseOwnerSlot(store: FactoryStore, slot: number): void {
     case KIND_CODE.TrafficMonitor:
       store.monitorPool.ownerSlot[sIdx] = slot;
       return;
+    case KIND_CODE.HoloBeacon:
+      store.holoBeaconPool.ownerSlot[sIdx] = slot;
+      return;
     case KIND_CODE.SprayCoater:
       store.sprayCoaterPool.ownerSlot[sIdx] = slot;
       return;
@@ -2125,6 +2288,9 @@ function freeSparseEntryForSlot(store: FactoryStore, slot: number): void {
       return;
     case KIND_CODE.TrafficMonitor:
       freeMonitorPoolEntry(store, sIdx);
+      return;
+    case KIND_CODE.HoloBeacon:
+      freeHoloBeaconPoolEntry(store, sIdx);
       return;
     case KIND_CODE.SprayCoater:
       freeSprayCoaterPoolEntry(store, sIdx);
@@ -2589,6 +2755,9 @@ export function addBuildingDirect(
     case KIND_CODE.TrafficMonitor:
       allocMonitorEntry(store, slot);
       break;
+    case KIND_CODE.HoloBeacon:
+      allocHoloBeaconEntry(store, slot);
+      break;
     case KIND_CODE.SprayCoater:
       allocSprayCoaterEntry(store, slot);
       break;
@@ -2810,6 +2979,29 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
     };
   }
 
+  if (kindCode === KIND_CODE.HoloBeacon && sIdx >= 0) {
+    const hp = store.holoBeaconPool;
+    const rawColors = hp.commentColors[sIdx];
+    return {
+      ...base,
+      holoBeaconSettings: {
+        color: hp.color[sIdx] ?? HOLO_BEACON_DEFAULT_COLOR,
+        heightCm: hp.heightCm[sIdx] ?? HOLO_BEACON_DEFAULT_HEIGHT_CM,
+        radiusCm: hp.radiusCm[sIdx] ?? HOLO_BEACON_DEFAULT_RADIUS_CM,
+        visibility: hp.visibility[sIdx] ?? HOLO_BEACON_DEFAULT_VISIBILITY,
+        detailLevel: hp.detailLevel[sIdx] ?? HOLO_BEACON_DEFAULT_DETAIL_LEVEL,
+        iconId: hp.iconId[sIdx] ?? 0,
+        digitalSignalChannel: hp.digitalSignalChannel[sIdx] ?? 0,
+        attractDarkFogRelay: hp.attractDarkFogRelay[sIdx] ?? 0,
+        word: hp.word[sIdx] ?? "",
+        tags: Object.freeze([...(hp.tags[sIdx] ?? [])]),
+        name: hp.name[sIdx] ?? "",
+        comment: hp.comment[sIdx] ?? "",
+        commentColors: rawColors !== undefined ? rawColors.slice() : undefined,
+      },
+    };
+  }
+
   if (
     (kindCode === KIND_CODE.DepotMkI ||
       kindCode === KIND_CODE.DepotMkII ||
@@ -2964,6 +3156,28 @@ export function restoreBuildingSnapshotAtSlot(
         mp.outerFalloff[mIdx] = ms.outerFalloff;
         mp.sandboxMode[mIdx] = ms.sandboxMode;
         mp.digitalSignalChannel[mIdx] = ms.digitalSignalChannel;
+      }
+      break;
+    }
+    case KIND_CODE.HoloBeacon: {
+      const hIdx = allocHoloBeaconEntry(store, destSlot);
+      const hs = snapshot.holoBeaconSettings;
+      if (hs !== undefined) {
+        const hp = store.holoBeaconPool;
+        hp.color[hIdx] = hs.color;
+        hp.heightCm[hIdx] = hs.heightCm;
+        hp.radiusCm[hIdx] = hs.radiusCm;
+        hp.visibility[hIdx] = hs.visibility;
+        hp.detailLevel[hIdx] = hs.detailLevel;
+        hp.iconId[hIdx] = hs.iconId;
+        hp.digitalSignalChannel[hIdx] = hs.digitalSignalChannel;
+        hp.attractDarkFogRelay[hIdx] = hs.attractDarkFogRelay;
+        hp.word[hIdx] = hs.word;
+        hp.tags[hIdx] = Object.freeze([...hs.tags]);
+        hp.name[hIdx] = hs.name;
+        hp.comment[hIdx] = hs.comment;
+        hp.commentColors[hIdx] =
+          hs.commentColors !== undefined ? hs.commentColors.slice() : undefined;
       }
       break;
     }

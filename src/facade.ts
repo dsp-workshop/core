@@ -82,6 +82,19 @@ import {
   setEnergyExchangerMode,
   setFacilityForceAcceleration,
   setFacilityRecipeId,
+  setHoloBeaconAttractDarkFogRelay,
+  setHoloBeaconColor,
+  setHoloBeaconComment,
+  setHoloBeaconCommentColors,
+  setHoloBeaconDetailLevel,
+  setHoloBeaconDigitalSignalChannel,
+  setHoloBeaconHeight,
+  setHoloBeaconIconId,
+  setHoloBeaconName,
+  setHoloBeaconRadius,
+  setHoloBeaconTags,
+  setHoloBeaconVisibility,
+  setHoloBeaconWord,
   setJammerPhaseShift,
   setLabResearchMode,
   setMonitorComparison,
@@ -152,6 +165,8 @@ import type {
   FixedArrayDraft,
   HasPorts,
   HasSlots,
+  HoloBeaconDetailLevel,
+  HoloBeaconVisibility,
   Lab,
   MergeOptions,
   PlayerDeliveryMode,
@@ -196,6 +211,11 @@ import {
   type FactoryStore,
   getPortPoolForKind,
   getSlotPoolForKind,
+  HOLO_BEACON_DEFAULT_COLOR,
+  HOLO_BEACON_DEFAULT_DETAIL_LEVEL,
+  HOLO_BEACON_DEFAULT_HEIGHT_CM,
+  HOLO_BEACON_DEFAULT_RADIUS_CM,
+  HOLO_BEACON_DEFAULT_VISIBILITY,
   KIND_CODE,
   PORT_DIR,
   requireSlot,
@@ -1185,6 +1205,9 @@ class SignalTowerReadHandle extends PowerSupplierReadHandle {}
 class PlanetaryShieldGeneratorReadHandle extends UprightBuildingHandle {}
 class BattlefieldAnalysisBaseReadHandle extends UprightBuildingHandle {}
 class BattlefieldAnalysisBaseDraftHandle extends BattlefieldAnalysisBaseReadHandle {}
+
+class HoloBeaconReadHandle extends UprightBuildingHandle {}
+class HoloBeaconDraftHandle extends HoloBeaconReadHandle {}
 
 Object.defineProperties(BaseBuildingHandle.prototype, {
   isRemoved: {
@@ -2706,6 +2729,7 @@ for (const consumerProto of [
   TurretReadHandle.prototype,
   PlanetaryShieldGeneratorReadHandle.prototype,
   BattlefieldAnalysisBaseReadHandle.prototype,
+  HoloBeaconReadHandle.prototype,
 ]) {
   applyPowerConsumerMethods(consumerProto);
 }
@@ -3823,6 +3847,124 @@ Object.defineProperties(BattlefieldAnalysisBaseDraftHandle.prototype, {
   },
 });
 
+function readHoloBeaconCommentColors(
+  store: FactoryStore,
+  hIdx: number,
+): readonly (number | undefined)[] {
+  const comment = hIdx >= 0 ? (store.holoBeaconPool.comment[hIdx] ?? "") : "";
+  const len = comment.length;
+  if (len === 0) {
+    return Object.freeze([]);
+  }
+  const raw = hIdx >= 0 ? store.holoBeaconPool.commentColors[hIdx] : undefined;
+  const out: (number | undefined)[] = new Array(len);
+  if (raw === undefined) {
+    out.fill(undefined);
+  } else {
+    for (let i = 0; i < len; i += 1) {
+      const c = raw[i] ?? -1;
+      out[i] = c >= 0 ? c : undefined;
+    }
+  }
+  return Object.freeze(out);
+}
+
+function buildHoloBeaconDescriptors(writable: boolean): PropertyDescriptorMap {
+  const make = <T>(
+    read: (store: FactoryStore, hIdx: number) => T,
+    write: (session: EditSession, id: number, v: T) => void,
+  ): PropertyDescriptor => {
+    const desc: PropertyDescriptor = {
+      enumerable: true,
+      get(this: unknown): T {
+        const h = BaseBuildingHandle.require(this);
+        const store = BaseBuildingHandle.storeOf(h);
+        const slot = BaseBuildingHandle.requireLiveSlot(h);
+        return read(store, store.sparseIndex[slot] ?? -1);
+      },
+    };
+    if (writable) {
+      desc.set = function (this: unknown, v: T) {
+        const h = BaseBuildingHandle.require(this);
+        write(BaseBuildingHandle.requireSession(h), BaseBuildingHandle.idOf(h), v);
+      };
+    }
+    return desc;
+  };
+
+  return {
+    color: make(
+      (store, hIdx) =>
+        hIdx >= 0
+          ? (store.holoBeaconPool.color[hIdx] ?? HOLO_BEACON_DEFAULT_COLOR)
+          : HOLO_BEACON_DEFAULT_COLOR,
+      setHoloBeaconColor,
+    ),
+    height: make(
+      (store, hIdx) =>
+        (hIdx >= 0
+          ? (store.holoBeaconPool.heightCm[hIdx] ?? HOLO_BEACON_DEFAULT_HEIGHT_CM)
+          : HOLO_BEACON_DEFAULT_HEIGHT_CM) / 100,
+      setHoloBeaconHeight,
+    ),
+    radius: make(
+      (store, hIdx) =>
+        (hIdx >= 0
+          ? (store.holoBeaconPool.radiusCm[hIdx] ?? HOLO_BEACON_DEFAULT_RADIUS_CM)
+          : HOLO_BEACON_DEFAULT_RADIUS_CM) / 100,
+      setHoloBeaconRadius,
+    ),
+    visibility: make(
+      (store, hIdx) =>
+        (hIdx >= 0
+          ? (store.holoBeaconPool.visibility[hIdx] ?? HOLO_BEACON_DEFAULT_VISIBILITY)
+          : HOLO_BEACON_DEFAULT_VISIBILITY) as HoloBeaconVisibility,
+      setHoloBeaconVisibility,
+    ),
+    detailLevel: make(
+      (store, hIdx) =>
+        (hIdx >= 0
+          ? (store.holoBeaconPool.detailLevel[hIdx] ?? HOLO_BEACON_DEFAULT_DETAIL_LEVEL)
+          : HOLO_BEACON_DEFAULT_DETAIL_LEVEL) as HoloBeaconDetailLevel,
+      setHoloBeaconDetailLevel,
+    ),
+    iconId: make((store, hIdx) => {
+      const raw = hIdx >= 0 ? (store.holoBeaconPool.iconId[hIdx] ?? 0) : 0;
+      return raw === 0 ? undefined : (raw as SignalIconId);
+    }, setHoloBeaconIconId),
+    digitalSignalChannel: make(
+      (store, hIdx) => (hIdx >= 0 ? (store.holoBeaconPool.digitalSignalChannel[hIdx] ?? 0) : 0),
+      setHoloBeaconDigitalSignalChannel,
+    ),
+    attractDarkFogRelay: make(
+      (store, hIdx) =>
+        hIdx >= 0 ? (store.holoBeaconPool.attractDarkFogRelay[hIdx] ?? 0) !== 0 : false,
+      setHoloBeaconAttractDarkFogRelay,
+    ),
+    word: make(
+      (store, hIdx) => (hIdx >= 0 ? (store.holoBeaconPool.word[hIdx] ?? "") : ""),
+      setHoloBeaconWord,
+    ),
+    tags: make(
+      (store, hIdx) =>
+        hIdx >= 0 ? Object.freeze([...(store.holoBeaconPool.tags[hIdx] ?? [])]) : Object.freeze([]),
+      setHoloBeaconTags,
+    ),
+    name: make(
+      (store, hIdx) => (hIdx >= 0 ? (store.holoBeaconPool.name[hIdx] ?? "") : ""),
+      setHoloBeaconName,
+    ),
+    comment: make(
+      (store, hIdx) => (hIdx >= 0 ? (store.holoBeaconPool.comment[hIdx] ?? "") : ""),
+      setHoloBeaconComment,
+    ),
+    commentColors: make(readHoloBeaconCommentColors, setHoloBeaconCommentColors),
+  };
+}
+
+Object.defineProperties(HoloBeaconReadHandle.prototype, buildHoloBeaconDescriptors(false));
+Object.defineProperties(HoloBeaconDraftHandle.prototype, buildHoloBeaconDescriptors(true));
+
 type BuildingHandleCtor = new (
   viewBinding: FactoryViewBinding,
   id: number,
@@ -3879,6 +4021,7 @@ const READ_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.fr
   [BuildingKind.PlanetaryShieldGenerator]: PlanetaryShieldGeneratorReadHandle,
   [BuildingKind.BattlefieldAnalysisBase]: BattlefieldAnalysisBaseReadHandle,
   [BuildingKind.SRPlasmaTurret]: SRPlasmaTurretReadHandle,
+  [BuildingKind.HoloBeacon]: HoloBeaconReadHandle,
 });
 
 const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.freeze({
@@ -3929,6 +4072,7 @@ const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.f
   [BuildingKind.PlanetaryShieldGenerator]: PlanetaryShieldGeneratorReadHandle,
   [BuildingKind.BattlefieldAnalysisBase]: BattlefieldAnalysisBaseDraftHandle,
   [BuildingKind.SRPlasmaTurret]: SRPlasmaTurretDraftHandle,
+  [BuildingKind.HoloBeacon]: HoloBeaconDraftHandle,
 });
 
 for (const proto of [

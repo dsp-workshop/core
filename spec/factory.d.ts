@@ -162,6 +162,7 @@ import type {
   OilRefineryInitOptions,
 } from "./buildings/production/oil-refinery.js";
 import type { SmelterDraft, SmelterInitOptions } from "./buildings/production/smelter.js";
+import type { HoloBeaconDraft, HoloBeaconInitOptions } from "./buildings/utility/holo-beacon.js";
 import type { FactoryColumns } from "./columns.js";
 import type { Vector3 } from "./geometry.js";
 
@@ -289,6 +290,8 @@ export interface FactoryDraft {
   add(options: BattlefieldAnalysisBaseInitOptions): BattlefieldAnalysisBaseDraft;
   /** Adds a new short-range plasma turret to the factory. */
   add(options: SRPlasmaTurretInitOptions): SRPlasmaTurretDraft;
+  /** Adds a new holo beacon to the factory. */
+  add(options: HoloBeaconInitOptions): HoloBeaconDraft;
   /** Adds a new building matching the discriminated `itemId` inside `options`. */
   add(options: BuildingInitOptions): AnyBuildingDraft;
 

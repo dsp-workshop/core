@@ -11,6 +11,13 @@ import {
   encodeBattleBaseDroneId,
   ensureBeltPoolEntry,
   type FactoryStore,
+  HOLO_BEACON_DEFAULT_COLOR,
+  HOLO_BEACON_DEFAULT_DETAIL_LEVEL,
+  HOLO_BEACON_DEFAULT_HEIGHT_CM,
+  HOLO_BEACON_DEFAULT_RADIUS_CM,
+  HOLO_BEACON_DEFAULT_VISIBILITY,
+  HOLO_BEACON_MAX_COMMENT_COLOR,
+  HOLO_BEACON_MAX_COMMENT_LENGTH,
   isValidItemId,
   isValidRecipeForKind,
   isValidSignalIconId,
@@ -40,6 +47,8 @@ const DISTRIBUTOR_PARAMETER_COUNT = 128;
 const TURRET_PARAMETER_COUNT = 128;
 const DEPOT_PARAMETER_COUNT = 110;
 const BATTLE_BASE_PARAMETER_COUNT = 110;
+const HOLO_BEACON_PARAMETER_COUNT = 2048;
+const HOLO_BEACON_COMMENT_COLOR_OFFSET = 47;
 const TANK_PARAMETER_COUNT = 2;
 const SPLITTER_PARAMETER_COUNT = 6;
 const STATION_PARAMETER_COUNT = 2048;
@@ -998,6 +1007,190 @@ function importBattleBaseRecord(
   return slot;
 }
 
+function escapeMarkerContent(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]!;
+    if (ch === "\\") {
+      out += "\\\\";
+    } else if (ch === "\n") {
+      out += "\\n";
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function unescapeMarkerContent(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]!;
+    if (ch === "\\" && i + 1 < s.length) {
+      i += 1;
+      const next = s[i]!;
+      if (next === "\\") {
+        out += "\\";
+      } else if (next === "n") {
+        out += "\n";
+      } else {
+        out += `\\${next}`;
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function splitMarkerContent4(content: string): readonly [string, string, string, string] {
+  const parts: string[] = [];
+  let start = 0;
+  for (let i = 0; i < 3; i += 1) {
+    const idx = content.indexOf("\n", start);
+    if (idx < 0) {
+      parts.push(content.slice(start));
+      start = content.length;
+      break;
+    }
+    parts.push(content.slice(start, idx));
+    start = idx + 1;
+  }
+  if (parts.length === 3) {
+    parts.push(content.slice(start));
+  }
+  while (parts.length < 4) {
+    parts.push("");
+  }
+  return [
+    unescapeMarkerContent(parts[0]!),
+    unescapeMarkerContent(parts[1]!),
+    unescapeMarkerContent(parts[2]!),
+    unescapeMarkerContent(parts[3]!),
+  ];
+}
+
+function importHoloBeaconRecord(
+  store: FactoryStore,
+  record: BlueprintBuilding,
+  position: Vector3,
+): number {
+  const params = requireSafeBuildingPosAndParams(record);
+  if (
+    record.recipeId !== 0 ||
+    record.filterId !== 0 ||
+    record.inputObjIndex !== -1 ||
+    record.outputObjIndex !== -1
+  ) {
+    throw invalidBlueprint(
+      `Native holo beacon ${record.index}: cannot have recipe, filter, or explicit links.`,
+    );
+  }
+  const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
+  const { slot } = addBuildingDirect(store, { itemId: ItemId.HoloBeacon, position, yaw });
+  const hIdx = store.sparseIndex[slot] ?? -1;
+  if (hIdx < 0) {
+    return slot;
+  }
+  const hp = store.holoBeaconPool;
+
+  if (params.length > 0 && params.length < HOLO_BEACON_PARAMETER_COUNT) {
+    throw invalidBlueprint(
+      `Native holo beacon ${record.index}: expected 0 or >=${HOLO_BEACON_PARAMETER_COUNT} parameters, got ${params.length}.`,
+    );
+  }
+  if (params.length >= HOLO_BEACON_PARAMETER_COUNT) {
+    const color = params[0] ?? HOLO_BEACON_DEFAULT_COLOR;
+    if (color < 0 || color > 255) {
+      throw invalidBlueprint(`Native holo beacon ${record.index}: invalid color ${color}.`);
+    }
+    const rawHeightCm = params[1] ?? HOLO_BEACON_DEFAULT_HEIGHT_CM;
+    const rawRadiusCm = params[2] ?? HOLO_BEACON_DEFAULT_RADIUS_CM;
+    const visibility = params[3] ?? HOLO_BEACON_DEFAULT_VISIBILITY;
+    if (visibility < 0 || visibility > 4) {
+      throw invalidBlueprint(
+        `Native holo beacon ${record.index}: invalid visibility ${visibility}.`,
+      );
+    }
+    const detailLevel = params[4] ?? HOLO_BEACON_DEFAULT_DETAIL_LEVEL;
+    if (detailLevel < 0 || detailLevel > 3) {
+      throw invalidBlueprint(
+        `Native holo beacon ${record.index}: invalid detailLevel ${detailLevel}.`,
+      );
+    }
+    const iconId = params[5] ?? 0;
+    if (iconId !== 0 && !isValidSignalIconId(iconId)) {
+      throw invalidBlueprint(`Native holo beacon ${record.index}: invalid iconId ${iconId}.`);
+    }
+    const channel = params[6] ?? 0;
+    if (channel < 0 || channel > 999) {
+      throw invalidBlueprint(
+        `Native holo beacon ${record.index}: invalid digitalSignalChannel ${channel}.`,
+      );
+    }
+    const dfFlags = params[7] ?? 0;
+
+    hp.color[hIdx] = color;
+    hp.heightCm[hIdx] = Math.max(500, Math.min(3750, rawHeightCm));
+    hp.radiusCm[hIdx] = Math.max(0, Math.min(500, rawRadiusCm));
+    hp.visibility[hIdx] = visibility;
+    hp.detailLevel[hIdx] = detailLevel;
+    hp.iconId[hIdx] = iconId;
+    hp.digitalSignalChannel[hIdx] = channel;
+    hp.attractDarkFogRelay[hIdx] = (dfFlags & 1) !== 0 ? 1 : 0;
+  }
+
+  const content = record.content;
+  if (content !== undefined && content.length > 0) {
+    const [word, rawTags, name, comment] = splitMarkerContent4(content);
+    if (comment.length > HOLO_BEACON_MAX_COMMENT_LENGTH) {
+      throw invalidBlueprint(
+        `Native holo beacon ${record.index}: comment length ${comment.length} exceeds ${HOLO_BEACON_MAX_COMMENT_LENGTH}.`,
+      );
+    }
+    const tags = rawTags
+      .split(/[;；]/)
+      .map((t) => t.replace(/[\r\n]/g, ""))
+      .filter((t) => t.length > 0);
+    hp.word[hIdx] = word;
+    hp.tags[hIdx] = Object.freeze(tags);
+    hp.name[hIdx] = name;
+    hp.comment[hIdx] = comment;
+
+    if (params.length >= HOLO_BEACON_PARAMETER_COUNT && comment.length > 0) {
+      const colorCount = params[HOLO_BEACON_COMMENT_COLOR_OFFSET] ?? 0;
+      if (
+        colorCount < 0 ||
+        colorCount > HOLO_BEACON_PARAMETER_COUNT - (HOLO_BEACON_COMMENT_COLOR_OFFSET + 1)
+      ) {
+        throw invalidBlueprint(
+          `Native holo beacon ${record.index}: invalid comment color count ${colorCount}.`,
+        );
+      }
+      if (colorCount > 0) {
+        const copyLen = Math.min(colorCount, comment.length);
+        const buf = new Int16Array(comment.length).fill(-1);
+        let hasColor = false;
+        for (let i = 0; i < copyLen; i += 1) {
+          const c = params[HOLO_BEACON_COMMENT_COLOR_OFFSET + 1 + i] ?? -1;
+          if (c < -1 || c > HOLO_BEACON_MAX_COMMENT_COLOR) {
+            throw invalidBlueprint(
+              `Native holo beacon ${record.index}: invalid comment color index ${c} at ${i}.`,
+            );
+          }
+          buf[i] = c;
+          if (c >= 0) {
+            hasColor = true;
+          }
+        }
+        hp.commentColors[hIdx] = hasColor ? buf : undefined;
+      }
+    }
+  }
+
+  return slot;
+}
+
 export function importBuildingFromRecord(store: FactoryStore, record: BlueprintBuilding): number {
   const rawItemId = record.itemId;
   const rawModelIndex = record.modelIndex;
@@ -1039,7 +1232,7 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
       `Native building ${record.index}: unsupported item ${rawItemId} or model ${rawModelIndex}.`,
     );
   }
-  if (record.content !== undefined && record.content !== "") {
+  if (rawItemId !== ItemId.HoloBeacon && record.content !== undefined && record.content !== "") {
     throw invalidBlueprint(
       `Native building ${record.index}: unsupported non-empty content field on item ${rawItemId}.`,
     );
@@ -1152,6 +1345,9 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
 
     case ItemId.BattlefieldAnalysisBase:
       return importBattleBaseRecord(store, record, position);
+
+    case ItemId.HoloBeacon:
+      return importHoloBeaconRecord(store, record, position);
 
     case ItemId.SignalTower:
     case ItemId.PlanetaryShieldGenerator:
@@ -1529,6 +1725,7 @@ export function exportBuildingToRecord(
   let filterId = 0;
   let inputToSlot = 0;
   let parameters = new Int32Array(0);
+  let content: string | undefined;
   let tilt: number | undefined;
 
   switch (kindCode) {
@@ -1764,6 +1961,56 @@ export function exportBuildingToRecord(
       break;
     }
 
+    case KIND_CODE.HoloBeacon: {
+      const hp = store.holoBeaconPool;
+      const p = new Int32Array(HOLO_BEACON_PARAMETER_COUNT);
+      const color =
+        sIdx >= 0 ? (hp.color[sIdx] ?? HOLO_BEACON_DEFAULT_COLOR) : HOLO_BEACON_DEFAULT_COLOR;
+      const heightCm =
+        sIdx >= 0
+          ? (hp.heightCm[sIdx] ?? HOLO_BEACON_DEFAULT_HEIGHT_CM)
+          : HOLO_BEACON_DEFAULT_HEIGHT_CM;
+      const radiusCm =
+        sIdx >= 0
+          ? (hp.radiusCm[sIdx] ?? HOLO_BEACON_DEFAULT_RADIUS_CM)
+          : HOLO_BEACON_DEFAULT_RADIUS_CM;
+      const visibility =
+        sIdx >= 0
+          ? (hp.visibility[sIdx] ?? HOLO_BEACON_DEFAULT_VISIBILITY)
+          : HOLO_BEACON_DEFAULT_VISIBILITY;
+      const detailLevel =
+        sIdx >= 0
+          ? (hp.detailLevel[sIdx] ?? HOLO_BEACON_DEFAULT_DETAIL_LEVEL)
+          : HOLO_BEACON_DEFAULT_DETAIL_LEVEL;
+      const iconId = sIdx >= 0 ? (hp.iconId[sIdx] ?? 0) : 0;
+      const channel = sIdx >= 0 ? (hp.digitalSignalChannel[sIdx] ?? 0) : 0;
+      const attract = sIdx >= 0 ? (hp.attractDarkFogRelay[sIdx] ?? 0) : 0;
+      const word = sIdx >= 0 ? (hp.word[sIdx] ?? "") : "";
+      const tags = sIdx >= 0 ? (hp.tags[sIdx] ?? []) : [];
+      const name = sIdx >= 0 ? (hp.name[sIdx] ?? "") : "";
+      const comment = sIdx >= 0 ? (hp.comment[sIdx] ?? "") : "";
+      const commentColors = sIdx >= 0 ? hp.commentColors[sIdx] : undefined;
+
+      p[0] = color;
+      p[1] = heightCm;
+      p[2] = radiusCm;
+      p[3] = visibility;
+      p[4] = detailLevel;
+      p[5] = iconId;
+      p[6] = channel;
+      p[7] = attract;
+      if (comment.length > 0) {
+        p[HOLO_BEACON_COMMENT_COLOR_OFFSET] = comment.length;
+        for (let i = 0; i < comment.length; i += 1) {
+          p[HOLO_BEACON_COMMENT_COLOR_OFFSET + 1 + i] =
+            commentColors !== undefined ? (commentColors[i] ?? -1) : -1;
+        }
+      }
+      parameters = p;
+      content = `${escapeMarkerContent(word)}\n${escapeMarkerContent(tags.join(";"))}\n${escapeMarkerContent(name)}\n${escapeMarkerContent(comment)}`;
+      break;
+    }
+
     case KIND_CODE.AdvancedMiningMachine: {
       const stp = store.stationPool;
       const p = new Int32Array(STATION_PARAMETER_COUNT);
@@ -1892,6 +2139,9 @@ export function exportBuildingToRecord(
   };
   if (tilt !== undefined) {
     record.tilt = tilt;
+  }
+  if (content !== undefined) {
+    record.content = content;
   }
   return record;
 }

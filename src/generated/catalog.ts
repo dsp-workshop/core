@@ -226,7 +226,8 @@ export type BuildingKind =
   | "SignalTower"
   | "PlanetaryShieldGenerator"
   | "BattlefieldAnalysisBase"
-  | "SRPlasmaTurret";
+  | "SRPlasmaTurret"
+  | "HoloBeacon";
 
 export const ItemId = freezeDeep({
   Water: 1000,
@@ -486,6 +487,7 @@ export type BuildingItemId =
   | typeof ItemId.QuantumChemicalPlant
   | typeof ItemId.ReComposingAssembler
   | typeof ItemId.NegentropySmelter
+  | typeof ItemId.HoloBeacon
   | typeof ItemId.MatrixLab
   | typeof ItemId.SelfEvolutionLab
   | typeof ItemId.GaussTurret
@@ -10733,6 +10735,84 @@ export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = fr
     beltSpeed: 0,
     assemblerRecipeType: 1,
     assemblerSpeed: 30000,
+    labAssembleSpeed: 0,
+    labResearchSpeed: 0,
+    addonType: 0,
+    addonAreaPoses: [],
+    addonAreaColPoses: [],
+    addonAreaSize: [],
+    fracFluidInputMax: 0,
+    fracProductOutputMax: 0,
+    fracFluidOutputMax: 0,
+  },
+  2401: {
+    itemId: 2401,
+    kind: "HoloBeacon",
+    modelIndex: 664,
+    modelCount: 1,
+    slotPoses: [],
+    portPoses: [],
+    lapJoint: { x: 0, y: 0, z: 0 },
+    multiLevel: false,
+    multiLevelAllowPortsOrSlots: false,
+    multiLevelAllowRotate: false,
+    multiLevelAlternativeIds: [],
+    multiLevelAlternativeYawTransposes: [],
+    powerCoverRadius: 0,
+    powerConnectDistance: 0,
+    powerPoint: { x: 0, y: 0, z: 0 },
+    isPowerNode: false,
+    isPowerConsumer: true,
+    isPowerCharger: false,
+    workEnergyPerTick: 2000,
+    idleEnergyPerTick: 0,
+    turretVSCaps: 0,
+    storageCol: 0,
+    storageRow: 0,
+    fluidStorageCount: 0,
+    stationMaxItemCount: 0,
+    stationMaxItemKinds: 0,
+    stationMaxDroneCount: 0,
+    stationMaxShipCount: 0,
+    stationMaxEnergyAcc: 0,
+    stationDronePos: { x: 0, y: 0, z: 0 },
+    stationShipPos: { x: 0, y: 0, z: 0 },
+    colliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 1.5, z: 0 },
+        ext: { x: 0.25, y: 1.5, z: 0.25 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+      {
+        idType: 33554432,
+        pos: { x: 0, y: 1.5, z: 0 },
+        ext: { x: 0, y: 1.2999999523162842, z: 0 },
+        radius: 0.20000000298023224,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    buildColliderExt: { x: 0.25, y: 1.5, z: 0.25 },
+    buildColliders: [
+      {
+        idType: 587202560,
+        pos: { x: 0, y: 1.5, z: 0 },
+        ext: { x: 0.25, y: 1.5, z: 0.25 },
+        radius: 0,
+        q: { x: 0, y: 0, z: 0, w: 1 },
+        link: 0,
+      },
+    ],
+    landPoints: [{ x: 0, y: 0.20000000298023224, z: 0 }],
+    waterPoints: [],
+    cullingHeight: 40,
+    inserterStackSize: 0,
+    beltSpeed: 0,
+    assemblerRecipeType: 0,
+    assemblerSpeed: 0,
     labAssembleSpeed: 0,
     labResearchSpeed: 0,
     addonType: 0,

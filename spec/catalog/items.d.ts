@@ -240,7 +240,8 @@ export type BuildingItemId =
   | typeof ItemId.SignalTower
   | typeof ItemId.PlanetaryShieldGenerator
   | typeof ItemId.BattlefieldAnalysisBase
-  | typeof ItemId.SRPlasmaTurret;
+  | typeof ItemId.SRPlasmaTurret
+  | typeof ItemId.HoloBeacon;
 
 /** Conveyor belt item identifiers supporting in-place model upgrades. */
 export type ConveyorBeltItemId =

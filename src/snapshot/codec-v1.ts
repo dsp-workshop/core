@@ -7,6 +7,8 @@ import {
   type EdgeKind,
   ensureBeltPoolEntry,
   type FactoryStore,
+  HOLO_BEACON_MAX_COMMENT_COLOR,
+  HOLO_BEACON_MAX_COMMENT_LENGTH,
   indexBuildingId,
   isTurretKindCode,
   isValidItemId,
@@ -33,6 +35,10 @@ const MAGIC_2 = 0x50; // 'P'
 const MAGIC_3 = 0x57; // 'W'
 const FORMAT_VERSION = 1;
 const FORMAT_FLAGS = 0;
+const FLAG_HAS_HOLO_BEACONS = 1 << 0;
+const HOLO_BEACON_FIXED_BYTES = 16;
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 const HEADER_BYTES = 60;
 const DENSE_BYTES_PER_BUILDING = 59;
@@ -182,6 +188,54 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     stationBytes += STATION_HEADER_BYTES + storageCount * STATION_STORE_ENTRY_BYTES;
   }
 
+  const holoBeaconCount = store.holoBeaconPool.count;
+  const headerFlags = holoBeaconCount > 0 ? FLAG_HAS_HOLO_BEACONS : FORMAT_FLAGS;
+  interface EncodedHoloBeaconEntry {
+    readonly idx: number;
+    readonly wordBytes: Uint8Array;
+    readonly tagBytes: readonly Uint8Array[];
+    readonly nameBytes: Uint8Array;
+    readonly commentBytes: Uint8Array;
+    readonly commentColors: Int16Array | undefined;
+  }
+  const encodedHoloBeacons: EncodedHoloBeaconEntry[] = [];
+  let holoBeaconBytes = 0;
+  if (holoBeaconCount > 0) {
+    holoBeaconBytes = 4;
+    const hp = store.holoBeaconPool;
+    for (let i = 0; i < holoBeaconCount; i += 1) {
+      const wordBytes = UTF8_ENCODER.encode(hp.word[i] ?? "");
+      const tags = hp.tags[i] ?? [];
+      const tagBytes = tags.map((t) => UTF8_ENCODER.encode(t));
+      const nameBytes = UTF8_ENCODER.encode(hp.name[i] ?? "");
+      const commentBytes = UTF8_ENCODER.encode(hp.comment[i] ?? "");
+      const commentColors = hp.commentColors[i];
+      let tagsByteLen = 4;
+      for (let t = 0; t < tagBytes.length; t += 1) {
+        tagsByteLen += 4 + tagBytes[t]!.byteLength;
+      }
+      holoBeaconBytes +=
+        HOLO_BEACON_FIXED_BYTES +
+        4 +
+        wordBytes.byteLength +
+        tagsByteLen +
+        4 +
+        nameBytes.byteLength +
+        4 +
+        commentBytes.byteLength +
+        2 +
+        (commentColors !== undefined ? commentColors.length * 2 : 0);
+      encodedHoloBeacons.push({
+        idx: i,
+        wordBytes,
+        tagBytes,
+        nameBytes,
+        commentBytes,
+        commentColors,
+      });
+    }
+  }
+
   const totalBytes =
     HEADER_BYTES +
     count * DENSE_BYTES_PER_BUILDING +
@@ -195,6 +249,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     depotBytes +
     tankCount * TANK_BYTES +
     stationBytes +
+    holoBeaconBytes +
     CRC_BYTES;
 
   const out = new Uint8Array(totalBytes);
@@ -206,7 +261,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
   out[2] = MAGIC_2;
   out[3] = MAGIC_3;
   view.setUint32(4, FORMAT_VERSION, true);
-  view.setUint32(8, FORMAT_FLAGS, true);
+  view.setUint32(8, headerFlags, true);
   view.setUint32(12, count >>> 0, true);
   view.setUint32(16, store.nextId >>> 0, true);
   view.setUint32(20, edgeCount >>> 0, true);
@@ -477,6 +532,62 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     }
   }
 
+  // Optional HoloBeacons block (when FLAG_HAS_HOLO_BEACONS is set)
+  if (holoBeaconCount > 0) {
+    const hp = store.holoBeaconPool;
+    view.setUint32(pos, holoBeaconCount >>> 0, true);
+    pos += 4;
+    for (let i = 0; i < encodedHoloBeacons.length; i += 1) {
+      const e = encodedHoloBeacons[i]!;
+      const idx = e.idx;
+      view.setUint32(pos, (hp.ownerSlot[idx] ?? 0) >>> 0, true);
+      out[pos + 4] = hp.color[idx] ?? 83;
+      out[pos + 5] = hp.visibility[idx] ?? 2;
+      out[pos + 6] = hp.detailLevel[idx] ?? 2;
+      out[pos + 7] = hp.attractDarkFogRelay[idx] ?? 0;
+      view.setUint16(pos + 8, hp.heightCm[idx] ?? 1250, true);
+      view.setUint16(pos + 10, hp.radiusCm[idx] ?? 150, true);
+      view.setUint16(pos + 12, hp.iconId[idx] ?? 0, true);
+      view.setUint16(pos + 14, hp.digitalSignalChannel[idx] ?? 0, true);
+      pos += HOLO_BEACON_FIXED_BYTES;
+
+      view.setUint32(pos, e.wordBytes.byteLength >>> 0, true);
+      pos += 4;
+      out.set(e.wordBytes, pos);
+      pos += e.wordBytes.byteLength;
+
+      view.setUint32(pos, e.tagBytes.length >>> 0, true);
+      pos += 4;
+      for (let t = 0; t < e.tagBytes.length; t += 1) {
+        const tb = e.tagBytes[t]!;
+        view.setUint32(pos, tb.byteLength >>> 0, true);
+        pos += 4;
+        out.set(tb, pos);
+        pos += tb.byteLength;
+      }
+
+      view.setUint32(pos, e.nameBytes.byteLength >>> 0, true);
+      pos += 4;
+      out.set(e.nameBytes, pos);
+      pos += e.nameBytes.byteLength;
+
+      view.setUint32(pos, e.commentBytes.byteLength >>> 0, true);
+      pos += 4;
+      out.set(e.commentBytes, pos);
+      pos += e.commentBytes.byteLength;
+
+      const colorCount = e.commentColors !== undefined ? e.commentColors.length : 0;
+      view.setUint16(pos, colorCount, true);
+      pos += 2;
+      if (e.commentColors !== undefined) {
+        for (let c = 0; c < colorCount; c += 1) {
+          view.setInt16(pos, e.commentColors[c] ?? -1, true);
+          pos += 2;
+        }
+      }
+    }
+  }
+
   // Trailing IEEE 802.3 CRC32
   const checksum = crc32(out, 0, totalBytes - CRC_BYTES);
   view.setUint32(totalBytes - CRC_BYTES, checksum, true);
@@ -536,9 +647,10 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     throw invalidBytes(`Unsupported snapshot version: ${version}.`);
   }
   const flags = view.getUint32(8, true);
-  if (flags !== FORMAT_FLAGS) {
+  if ((flags & ~FLAG_HAS_HOLO_BEACONS) !== 0) {
     throw invalidBytes(`Unsupported snapshot header flags: ${flags}.`);
   }
+  const hasHoloBeaconsFlag = (flags & FLAG_HAS_HOLO_BEACONS) !== 0;
 
   const payloadEnd = bytes.byteLength - CRC_BYTES;
   const expectedCrc = view.getUint32(payloadEnd, true);
@@ -668,6 +780,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   let actualDepots = 0;
   let actualTanks = 0;
   let actualStations = 0;
+  let actualHoloBeacons = 0;
   let actualBelts = 0;
 
   const specsMap = BUILDING_SPECS as Record<number, (typeof BUILDING_SPECS)[BuildingItemId]>;
@@ -911,6 +1024,9 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         }
         actualStations += 1;
         break;
+      case KIND_CODE.HoloBeacon:
+        actualHoloBeacons += 1;
+        break;
     }
 
     store.kind[slot] = kindCode;
@@ -929,7 +1045,8 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     actualDepots !== depotCount ||
     actualTanks !== tankCount ||
     actualStations !== stationCount ||
-    beltSignalCount > actualBelts
+    beltSignalCount > actualBelts ||
+    actualHoloBeacons > 0 !== hasHoloBeaconsFlag
   ) {
     throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
   }
@@ -1532,6 +1649,148 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       stp.storeSandboxProliferator[base5 + s] = sandboxProlif;
       stp.localModes[base5 + s] = localMode;
       stp.remoteModes[base5 + s] = remoteMode;
+    }
+  }
+
+  // Optional HoloBeacons block
+  if (hasHoloBeaconsFlag) {
+    if (pos + 4 > payloadEnd) {
+      throw invalidBytes("Snapshot truncated before holo beacon block header.");
+    }
+    const holoBeaconCount = view.getUint32(pos, true);
+    pos += 4;
+    if (holoBeaconCount !== actualHoloBeacons) {
+      throw invalidBytes(
+        `Holo beacon block count (${holoBeaconCount}) does not match dense count (${actualHoloBeacons}).`,
+      );
+    }
+    const decodeUtf8 = (label: string): string => {
+      if (pos + 4 > payloadEnd) {
+        throw invalidBytes(`Snapshot truncated reading holo beacon ${label} length.`);
+      }
+      const len = view.getUint32(pos, true);
+      pos += 4;
+      if (pos + len > payloadEnd) {
+        throw invalidBytes(`Snapshot truncated reading holo beacon ${label} bytes.`);
+      }
+      try {
+        const str = UTF8_DECODER.decode(bytes.subarray(pos, pos + len));
+        pos += len;
+        return str;
+      } catch {
+        throw invalidBytes(`Invalid UTF-8 in holo beacon ${label}.`);
+      }
+    };
+    const seenBeacons = new Uint8Array(count);
+    const hp = store.holoBeaconPool;
+    for (let i = 0; i < holoBeaconCount; i += 1) {
+      if (pos + HOLO_BEACON_FIXED_BYTES > payloadEnd) {
+        throw invalidBytes("Snapshot truncated in holo beacon entry.");
+      }
+      const slot = view.getUint32(pos, true);
+      if (slot >= count || (store.kind[slot] ?? 0) !== KIND_CODE.HoloBeacon) {
+        throw invalidBytes(`Holo beacon entry references non-beacon slot ${slot}.`);
+      }
+      if (seenBeacons[slot] !== 0) {
+        throw invalidBytes(`Duplicate holo beacon entry for slot ${slot}.`);
+      }
+      seenBeacons[slot] = 1;
+      const color = bytes[pos + 4] ?? 0;
+      const visibility = bytes[pos + 5] ?? 0;
+      const detailLevel = bytes[pos + 6] ?? 0;
+      const attract = bytes[pos + 7] ?? 0;
+      const heightCm = view.getUint16(pos + 8, true);
+      const radiusCm = view.getUint16(pos + 10, true);
+      const iconId = view.getUint16(pos + 12, true);
+      const channel = view.getUint16(pos + 14, true);
+      pos += HOLO_BEACON_FIXED_BYTES;
+
+      if (
+        visibility > 4 ||
+        detailLevel > 3 ||
+        attract > 1 ||
+        heightCm < 500 ||
+        heightCm > 3750 ||
+        radiusCm > 500 ||
+        (iconId !== 0 && !isValidSignalIconId(iconId)) ||
+        channel > 999
+      ) {
+        throw invalidBytes(`Invalid holo beacon settings at slot ${slot}.`);
+      }
+
+      const word = decodeUtf8("word");
+      if (pos + 4 > payloadEnd) {
+        throw invalidBytes("Snapshot truncated reading holo beacon tag count.");
+      }
+      const tagCount = view.getUint32(pos, true);
+      pos += 4;
+      if (tagCount > payloadEnd - pos) {
+        throw invalidBytes("Holo beacon tag count exceeds remaining payload bytes.");
+      }
+      const tags: string[] = new Array(tagCount);
+      for (let t = 0; t < tagCount; t += 1) {
+        const tag = decodeUtf8("tag");
+        if (
+          tag.length === 0 ||
+          tag.includes(";") ||
+          tag.includes("；") ||
+          tag.includes("\n") ||
+          tag.includes("\r")
+        ) {
+          throw invalidBytes(`Invalid holo beacon tag at slot ${slot}.`);
+        }
+        tags[t] = tag;
+      }
+      const name = decodeUtf8("name");
+      const comment = decodeUtf8("comment");
+      if (comment.length > HOLO_BEACON_MAX_COMMENT_LENGTH) {
+        throw invalidBytes(`Holo beacon comment exceeds maximum length at slot ${slot}.`);
+      }
+      if (pos + 2 > payloadEnd) {
+        throw invalidBytes("Snapshot truncated reading holo beacon comment color count.");
+      }
+      const colorCount = view.getUint16(pos, true);
+      pos += 2;
+      if (colorCount !== 0 && colorCount !== comment.length) {
+        throw invalidBytes(
+          `Holo beacon comment color count (${colorCount}) does not match comment length (${comment.length}).`,
+        );
+      }
+      if (pos + colorCount * 2 > payloadEnd) {
+        throw invalidBytes("Snapshot truncated reading holo beacon comment colors.");
+      }
+      let commentColors: Int16Array | undefined;
+      if (colorCount > 0) {
+        const buf = new Int16Array(colorCount);
+        let hasColor = false;
+        for (let c = 0; c < colorCount; c += 1) {
+          const val = view.getInt16(pos, true);
+          pos += 2;
+          if (val < -1 || val > HOLO_BEACON_MAX_COMMENT_COLOR) {
+            throw invalidBytes(`Invalid holo beacon comment color ${val} at slot ${slot}.`);
+          }
+          buf[c] = val;
+          if (val >= 0) {
+            hasColor = true;
+          }
+        }
+        commentColors = hasColor ? buf : undefined;
+      }
+
+      const hIdx = store.sparseIndex[slot] ?? -1;
+      hp.color[hIdx] = color;
+      hp.heightCm[hIdx] = heightCm;
+      hp.radiusCm[hIdx] = radiusCm;
+      hp.visibility[hIdx] = visibility;
+      hp.detailLevel[hIdx] = detailLevel;
+      hp.iconId[hIdx] = iconId;
+      hp.digitalSignalChannel[hIdx] = channel;
+      hp.attractDarkFogRelay[hIdx] = attract;
+      hp.word[hIdx] = word;
+      hp.tags[hIdx] = Object.freeze(tags);
+      hp.name[hIdx] = name;
+      hp.comment[hIdx] = comment;
+      hp.commentColors[hIdx] = commentColors;
     }
   }
 

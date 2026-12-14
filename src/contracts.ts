@@ -1382,6 +1382,71 @@ export interface BattlefieldAnalysisBaseDraft
   readonly combatDroneIds: FixedArrayDraft<GroundCombatDroneItemId | undefined>;
 }
 
+/** Visibility scope of a {@link HoloBeacon} marker (setting `None` also puts the beacon offline). */
+export const HoloBeaconVisibility = Object.freeze({
+  None: 0,
+  InSight: 1,
+  LocalPlanet: 2,
+  LocalStar: 3,
+  EntireCluster: 4,
+} as const);
+
+/** Union of holo beacon visibility scopes. */
+export type HoloBeaconVisibility = (typeof HoloBeaconVisibility)[keyof typeof HoloBeaconVisibility];
+
+/** Detail level displayed by a {@link HoloBeacon} marker. */
+export const HoloBeaconDetailLevel = Object.freeze({
+  None: 0,
+  BriefInfo: 1,
+  Header: 2,
+  DetailedInfo: 3,
+} as const);
+
+/** Union of holo beacon detail levels. */
+export type HoloBeaconDetailLevel =
+  (typeof HoloBeaconDetailLevel)[keyof typeof HoloBeaconDetailLevel];
+
+/** Creation options for adding a {@link HoloBeacon} via {@link FactoryDraft.add}. */
+export interface HoloBeaconInitOptions extends UprightBuildingInitOptions {
+  readonly itemId: typeof ItemId.HoloBeacon;
+}
+
+/** Read-only holo beacon that projects customizable signage, notes, and optional Dark Fog relay attraction. */
+export interface HoloBeacon extends UprightBuilding, CanConsumePower {
+  readonly kind: typeof BuildingKind.HoloBeacon;
+  readonly itemId: typeof ItemId.HoloBeacon;
+  readonly color: number;
+  readonly height: number;
+  readonly radius: number;
+  readonly visibility: HoloBeaconVisibility;
+  readonly detailLevel: HoloBeaconDetailLevel;
+  readonly iconId: SignalIconId | undefined;
+  readonly digitalSignalChannel: number;
+  readonly attractDarkFogRelay: boolean;
+  readonly word: string;
+  readonly tags: readonly string[];
+  readonly name: string;
+  readonly comment: string;
+  readonly commentColors: readonly (number | undefined)[];
+}
+
+/** Mutable {@link HoloBeacon} handle. */
+export interface HoloBeaconDraft extends HoloBeacon {
+  color: number;
+  height: number;
+  radius: number;
+  visibility: HoloBeaconVisibility;
+  detailLevel: HoloBeaconDetailLevel;
+  iconId: SignalIconId | undefined;
+  digitalSignalChannel: number;
+  attractDarkFogRelay: boolean;
+  word: string;
+  tags: readonly string[];
+  name: string;
+  comment: string;
+  commentColors: readonly (number | undefined)[];
+}
+
 /** Discriminated union of all 37 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
@@ -1430,7 +1495,8 @@ export type AnyBuilding =
   | SignalTower
   | PlanetaryShieldGenerator
   | BattlefieldAnalysisBase
-  | SRPlasmaTurret;
+  | SRPlasmaTurret
+  | HoloBeacon;
 
 /** Discriminated union of all 37 concrete building handles returned inside {@link FactoryDraft}. */
 export type AnyBuildingDraft =
@@ -1480,7 +1546,8 @@ export type AnyBuildingDraft =
   | SignalTower
   | PlanetaryShieldGenerator
   | BattlefieldAnalysisBaseDraft
-  | SRPlasmaTurretDraft;
+  | SRPlasmaTurretDraft
+  | HoloBeaconDraft;
 
 /** Discriminated union of all 37 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
@@ -1530,7 +1597,8 @@ export type BuildingInitOptions =
   | SignalTowerInitOptions
   | PlanetaryShieldGeneratorInitOptions
   | BattlefieldAnalysisBaseInitOptions
-  | SRPlasmaTurretInitOptions;
+  | SRPlasmaTurretInitOptions
+  | HoloBeaconInitOptions;
 
 /** Rigid-body placement options for merging or diagnosing a `source` factory view onto a `target`. */
 export interface MergeOptions {
@@ -1590,6 +1658,7 @@ export interface FactoryDraft {
   add(options: PlanetaryShieldGeneratorInitOptions): PlanetaryShieldGenerator;
   add(options: BattlefieldAnalysisBaseInitOptions): BattlefieldAnalysisBaseDraft;
   add(options: SRPlasmaTurretInitOptions): SRPlasmaTurretDraft;
+  add(options: HoloBeaconInitOptions): HoloBeaconDraft;
   add(options: BuildingInitOptions): AnyBuildingDraft;
   remove(building: Building | number): boolean;
   connect(from: ConveyorBelt, to: ConveyorBelt): void;

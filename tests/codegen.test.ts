@@ -146,8 +146,8 @@ describe("generated catalog", () => {
     expect(MONITOR_SANDBOX_MODE.Disabled).toBe(0);
   });
 
-  it("includes exactly 47 building kinds and 59 building specs while excluding 2207 and 2401", () => {
-    expect(Object.keys(BUILDING_SPECS)).toHaveLength(59);
+  it("includes exactly 48 building kinds and 60 building specs while excluding 2207", () => {
+    expect(Object.keys(BUILDING_SPECS)).toHaveLength(60);
 
     const beltId: ConveyorBeltItemId = ItemId.ConveyorBeltMkI;
     const sorterId: SorterItemId = ItemId.SorterMkI;
@@ -167,7 +167,7 @@ describe("generated catalog", () => {
 
     const allBuildings = Object.values(BUILDING_SPECS);
     const allKinds: ReadonlySet<BuildingKind> = new Set(allBuildings.map((b) => b.kind));
-    expect(allKinds.size).toBe(47);
+    expect(allKinds.size).toBe(48);
     expect(allBuildings.filter((b) => b.kind === "ConveyorBelt")).toHaveLength(3);
     expect(allBuildings.filter((b) => b.kind === "Sorter")).toHaveLength(4);
     expect(allBuildings.filter((b) => b.kind === "AssemblingMachine")).toHaveLength(4);
@@ -177,7 +177,8 @@ describe("generated catalog", () => {
 
     expect("2103" in BUILDING_SPECS).toBe(true);
     expect("2104" in BUILDING_SPECS).toBe(true);
-    expect("2401" in BUILDING_SPECS).toBe(false);
+    expect("2401" in BUILDING_SPECS).toBe(true);
+    expect("2207" in BUILDING_SPECS).toBe(false);
     expect("3007" in BUILDING_SPECS).toBe(true);
     expect("3009" in BUILDING_SPECS).toBe(true);
     expect(BUILDING_SPECS[ItemId.DepotMkII].multiLevelAlternativeIds).toEqual([
