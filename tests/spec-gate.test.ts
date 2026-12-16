@@ -78,8 +78,9 @@ afterEach(() => {
 describe("@dspws/core public contract", () => {
   it("exposes factory runtime primitives, enums, catalogs, and binary codec", () => {
     const factory = createFactory();
-    expect(factory.buildings).toEqual([]);
-    expect(factory.columns.count).toBe(0);
+    expect(factory.buildings.size).toBe(0);
+    expect([...factory.buildings]).toEqual([]);
+    expect(factory.buildings.columns.count).toBe(0);
     expect(BuildingKind.ConveyorBelt).toBe("ConveyorBelt");
     expect(FactoryErrorCode.DRAFT_CLOSED).toBe("DRAFT_CLOSED");
     expect(ItemId.ConveyorBeltMkI).toBe(2001);
@@ -91,7 +92,8 @@ describe("@dspws/core public contract", () => {
 
     const bytes = encodeFactory(factory);
     const decoded = decodeFactory(bytes);
-    expect(decoded.buildings).toEqual([]);
+    expect(decoded.buildings.size).toBe(0);
+    expect([...decoded.buildings]).toEqual([]);
   });
 
   it("projects empty factories to and from native blueprints cleanly", () => {
@@ -103,8 +105,9 @@ describe("@dspws/core public contract", () => {
     expect(bp.layout).toBe(BlueprintLayout.OneIcon);
 
     const reimported = blueprintToFactory(bp);
-    expect(reimported.buildings).toEqual([]);
-    expect(reimported.columns.count).toBe(0);
+    expect(reimported.buildings.size).toBe(0);
+    expect([...reimported.buildings]).toEqual([]);
+    expect(reimported.buildings.columns.count).toBe(0);
 
     const multiArea = {
       ...bp,

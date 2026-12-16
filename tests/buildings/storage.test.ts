@@ -47,7 +47,7 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
     let upperDepotSlotPos = { x: 0, y: 0, z: 0 };
 
     editFactory(factory, (d) => {
-      const splitter = d.add({
+      const splitter = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
         position: { x: 0, y: 0, z: 0 },
@@ -57,15 +57,15 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
 
       // 7 DepotMkI stacked on Splitter -> combined height = 8 layers
       for (let i = 1; i <= 7; i += 1) {
-        const depot = d.add({
+        const depot = d.buildings.add({
           itemId: ItemId.DepotMkI,
           position: { x: 0, y: 0, z: i * 2 },
           yaw: 90,
         });
         stackIds.push(depot.id);
-        const lower = d.getBuilding(stackIds[i - 1] ?? 0);
+        const lower = d.buildings.get(stackIds[i - 1] ?? 0);
         if (lower?.kind === BuildingKind.Splitter || lower?.kind === BuildingKind.DepotMkI) {
-          d.stack(depot, lower);
+          d.buildings.stack(depot, lower);
         }
         depot.bannedCount = i * 3;
         depot.filterIds[0] = ItemId.IronIngot;
@@ -73,42 +73,45 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
       }
 
       // 9th combined layer exceeds limit 8
-      const overflowDepot = d.add({
+      const overflowDepot = d.buildings.add({
         itemId: ItemId.DepotMkI,
         position: { x: 0, y: 0, z: 16 },
         yaw: 90,
       });
-      const layer8 = d.getBuilding(stackIds[7] ?? 0);
+      const layer8 = d.buildings.get(stackIds[7] ?? 0);
       if (layer8?.kind === BuildingKind.DepotMkI) {
-        expectFactoryError(() => d.stack(overflowDepot, layer8), FactoryErrorCode.OUT_OF_RANGE);
+        expectFactoryError(
+          () => d.buildings.stack(overflowDepot, layer8),
+          FactoryErrorCode.OUT_OF_RANGE,
+        );
       }
-      d.remove(overflowDepot);
+      d.buildings.remove(overflowDepot);
 
       // Non-zero yaw delta and wrong kind rejected
-      const rotatedDepot = d.add({
+      const rotatedDepot = d.buildings.add({
         itemId: ItemId.DepotMkI,
         position: { x: 0, y: 0, z: 2 },
         yaw: 180,
       });
-      const standaloneSplitter = d.add({
+      const standaloneSplitter = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
         position: { x: 0, y: 0, z: 0 },
         yaw: 90,
       });
       expectFactoryError(
-        () => d.stack(rotatedDepot, standaloneSplitter),
+        () => d.buildings.stack(rotatedDepot, standaloneSplitter),
         FactoryErrorCode.OUT_OF_RANGE,
       );
       expectFactoryError(
-        () => d.stack(standaloneSplitter as never, rotatedDepot as never),
+        () => d.buildings.stack(standaloneSplitter as never, rotatedDepot as never),
         FactoryErrorCode.INVALID_ARGUMENT,
       );
-      d.remove(rotatedDepot);
-      d.remove(standaloneSplitter);
+      d.buildings.remove(rotatedDepot);
+      d.buildings.remove(standaloneSplitter);
 
       // Every DepotMkI layer has 12 active slots: connect a sorter to upper layer index 2
-      const upperDepot = d.getBuilding(stackIds[2] ?? 0);
+      const upperDepot = d.buildings.get(stackIds[2] ?? 0);
       if (upperDepot?.kind !== BuildingKind.DepotMkI) throw new Error("Expected depot");
       expect(upperDepot.slots.length).toBe(12);
       expectFactoryError(() => {
@@ -119,17 +122,20 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
       }, FactoryErrorCode.OUT_OF_RANGE);
 
       upperDepotSlotPos = slotWorldPos(ItemId.DepotMkI, upperDepot.position, upperDepot.yaw, 2);
-      const belt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 2, y: 0, z: 4 } });
-      const sorter = d.add({
+      const belt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 2, y: 0, z: 4 },
+      });
+      const sorter = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 2, y: 0, z: 4 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: upperDepotSlotPos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
       });
-      d.connect(belt, sorter);
-      d.connect(sorter, mustAt(upperDepot.slots, 2));
+      d.buildings.connect(belt, sorter);
+      d.buildings.connect(sorter, mustAt(upperDepot.slots, 2));
     });
 
-    const layer2 = factory.getBuilding(stackIds[2] ?? 0);
+    const layer2 = factory.buildings.get(stackIds[2] ?? 0);
     if (layer2?.kind !== BuildingKind.DepotMkI) throw new Error("Expected depot");
     expect(layer2.filterIds.length).toBe(30);
     expect(layer2.filterIds[0]).toBe(ItemId.IronIngot);
@@ -139,7 +145,7 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
     expect(layer2.slots[2]?.inputSorter).toBeDefined();
 
     const roundTripped = decodeFactory(encodeFactory(factory));
-    const rtLayer2 = roundTripped.getBuilding(stackIds[2] ?? 0);
+    const rtLayer2 = roundTripped.buildings.get(stackIds[2] ?? 0);
     if (rtLayer2?.kind !== BuildingKind.DepotMkI) throw new Error("Expected depot");
     expect(rtLayer2.filterIds[29]).toBe(ItemId.CopperIngot);
     expect(rtLayer2.slots[2]?.inputSorter).toBeDefined();
@@ -151,30 +157,30 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
 
     editFactory(factory, (d) => {
       for (let i = 0; i < 8; i += 1) {
-        const depot = d.add({
+        const depot = d.buildings.add({
           itemId: ItemId.DepotMkII,
           position: { x: 10, y: 0, z: i * 3 },
         });
         ids.push(depot.id);
         if (i > 0) {
-          const prev = d.getBuilding(ids[i - 1] ?? 0);
+          const prev = d.buildings.get(ids[i - 1] ?? 0);
           if (prev?.kind === BuildingKind.DepotMkII) {
-            d.stack(depot, prev);
+            d.buildings.stack(depot, prev);
           }
         }
       }
-      const dTop = d.getBuilding(ids[7] ?? 0);
+      const dTop = d.buildings.get(ids[7] ?? 0);
       if (dTop?.kind !== BuildingKind.DepotMkII) throw new Error("Expected DepotMkII");
       dTop.bannedCount = 60;
       dTop.filterIds[59] = ItemId.TitaniumAlloy;
       expect(dTop.slots.length).toBe(12);
 
-      const d9 = d.add({ itemId: ItemId.DepotMkII, position: { x: 10, y: 0, z: 24 } });
-      expectFactoryError(() => d.stack(d9, dTop), FactoryErrorCode.OUT_OF_RANGE);
-      d.remove(d9);
+      const d9 = d.buildings.add({ itemId: ItemId.DepotMkII, position: { x: 10, y: 0, z: 24 } });
+      expectFactoryError(() => d.buildings.stack(d9, dTop), FactoryErrorCode.OUT_OF_RANGE);
+      d.buildings.remove(d9);
     });
 
-    const top = factory.getBuilding(ids[7] ?? 0);
+    const top = factory.buildings.get(ids[7] ?? 0);
     if (top?.kind !== BuildingKind.DepotMkII) throw new Error("Expected DepotMkII");
     expect(top.filterIds.length).toBe(60);
     expect(top.filterIds[59]).toBe(ItemId.TitaniumAlloy);
@@ -189,20 +195,20 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
 
     editFactory(factory, (d) => {
       for (let i = 0; i < 8; i += 1) {
-        const tank = d.add({
+        const tank = d.buildings.add({
           itemId: ItemId.StorageTank,
           position: { x: 30, y: 0, z: i * 3 },
         });
         tankIds.push(tank.id);
         if (i > 0) {
-          const prev = d.getBuilding(tankIds[i - 1] ?? 0);
+          const prev = d.buildings.get(tankIds[i - 1] ?? 0);
           if (prev?.kind === BuildingKind.StorageTank) {
-            d.stack(tank, prev);
+            d.buildings.stack(tank, prev);
           }
         }
       }
 
-      const topTank = d.getBuilding(tankIds[7] ?? 0);
+      const topTank = d.buildings.get(tankIds[7] ?? 0);
       if (topTank?.kind !== BuildingKind.StorageTank) throw new Error("Expected StorageTank");
       expect(topTank.inputEnabled).toBe(true);
       expect(topTank.outputEnabled).toBe(true);
@@ -211,22 +217,34 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
 
       // Upper layer exposes 4 independent belt ports
       expect(topTank.ports.length).toBe(4);
-      const bIn = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 30, y: 1, z: 21 } });
-      const bOut = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 31, y: 0, z: 21 } });
-      d.connect(bIn, mustAt(topTank.ports, 0));
-      d.connect(mustAt(topTank.ports, 1), bOut);
+      const bIn = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 30, y: 1, z: 21 },
+      });
+      const bOut = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 31, y: 0, z: 21 },
+      });
+      d.buildings.connect(bIn, mustAt(topTank.ports, 0));
+      d.buildings.connect(mustAt(topTank.ports, 1), bOut);
       upperBeltInId = bIn.id;
       upperBeltOutId = bOut.id;
 
       // 9th tank rejected
-      const overflowTank = d.add({ itemId: ItemId.StorageTank, position: { x: 30, y: 0, z: 24 } });
-      expectFactoryError(() => d.stack(overflowTank, topTank), FactoryErrorCode.OUT_OF_RANGE);
-      d.remove(overflowTank);
+      const overflowTank = d.buildings.add({
+        itemId: ItemId.StorageTank,
+        position: { x: 30, y: 0, z: 24 },
+      });
+      expectFactoryError(
+        () => d.buildings.stack(overflowTank, topTank),
+        FactoryErrorCode.OUT_OF_RANGE,
+      );
+      d.buildings.remove(overflowTank);
     });
 
     const encoded = encodeFactory(factory);
     const decoded = decodeFactory(encoded);
-    const rtTop = decoded.getBuilding(tankIds[7] ?? 0);
+    const rtTop = decoded.buildings.get(tankIds[7] ?? 0);
     if (rtTop?.kind !== BuildingKind.StorageTank) throw new Error("Expected StorageTank");
     expect(rtTop.inputEnabled).toBe(false);
     expect(rtTop.outputEnabled).toBe(false);

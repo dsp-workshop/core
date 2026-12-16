@@ -8,7 +8,7 @@ import type {
 } from "../building.js";
 import type { CanConsumePower } from "../power/capabilities.js";
 
-/** Creation options for adding a {@link WaterPump} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link WaterPump} via {@link BuildingDraftCollection.add}. */
 export interface WaterPumpInitOptions extends UprightBuildingInitOptions {
   /** Fixed water pump item identifier. */
   readonly itemId: typeof ItemId.WaterPump;

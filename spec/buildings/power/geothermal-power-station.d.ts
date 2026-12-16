@@ -2,7 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "../building.js";
 import type { CanConnectPower } from "./capabilities.js";
 
-/** Creation options for adding a {@link GeothermalPowerStation} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link GeothermalPowerStation} via {@link BuildingDraftCollection.add}. */
 export interface GeothermalPowerStationInitOptions extends UprightBuildingInitOptions {
   /** Fixed geothermal power station item identifier. */
   readonly itemId: typeof ItemId.GeothermalPowerStation;

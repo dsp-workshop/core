@@ -8,7 +8,7 @@ import type { ConveyorBelt } from "./conveyor-belt.js";
 /** Belt attachment layer on a {@link SprayCoater}: lower `"cargo"` belt or upper `"proliferator"` supply belt. */
 export type SprayCoaterBeltRole = "cargo" | "proliferator";
 
-/** Creation options for adding a {@link SprayCoater} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link SprayCoater} via {@link BuildingDraftCollection.add}. */
 export interface SprayCoaterInitOptions extends UprightBuildingInitOptions {
   /** Fixed spray coater item identifier. */
   readonly itemId: typeof ItemId.SprayCoater;

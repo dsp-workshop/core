@@ -20,7 +20,7 @@ export declare const EnergyExchangerMode: {
 /** Union of valid {@link EnergyExchangerMode} values. */
 export type EnergyExchangerMode = (typeof EnergyExchangerMode)[keyof typeof EnergyExchangerMode];
 
-/** Creation options for adding an {@link EnergyExchanger} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link EnergyExchanger} via {@link BuildingDraftCollection.add}. */
 export interface EnergyExchangerInitOptions extends UprightBuildingInitOptions {
   /** Fixed energy exchanger item identifier. */
   readonly itemId: typeof ItemId.EnergyExchanger;

@@ -8,7 +8,7 @@ import type {
 } from "../building.js";
 import type { CanConsumePower } from "../power/capabilities.js";
 
-/** Creation options for adding a {@link MiningMachine} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link MiningMachine} via {@link BuildingDraftCollection.add}. */
 export interface MiningMachineInitOptions extends UprightBuildingInitOptions {
   /** Fixed mining machine item identifier. */
   readonly itemId: typeof ItemId.MiningMachine;

@@ -2,7 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "../building.js";
 import type { CanConnectPower } from "./capabilities.js";
 
-/** Creation options for adding a {@link SolarPanel} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link SolarPanel} via {@link BuildingDraftCollection.add}. */
 export interface SolarPanelInitOptions extends UprightBuildingInitOptions {
   /** Fixed solar panel item identifier. */
   readonly itemId: typeof ItemId.SolarPanel;

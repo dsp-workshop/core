@@ -1,3 +1,19 @@
+/**
+ * `float32`-aligned 3D geometry, coordinate-frame conversions, and quaternion math matching
+ * Unity / Dyson Sphere Program numerical semantics.
+ *
+ * Coordinate systems:
+ * - Factory grid frame (`Vector3`): `(x = east grids, y = north grids, z = height layers)`,
+ *   with clockwise yaw in degrees from `+Y` (north).
+ * - Prefab / Unity metre frame (`toMetres` / `toGrid`): Y-up `(x = east metres, y = height
+ *   metres, z = north metres)`, scaled by `GRID_METRES` and `LAYER_METRES`.
+ * - Spherical planet world frame (`toWorld`): Maps equatorial `(x, y)` grid coordinates onto
+ *   a sphere of radius `SURFACE_RADIUS + z * LAYER_METRES` using `GRID_ANGLE = 2*pi / 1000`.
+ * - `exchangeRotation` converts unit quaternions between Unity Y-up/Z-forward and local
+ *   factory `(east, north, up)` frames (`(-x, -z, -y, w)`).
+ * - All arithmetic rounds intermediates with `Math.fround` so geometric tolerances, belt
+ *   centerlines, and blueprint round-trips match DSP's native single-precision math.
+ */
 import { GRID_METRES, LAYER_METRES, SURFACE_RADIUS } from "../catalog.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 

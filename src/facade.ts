@@ -1,3 +1,23 @@
+/**
+ * Public handle facade, ownership boundary, and lifecycle enforcement for `@dspws/core`.
+ *
+ * Core invariants:
+ * - `WeakMap`-backed ownership: `ROOT_FACTORY_STORE` and `ROOT_FACTORY_VIEW` map public
+ *   `Factory` objects to their private `FactoryStore` and `FactoryViewBinding`. Callers can
+ *   never reach the mutable SoA arrays directly or forge handles from plain objects.
+ * - Private-field brand checking: `BaseBuildingHandle`, `PortHandle`, `SlotHandle`, and
+ *   `SorterEndpointHandle` store identity in ES `#private` fields and validate incoming
+ *   arguments via `#field in obj`, making handle spoofing impossible even across proxies.
+ * - Generational liveness (`#gen` vs `store.slotGen[slot]` + `#rolledBack`): Because dense SoA
+ *   slots are recycled via swap-remove, every live read verifies both the slot lookup and the
+ *   slot generation counter. If an `editFactory` callback throws and rolls back, newly added
+ *   handles are explicitly marked `#rolledBack = true` so lingering references immediately fail
+ *   with `BUILDING_REMOVED` even if the same ID is later re-allocated.
+ * - Scoped read vs. draft caches: Read handles are cached per `FactoryViewBinding` so filtered
+ *   views preserve view-scoped traversal (e.g. `port.inputBelt` returns `undefined` if the
+ *   connected belt is outside the ROI). Draft handles are cached per `EditSession` and never
+ *   leak mutable setters onto read-only handles.
+ */
 import {
   resolveAmmoBelt,
   resolveAttachedSprayCoaters,
@@ -158,6 +178,8 @@ import type {
   AnyBuildingDraft,
   AutomaticPiler,
   Building,
+  BuildingCollection,
+  BuildingDraftCollection,
   BuildingInitOptions,
   CanStack,
   ConstructionDronePriority,
@@ -169,7 +191,10 @@ import type {
   DistributorDeliveryMode,
   EnergyExchangerMode,
   Factory,
+  FactoryBuildingCollection,
   FactoryDraft,
+  FactoryMergeOptions,
+  FactoryMergeResult,
   FactoryView,
   FixedArrayDraft,
   HasPorts,
@@ -177,7 +202,6 @@ import type {
   HoloBeaconDetailLevel,
   HoloBeaconVisibility,
   Lab,
-  MergeOptions,
   PlayerDeliveryMode,
   Port,
   PowerConsumer,
@@ -205,7 +229,7 @@ import type {
   TurretTargetPriority,
 } from "./contracts.js";
 import { cloneFactoryStoreView } from "./engine/clone.js";
-import { createFactoryColumns } from "./engine/columns-view.js";
+import { createBuildingColumns } from "./engine/columns-view.js";
 import { type EditSession, runEditWithResult } from "./engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "./engine/error.js";
 import {
@@ -246,6 +270,11 @@ import {
 import type { CircularSector, OrientedRect, Quaternion, Vector3 } from "./math/vec3.js";
 import { decodeFactoryStoreV1, encodeFactoryStoreV1 } from "./snapshot/codec-v1.js";
 
+/**
+ * WeakMap registries binding public `Factory` instances to internal stores/views and caching
+ * frozen sub-handles (ports, slots, sorter endpoints, station storage, and `FixedArrayDraft`
+ * proxies) without preventing garbage collection when a view or handle becomes unreachable.
+ */
 const ROOT_FACTORY_STORE = new WeakMap<Factory, FactoryStore>();
 const ROOT_FACTORY_VIEW = new WeakMap<Factory, FactoryViewBinding>();
 
@@ -299,6 +328,17 @@ function parseCanonicalIntKey(prop: string | symbol): number | undefined {
   return undefined;
 }
 
+/**
+ * Creates a fixed-length Proxy view over SoA-backed array slots (depot cell filters, station
+ * port bindings, logistics modes, battle-base combat drone slots).
+ *
+ * Design intent:
+ * - Rejects length-changing or out-of-band array mutators (`push`, `splice`, `sort`, resizing
+ *   `length`, deleting elements) so callers can only assign individual indices (`arr[i] = v`).
+ * - Every read checks handle liveness (`assertLive`) and every write additionally checks that
+ *   the owning `EditSession` is still open (`assertEditable`), preventing stale post-commit
+ *   mutations via retained array references.
+ */
 function createFixedArrayDraftProxy<T>(
   length: number,
   getAt: (index: number) => T,
@@ -402,6 +442,13 @@ function createFixedArrayDraftProxy<T>(
 const EMPTY_HANDLES: readonly never[] = Object.freeze([]);
 const EMPTY_SLOTS: readonly Slot[] = EMPTY_HANDLES;
 
+/**
+ * Frozen root prototype for all public building handles (read-only and draft).
+ *
+ * Uses ES private fields (`#viewBinding`, `#store`, `#id`, `#kind`, `#gen`, `#rolledBack`,
+ * `#session`) plus static accessor helpers so instances have zero enumerable internal state,
+ * cannot be mutated (`Object.freeze(this)`), and cannot be forged by plain objects.
+ */
 class BaseBuildingHandle {
   #viewBinding: FactoryViewBinding;
   #store: FactoryStore;
@@ -4075,6 +4122,10 @@ const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.f
   [BuildingKind.HoloBeacon]: HoloBeaconDraftHandle,
 });
 
+/**
+ * Freeze all handle prototypes upfront so consumers cannot monkey-patch getters, setters,
+ * or brand-checked methods on any read or draft building handle.
+ */
 for (const proto of [
   BaseBuildingHandle.prototype,
   UprightBuildingHandle.prototype,
@@ -4171,6 +4222,14 @@ function requireEndpointMeta(
   );
 }
 
+/**
+ * Constructs the scoped `FactoryDraft` object passed into an `editFactory` callback.
+ *
+ * Every mutation checks `session.assertOpen()` and validates cross-factory handle ownership
+ * via `requireSameStoreBuilding` / `requireEndpointMeta` before delegating to the SoA engine.
+ * Newly added IDs are tracked in `addedIds` so rollback on callback failure can permanently
+ * invalidate any draft/read handles that escaped the callback.
+ */
 function createDraftWrapper(
   viewBinding: FactoryViewBinding,
   session: EditSession,
@@ -4210,10 +4269,20 @@ function createDraftWrapper(
     return getDraftHandle(id, kind, gen);
   };
 
-  const draft: Record<string, unknown> = {
-    getBuilding(id: number): AnyBuildingDraft | undefined {
+  const buildingsDraftObj: Record<string, unknown> = {
+    get(id: number): AnyBuildingDraft | undefined {
       const slot = slotOf(store, id);
       return slot >= 0 ? getDraftHandleBySlot(slot) : undefined;
+    },
+
+    has(id: number): boolean {
+      return slotOf(store, id) >= 0;
+    },
+
+    *[Symbol.iterator](): IterableIterator<AnyBuildingDraft> {
+      for (let i = 0; i < store.count; i += 1) {
+        yield getDraftHandleBySlot(i);
+      }
     },
 
     add(options: BuildingInitOptions): AnyBuildingDraft {
@@ -4485,8 +4554,19 @@ function createDraftWrapper(
       }
       unstackBuilding(session, BaseBuildingHandle.idOf(handle));
     },
+  };
 
-    merge(source: FactoryView, options?: MergeOptions): ReadonlyMap<number, AnyBuildingDraft> {
+  Object.defineProperty(buildingsDraftObj, "size", {
+    enumerable: true,
+    get: (): number => store.count,
+  });
+  Object.freeze(buildingsDraftObj);
+  const buildingsDraft = buildingsDraftObj as unknown as BuildingDraftCollection;
+
+  const draft: FactoryDraft = Object.freeze({
+    buildings: buildingsDraft,
+
+    merge(source: FactoryView, options?: FactoryMergeOptions): FactoryMergeResult {
       session.assertOpen();
       const sourceBinding = requireFactoryViewBinding(source, "source");
       const entries = mergeIntoDraft(session, sourceBinding, options);
@@ -4499,79 +4579,93 @@ function createDraftWrapper(
           mapped.set(entry.sourceId, getDraftHandleBySlot(slot));
         }
       }
-      return mapped;
-    },
-  };
-
-  Object.defineProperty(draft, "buildings", {
-    enumerable: true,
-    get: (): readonly AnyBuildingDraft[] => {
-      const list: AnyBuildingDraft[] = new Array(store.count);
-      for (let i = 0; i < store.count; i += 1) {
-        list[i] = getDraftHandleBySlot(i);
-      }
-      return Object.freeze(list);
+      return Object.freeze({ buildings: mapped });
     },
   });
 
-  Object.freeze(draft);
-  return draft as unknown as FactoryDraft;
+  return draft;
 }
 
-function attachViewMembers(obj: Record<string, unknown>, binding: FactoryViewBinding): void {
+function createBuildingCollection(binding: FactoryViewBinding): BuildingCollection {
   const store = binding.store;
-  obj.getBuilding = function getBuilding(id: number): AnyBuilding | undefined {
-    const slot = slotOf(store, id);
-    if (slot < 0 || !binding.includesSlot(slot)) {
-      return undefined;
-    }
-    return getReadHandleBySlot(binding, slot);
-  };
+  const collection: Record<string, unknown> = {
+    get(id: number): AnyBuilding | undefined {
+      const slot = slotOf(store, id);
+      if (slot < 0 || !binding.includesSlot(slot)) {
+        return undefined;
+      }
+      return getReadHandleBySlot(binding, slot);
+    },
 
-  Object.defineProperty(obj, "buildings", {
-    enumerable: true,
-    get: (): readonly AnyBuilding[] => {
+    has(id: number): boolean {
+      const slot = slotOf(store, id);
+      return slot >= 0 && binding.includesSlot(slot);
+    },
+
+    *[Symbol.iterator](): IterableIterator<AnyBuilding> {
       if (!binding.isFiltered) {
-        const list: AnyBuilding[] = new Array(store.count);
         for (let i = 0; i < store.count; i += 1) {
-          list[i] = getReadHandleBySlot(binding, i);
+          yield getReadHandleBySlot(binding, i);
         }
-        return Object.freeze(list);
+        return;
       }
       const slots = binding.collectSlots();
-      const list: AnyBuilding[] = new Array(slots.length);
       for (let i = 0; i < slots.length; i += 1) {
-        list[i] = getReadHandleBySlot(binding, slots[i]!);
+        yield getReadHandleBySlot(binding, slots[i]!);
       }
-      return Object.freeze(list);
     },
+  };
+
+  Object.defineProperty(collection, "size", {
+    enumerable: true,
+    get: (): number => (binding.isFiltered ? binding.collectSlots().length : store.count),
   });
+  return Object.freeze(collection) as unknown as BuildingCollection;
 }
 
 function wrapFactoryViewBinding(binding: FactoryViewBinding): FactoryView {
-  const viewObj: Record<string, unknown> = {};
-  attachViewMembers(viewObj, binding);
-  Object.freeze(viewObj);
-  const typedView = viewObj as unknown as FactoryView;
+  const buildings = createBuildingCollection(binding);
+  const typedView: FactoryView = Object.freeze({ buildings });
   registerFactoryViewBinding(typedView, binding);
   return typedView;
 }
 
 /** Wraps an internal {@link FactoryStore} inside a strictly read-only {@link Factory} handle. */
 export function wrapFactoryStore(store: FactoryStore): Factory {
-  const columns = createFactoryColumns(store);
+  const columns = createBuildingColumns(store);
   Object.freeze(columns);
   const rootBinding = createRootViewBinding(store);
 
-  const factoryObj: Record<string, unknown> = {};
-  attachViewMembers(factoryObj, rootBinding);
-  Object.defineProperty(factoryObj, "columns", {
+  const rootBuildingsObj: Record<string, unknown> = {
+    get(id: number): AnyBuilding | undefined {
+      const slot = slotOf(store, id);
+      return slot >= 0 ? getReadHandleBySlot(rootBinding, slot) : undefined;
+    },
+
+    has(id: number): boolean {
+      return slotOf(store, id) >= 0;
+    },
+
+    *[Symbol.iterator](): IterableIterator<AnyBuilding> {
+      for (let i = 0; i < store.count; i += 1) {
+        yield getReadHandleBySlot(rootBinding, i);
+      }
+    },
+  };
+
+  Object.defineProperty(rootBuildingsObj, "size", {
+    enumerable: true,
+    get: (): number => store.count,
+  });
+  Object.defineProperty(rootBuildingsObj, "columns", {
     enumerable: true,
     get: () => columns,
   });
+  Object.freeze(rootBuildingsObj);
 
-  Object.freeze(factoryObj);
-  const typedFactory = factoryObj as unknown as Factory;
+  const typedFactory: Factory = Object.freeze({
+    buildings: rootBuildingsObj as unknown as FactoryBuildingCollection,
+  });
   ROOT_FACTORY_STORE.set(typedFactory, store);
   ROOT_FACTORY_VIEW.set(typedFactory, rootBinding);
   registerFactoryViewBinding(typedFactory, rootBinding);
@@ -4589,7 +4683,14 @@ export function filterFactory(source: FactoryView, selector: BuildingSelector): 
   return wrapFactoryViewBinding(createFilteredViewBinding(sourceBinding, selector));
 }
 
-/** Executes an atomic editing session on `factory` and returns the callback return value. */
+/**
+ * Executes an atomic editing session on `factory` and returns the callback return value.
+ *
+ * On commit, evicts removed building IDs from the root view's read-handle cache so stale
+ * handles are not retained. On throw, `runEditWithResult` rolls back the `FactoryStore`
+ * via the recorded inverse patch and this wrapper marks every handle created during the
+ * aborted transaction as rolled back so lingering references fail deterministically.
+ */
 export function editFactory<T>(factory: Factory, fn: (draft: FactoryDraft) => T): T {
   const store = requireFactoryStore(factory);
   const rootBinding = ROOT_FACTORY_VIEW.get(factory);

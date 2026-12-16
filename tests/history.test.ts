@@ -31,11 +31,11 @@ describe("Standalone FactoryHistory (createHistory)", () => {
 
     // Step 1
     const id1 = editFactory(factory, (d) => {
-      return d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } }).id;
+      return d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } }).id;
     });
     // Step 2
     const id2 = editFactory(factory, (d) => {
-      return d.add({ itemId: ItemId.TeslaTower, position: { x: 10, y: 0, z: 0 } }).id;
+      return d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 10, y: 0, z: 0 } }).id;
     });
 
     expect(history.canUndo).toBe(true);
@@ -53,29 +53,32 @@ describe("Standalone FactoryHistory (createHistory)", () => {
     expect(history.cursor).toBe(1);
     expect(history.canUndo).toBe(true);
     expect(history.canRedo).toBe(true);
-    expect(factory.getBuilding(id2)).toBeUndefined();
-    expect(factory.getBuilding(id1)).toBeDefined();
+    expect(factory.buildings.get(id2)).toBeUndefined();
+    expect(factory.buildings.get(id1)).toBeDefined();
 
     // Branching new edit after undo truncates redo steps while keeping step IDs monotonic
     const id3 = editFactory(factory, (d) => {
-      return d.add({ itemId: ItemId.WirelessPowerTower, position: { x: 20, y: 0, z: 0 } }).id;
+      return d.buildings.add({
+        itemId: ItemId.WirelessPowerTower,
+        position: { x: 20, y: 0, z: 0 },
+      }).id;
     });
     expect(history.canRedo).toBe(false);
     expect(history.cursor).toBe(2);
     expect(history.steps).toHaveLength(2);
     expect(history.steps.map((s) => s.id)).toEqual([1, 3]);
-    expect(factory.getBuilding(id3)?.kind).toBe(BuildingKind.WirelessPowerTower);
+    expect(factory.buildings.get(id3)?.kind).toBe(BuildingKind.WirelessPowerTower);
 
     expect(history.redo()).toBe(false);
     expect(history.undo()).toBe(true);
     expect(history.undo()).toBe(true);
     expect(history.undo()).toBe(false);
-    expect(factory.buildings).toEqual([]);
+    expect(factory.buildings.size).toBe(0);
 
     expect(history.redo()).toBe(true);
     expect(history.redo()).toBe(true);
     expect(history.redo()).toBe(false);
-    expect(factory.buildings).toHaveLength(2);
+    expect(factory.buildings.size).toBe(2);
 
     history.clear();
     expect(history.cursor).toBe(0);
@@ -86,7 +89,7 @@ describe("Standalone FactoryHistory (createHistory)", () => {
 
     // Still attached after clear()
     editFactory(factory, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 30, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 30, y: 0, z: 0 } });
     });
     expect(history.steps).toHaveLength(1);
     expect(history.steps[0]?.id).toBe(4);
@@ -101,7 +104,7 @@ describe("Standalone FactoryHistory (createHistory)", () => {
     expect(history.byteLength).toBe(0);
 
     editFactory(factory, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 40, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 40, y: 0, z: 0 } });
     });
     expect(history.steps).toEqual([]);
   });
@@ -111,7 +114,7 @@ describe("Standalone FactoryHistory (createHistory)", () => {
     const hMaxSteps = createHistory(f1, { maxSteps: 2 });
     for (let i = 0; i < 4; i += 1) {
       editFactory(f1, (d) => {
-        d.add({ itemId: ItemId.TeslaTower, position: { x: i * 5, y: 0, z: 0 } });
+        d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: i * 5, y: 0, z: 0 } });
       });
     }
     expect(hMaxSteps.steps.map((s) => s.id)).toEqual([3, 4]);
@@ -119,20 +122,20 @@ describe("Standalone FactoryHistory (createHistory)", () => {
     expect(hMaxSteps.undo()).toBe(true);
     expect(hMaxSteps.undo()).toBe(true);
     expect(hMaxSteps.undo()).toBe(false);
-    expect(f1.buildings).toHaveLength(2);
+    expect(f1.buildings.size).toBe(2);
     hMaxSteps.dispose();
 
     // Soft maxBytes: 1 byte retains at least the latest single step even when it exceeds maxBytes
     const f2 = createFactory();
     const hMaxBytes = createHistory(f2, { maxBytes: 1 });
     editFactory(f2, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
     });
     expect(hMaxBytes.steps).toHaveLength(1);
     expect(hMaxBytes.byteLength).toBeGreaterThan(1);
 
     editFactory(f2, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 5, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 5, y: 0, z: 0 } });
     });
     expect(hMaxBytes.steps).toHaveLength(1);
     expect(hMaxBytes.steps[0]?.id).toBe(2);
@@ -161,7 +164,7 @@ describe("Standalone FactoryHistory (createHistory)", () => {
 
     const history = createHistory(factory);
     editFactory(factory, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
       try {
         history.undo();
         expect.unreachable("Expected EDIT_ACTIVE");
@@ -190,18 +193,24 @@ describe("Standalone FactoryHistory (createHistory)", () => {
   it("undoes and redoes draft.merge in 1 atomic step including Splitter priorities and filters", () => {
     const source = createFactory();
     editFactory(source, (d) => {
-      const bIn = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: -1, z: 0 } });
-      const sp = d.add({
+      const bIn = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: -1, z: 0 },
+      });
+      const sp = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
         position: { x: 0, y: 0, z: 0 },
       });
-      const bOut = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 1, z: 0 } });
+      const bOut = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: 1, z: 0 },
+      });
       const p0 = sp.ports[0];
       const p2 = sp.ports[2];
       if (!p0 || !p2) throw new Error("Expected ports");
-      d.connect(bIn, p2);
-      d.connect(p0, bOut);
+      d.buildings.connect(bIn, p2);
+      d.buildings.connect(p0, bOut);
       sp.priorityInput = p2;
       sp.priorityOutput = p0;
       sp.priorityFilterId = ItemId.QuantumChip;
@@ -212,24 +221,24 @@ describe("Standalone FactoryHistory (createHistory)", () => {
     let mergedIds: number[] = [];
 
     editFactory(target, (d) => {
-      const created = d.merge(source, { anchor: { x: 20, y: 10, z: 0 }, yaw: 90 });
+      const { buildings: created } = d.merge(source, { anchor: { x: 20, y: 10, z: 0 }, yaw: 90 });
       mergedIds = [...created.values()].map((b) => b.id);
     });
 
     expect(history.steps).toHaveLength(1);
-    expect(target.buildings).toHaveLength(3);
-    const mergedSp = target.getBuilding(mergedIds[1] ?? 0);
+    expect(target.buildings.size).toBe(3);
+    const mergedSp = target.buildings.get(mergedIds[1] ?? 0);
     if (mergedSp?.kind !== BuildingKind.Splitter) throw new Error("Expected merged splitter");
     expect(mergedSp.priorityInput?.index).toBe(2);
     expect(mergedSp.priorityOutput?.index).toBe(0);
     expect(mergedSp.priorityFilterId).toBe(ItemId.QuantumChip);
 
     expect(history.undo()).toBe(true);
-    expect(target.buildings).toEqual([]);
+    expect(target.buildings.size).toBe(0);
 
     expect(history.redo()).toBe(true);
-    expect(target.buildings).toHaveLength(3);
-    const restoredSp = target.getBuilding(mergedIds[1] ?? 0);
+    expect(target.buildings.size).toBe(3);
+    const restoredSp = target.buildings.get(mergedIds[1] ?? 0);
     if (restoredSp?.kind !== BuildingKind.Splitter) throw new Error("Expected restored splitter");
     expect(restoredSp.priorityInput?.index).toBe(2);
     expect(restoredSp.priorityOutput?.index).toBe(0);

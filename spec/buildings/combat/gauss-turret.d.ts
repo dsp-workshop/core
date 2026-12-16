@@ -11,7 +11,7 @@ import type {
   CanTargetLowAirDraft,
 } from "./capabilities.js";
 
-/** Creation options for adding a {@link GaussTurret} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link GaussTurret} via {@link BuildingDraftCollection.add}. */
 export interface GaussTurretInitOptions extends UprightBuildingInitOptions {
   /** Fixed Gauss Turret item identifier. */
   readonly itemId: typeof ItemId.GaussTurret;

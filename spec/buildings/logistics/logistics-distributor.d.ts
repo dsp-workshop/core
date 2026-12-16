@@ -38,7 +38,7 @@ export declare const DistributorDeliveryMode: {
 export type DistributorDeliveryMode =
   (typeof DistributorDeliveryMode)[keyof typeof DistributorDeliveryMode];
 
-/** Creation options for adding a {@link LogisticsDistributor} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link LogisticsDistributor} via {@link BuildingDraftCollection.add}. */
 export interface LogisticsDistributorInitOptions extends UprightBuildingInitOptions {
   /** Fixed logistics distributor item identifier. */
   readonly itemId: typeof ItemId.LogisticsDistributor;
@@ -46,7 +46,7 @@ export interface LogisticsDistributorInitOptions extends UprightBuildingInitOpti
 
 /**
  * Read-only logistics distributor stacked directly on top of a top-layer {@link DepotMkI} or
- * {@link DepotMkII} via {@link FactoryDraft.stack}.
+ * {@link DepotMkII} via {@link BuildingDraftCollection.stack}.
  *
  * Implements {@link CanCharge} with `maxChargePower` in `0.9..9` MW (defaults to `1.8` MW),
  * {@link CanConsumePower}, and {@link CanStack} (cannot support further layers on top, and does

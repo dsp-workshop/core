@@ -11,7 +11,7 @@ import type {
   CanTargetLowAirDraft,
 } from "./capabilities.js";
 
-/** Creation options for adding an {@link ImplosionCannon} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link ImplosionCannon} via {@link BuildingDraftCollection.add}. */
 export interface ImplosionCannonInitOptions extends UprightBuildingInitOptions {
   /** Fixed Implosion Cannon item identifier. */
   readonly itemId: typeof ItemId.ImplosionCannon;

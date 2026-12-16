@@ -2,7 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "../building.js";
 import type { CanSupplyPower } from "./capabilities.js";
 
-/** Creation options for adding a {@link SatelliteSubstation} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link SatelliteSubstation} via {@link BuildingDraftCollection.add}. */
 export interface SatelliteSubstationInitOptions extends UprightBuildingInitOptions {
   /** Fixed satellite substation item identifier. */
   readonly itemId: typeof ItemId.SatelliteSubstation;

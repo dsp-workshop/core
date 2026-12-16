@@ -1,4 +1,4 @@
-import type { FactoryView, MergeOptions } from "./factory.js";
+import type { FactoryMergeOptions, FactoryView } from "./factory.js";
 
 /** Machine-readable diagnostic codes emitted by DSP blueprint-paste rule diagnostics. */
 export declare const DiagnosticCode: {
@@ -101,7 +101,7 @@ export interface DiagnoseOptions {
 }
 
 /** Combined placement and latitude diagnostic options for {@link diagnoseMerge}. */
-export interface DiagnoseMergeOptions extends MergeOptions, DiagnoseOptions {}
+export interface DiagnoseMergeOptions extends FactoryMergeOptions, DiagnoseOptions {}
 
 /**
  * Diagnoses a {@link Factory} or filtered {@link FactoryView} against native DSP blueprint-paste

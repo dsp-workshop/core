@@ -55,7 +55,7 @@ export interface TrafficMonitorSoundFalloff {
   readonly outer: number;
 }
 
-/** Creation options for adding a {@link TrafficMonitor} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link TrafficMonitor} via {@link BuildingDraftCollection.add}. */
 export interface TrafficMonitorInitOptions extends UprightBuildingInitOptions {
   /** Fixed traffic monitor item identifier. */
   readonly itemId: typeof ItemId.TrafficMonitor;

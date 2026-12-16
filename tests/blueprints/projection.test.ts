@@ -148,19 +148,27 @@ function buildAll18KindsFactory(): Factory {
   const factory = createFactory();
   editFactory(factory, (d) => {
     // 1. ConveyorBelts + Signal + SprayCoater + TrafficMonitor
-    const b0 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 }, yaw: 0 });
-    const b1 = d.add({
+    const b0 = d.buildings.add({
+      itemId: ItemId.ConveyorBeltMkI,
+      position: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+    });
+    const b1 = d.buildings.add({
       itemId: ItemId.ConveyorBeltMkII,
       position: { x: 0, y: 1, z: 0 },
       yaw: 0,
       tilt: 15,
     });
-    const b2 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 2, z: 0 }, yaw: 0 });
+    const b2 = d.buildings.add({
+      itemId: ItemId.ConveyorBeltMkIII,
+      position: { x: 0, y: 2, z: 0 },
+      yaw: 0,
+    });
     b0.signal = { iconId: SignalIconId.Signal402, number: 42.5 };
-    d.connect(b0, b1);
-    d.connect(b1, b2);
+    d.buildings.connect(b0, b1);
+    d.buildings.connect(b1, b2);
 
-    const monitor = d.add({
+    const monitor = d.buildings.add({
       itemId: ItemId.TrafficMonitor,
       position: { x: 0, y: 0, z: 0 },
       yaw: 0,
@@ -184,76 +192,92 @@ function buildAll18KindsFactory(): Factory {
     monitor.sandboxMode = TrafficMonitorSandboxMode.Recycle;
     monitor.digitalSignalChannel = 49;
 
-    d.add({ itemId: ItemId.SprayCoater, position: { x: 0, y: 1, z: 0 }, yaw: 0 });
+    d.buildings.add({ itemId: ItemId.SprayCoater, position: { x: 0, y: 1, z: 0 }, yaw: 0 });
 
     // 2. Splitter (Layout B) + Priority Ports/Filter + Stacked Splitter (Layout C)
-    const spBase = d.add({
+    const spBase = d.buildings.add({
       itemId: ItemId.Splitter,
       layout: SplitterLayout.B,
       position: { x: 4, y: 0, z: 0 },
       yaw: 90,
     });
-    const spTop = d.add({
+    const spTop = d.buildings.add({
       itemId: ItemId.Splitter,
       layout: SplitterLayout.C,
       position: { x: 4, y: 0, z: 2 },
       yaw: 0,
     });
-    d.stack(spTop, spBase);
+    d.buildings.stack(spTop, spBase);
 
-    const spInBelt = d.add({
+    const spInBelt = d.buildings.add({
       itemId: ItemId.ConveyorBeltMkI,
       position: portWorldPos(ItemId.Splitter, { x: 4, y: 0, z: 0 }, 90, 0),
     });
-    const spOutBelt = d.add({
+    const spOutBelt = d.buildings.add({
       itemId: ItemId.ConveyorBeltMkI,
       position: portWorldPos(ItemId.Splitter, { x: 4, y: 0, z: 0 }, 90, 2),
     });
-    d.connect(spInBelt, mustAt(spBase.ports, 0));
-    d.connect(mustAt(spBase.ports, 2), spOutBelt);
+    d.buildings.connect(spInBelt, mustAt(spBase.ports, 0));
+    d.buildings.connect(mustAt(spBase.ports, 2), spOutBelt);
     spBase.priorityInput = spBase.ports[0];
     spBase.priorityOutput = spBase.ports[2];
     spBase.priorityFilterId = ItemId.IronOre;
 
     // 3. DepotMkI stacked on Splitter
-    const depBase = d.add({
+    const depBase = d.buildings.add({
       itemId: ItemId.DepotMkI,
       position: { x: 4, y: 0, z: 4 },
       yaw: 0,
     });
-    d.stack(depBase, spTop);
+    d.buildings.stack(depBase, spTop);
     depBase.bannedCount = 6;
     depBase.filterIds[0] = ItemId.IronIngot;
     depBase.filterIds[29] = ItemId.CopperIngot;
 
     // 4. DepotMkII (2 stacked)
-    const dep2a = d.add({ itemId: ItemId.DepotMkII, position: { x: 10, y: 0, z: 0 }, yaw: 180 });
-    const dep2b = d.add({ itemId: ItemId.DepotMkII, position: { x: 10, y: 0, z: 3 }, yaw: 180 });
-    d.stack(dep2b, dep2a);
+    const dep2a = d.buildings.add({
+      itemId: ItemId.DepotMkII,
+      position: { x: 10, y: 0, z: 0 },
+      yaw: 180,
+    });
+    const dep2b = d.buildings.add({
+      itemId: ItemId.DepotMkII,
+      position: { x: 10, y: 0, z: 3 },
+      yaw: 180,
+    });
+    d.buildings.stack(dep2b, dep2a);
     dep2a.bannedCount = 15;
     dep2b.filterIds[59] = ItemId.Magnet;
 
     // 5. StorageTank (2 stacked + ports + input/output flags)
-    const tank0 = d.add({ itemId: ItemId.StorageTank, position: { x: 18, y: 0, z: 0 }, yaw: 0 });
-    const tank1 = d.add({ itemId: ItemId.StorageTank, position: { x: 18, y: 0, z: 3 }, yaw: 0 });
-    d.stack(tank1, tank0);
+    const tank0 = d.buildings.add({
+      itemId: ItemId.StorageTank,
+      position: { x: 18, y: 0, z: 0 },
+      yaw: 0,
+    });
+    const tank1 = d.buildings.add({
+      itemId: ItemId.StorageTank,
+      position: { x: 18, y: 0, z: 3 },
+      yaw: 0,
+    });
+    d.buildings.stack(tank1, tank0);
     tank0.inputEnabled = true;
     tank0.outputEnabled = false;
     tank1.inputEnabled = false;
     tank1.outputEnabled = true;
-    const tankIn = d.add({
+    const tankIn = d.buildings.add({
       itemId: ItemId.ConveyorBeltMkIII,
       position: portWorldPos(ItemId.StorageTank, { x: 18, y: 0, z: 0 }, 0, 0),
     });
-    const tankOut = d.add({
+    const tankOut = d.buildings.add({
       itemId: ItemId.ConveyorBeltMkIII,
       position: portWorldPos(ItemId.StorageTank, { x: 18, y: 0, z: 0 }, 0, 2),
     });
-    d.connect(tankIn, mustAt(tank0.ports, 0));
-    d.connect(mustAt(tank0.ports, 2), tankOut);
+    d.buildings.connect(tankIn, mustAt(tank0.ports, 0));
+    d.buildings.connect(mustAt(tank0.ports, 2), tankOut);
 
     // 6. 5 CanProduce facilities
-    const asm = d.add({
+    const asm = d.buildings.add({
       itemId: ItemId.AssemblingMachineMkIII,
       position: { x: 26, y: 0, z: 0 },
       yaw: 90,
@@ -261,7 +285,7 @@ function buildAll18KindsFactory(): Factory {
     asm.recipeId = RecipeId.Gear;
     asm.forceAcceleration = true;
 
-    const smelter = d.add({
+    const smelter = d.buildings.add({
       itemId: ItemId.NegentropySmelter,
       position: { x: 32, y: 0, z: 0 },
       yaw: 180,
@@ -269,17 +293,21 @@ function buildAll18KindsFactory(): Factory {
     smelter.recipeId = RecipeId.IronIngot;
     smelter.forceAcceleration = true;
 
-    const chem = d.add({
+    const chem = d.buildings.add({
       itemId: ItemId.QuantumChemicalPlant,
       position: { x: 40, y: 0, z: 0 },
       yaw: 45,
     });
     chem.recipeId = RecipeId.Plastic;
 
-    const oil = d.add({ itemId: ItemId.OilRefinery, position: { x: 50, y: 0, z: 0 }, yaw: 270 });
+    const oil = d.buildings.add({
+      itemId: ItemId.OilRefinery,
+      position: { x: 50, y: 0, z: 0 },
+      yaw: 270,
+    });
     oil.recipeId = RecipeId.PlasmaRefining;
 
-    const collider = d.add({
+    const collider = d.buildings.add({
       itemId: ItemId.MiniatureParticleCollider,
       position: { x: 62, y: 0, z: 0 },
       yaw: 0,
@@ -287,12 +315,12 @@ function buildAll18KindsFactory(): Factory {
     collider.recipeId = RecipeId.Deuterium;
 
     // 7. Sorters: belt -> assembler slot & belt -> belt with offsets
-    const feedBelt = d.add({
+    const feedBelt = d.buildings.add({
       itemId: ItemId.ConveyorBeltMkIII,
       position: { x: 26, y: 3, z: 0 },
     });
     const sSlotPos = slotWorldPos(ItemId.AssemblingMachineMkIII, { x: 26, y: 0, z: 0 }, 90, 0);
-    const sorterToAsm = d.add({
+    const sorterToAsm = d.buildings.add({
       itemId: ItemId.PileSorter,
       input: {
         position: { x: 26, y: 3, z: 0 },
@@ -304,49 +332,64 @@ function buildAll18KindsFactory(): Factory {
       },
     });
     sorterToAsm.filterId = ItemId.IronIngot;
-    d.connect(feedBelt, sorterToAsm, -3);
-    d.connect(sorterToAsm, mustAt(asm.slots, 0));
+    d.buildings.connect(feedBelt, sorterToAsm, -3);
+    d.buildings.connect(sorterToAsm, mustAt(asm.slots, 0));
 
-    const bSide = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
-    const sorterBetweenBelts = d.add({
+    const bSide = d.buildings.add({
+      itemId: ItemId.ConveyorBeltMkI,
+      position: { x: 1, y: 0, z: 0 },
+    });
+    const sorterBetweenBelts = d.buildings.add({
       itemId: ItemId.SorterMkII,
       input: { position: { x: 0, y: 0, z: 0 }, rotation: eulerYawPitchTiltToQuat(90, 0, 0) },
       output: { position: { x: 1, y: 0, z: 0 }, rotation: eulerYawPitchTiltToQuat(90, 0, 0) },
     });
-    d.connect(b0, sorterBetweenBelts, -128);
-    d.connect(sorterBetweenBelts, bSide, 127);
+    d.buildings.connect(b0, sorterBetweenBelts, -128);
+    d.buildings.connect(sorterBetweenBelts, bSide, 127);
 
     // 8. Fractionator + 3 port belts
-    const frac = d.add({ itemId: ItemId.Fractionator, position: { x: 75, y: 0, z: 0 }, yaw: 90 });
-    const fIn = d.add({
+    const frac = d.buildings.add({
+      itemId: ItemId.Fractionator,
+      position: { x: 75, y: 0, z: 0 },
+      yaw: 90,
+    });
+    const fIn = d.buildings.add({
       itemId: ItemId.ConveyorBeltMkIII,
       position: portWorldPos(ItemId.Fractionator, { x: 75, y: 0, z: 0 }, 90, 0),
     });
-    const fOut = d.add({
+    const fOut = d.buildings.add({
       itemId: ItemId.ConveyorBeltMkIII,
       position: portWorldPos(ItemId.Fractionator, { x: 75, y: 0, z: 0 }, 90, 2),
     });
-    d.connect(fIn, mustAt(frac.ports, 0));
-    d.connect(mustAt(frac.ports, 2), fOut);
+    d.buildings.connect(fIn, mustAt(frac.ports, 0));
+    d.buildings.connect(mustAt(frac.ports, 2), fOut);
 
     // 9. Lab stack (MatrixLab + SelfEvolutionLab, matrix mode + research mode on another)
-    const lab0 = d.add({
+    const lab0 = d.buildings.add({
       itemId: ItemId.SelfEvolutionLab,
       position: { x: 85, y: 0, z: 0 },
       yaw: 270,
     });
-    const lab1 = d.add({ itemId: ItemId.MatrixLab, position: { x: 85, y: 0, z: 3 }, yaw: 270 });
-    d.stack(lab1, lab0);
+    const lab1 = d.buildings.add({
+      itemId: ItemId.MatrixLab,
+      position: { x: 85, y: 0, z: 3 },
+      yaw: 270,
+    });
+    d.buildings.stack(lab1, lab0);
     lab0.recipeId = RecipeId.ElectromagneticMatrix;
     lab0.forceAcceleration = true;
 
-    const labRes = d.add({ itemId: ItemId.MatrixLab, position: { x: 92, y: 0, z: 0 }, yaw: 0 });
+    const labRes = d.buildings.add({
+      itemId: ItemId.MatrixLab,
+      position: { x: 92, y: 0, z: 0 },
+      yaw: 0,
+    });
     labRes.researchMode = true;
 
     // 10. 3 CanPower buildings
-    d.add({ itemId: ItemId.TeslaTower, position: { x: 26, y: 0, z: 0 } });
-    d.add({ itemId: ItemId.WirelessPowerTower, position: { x: 34, y: 0, z: 0 } });
-    d.add({ itemId: ItemId.SatelliteSubstation, position: { x: 50, y: 0, z: 0 } });
+    d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 26, y: 0, z: 0 } });
+    d.buildings.add({ itemId: ItemId.WirelessPowerTower, position: { x: 34, y: 0, z: 0 } });
+    d.buildings.add({ itemId: ItemId.SatelliteSubstation, position: { x: 50, y: 0, z: 0 } });
   });
   return factory;
 }
@@ -354,7 +397,7 @@ function buildAll18KindsFactory(): Factory {
 describe("Native DSP Blueprint Projection (@dspws/core)", () => {
   it("losslessly round-trips all 18 building kinds, connections, stacks, settings, and export options", () => {
     const factory = buildAll18KindsFactory();
-    const kindsSeen = new Set(factory.buildings.map((b) => b.kind));
+    const kindsSeen = new Set([...factory.buildings].map((b) => b.kind));
     expect(kindsSeen.size).toBe(18);
 
     const options = {
@@ -397,15 +440,16 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     const restored = blueprintToFactory(decodedBp);
     const bp2 = factoryToBlueprint(restored, options);
 
-    expect(restored.buildings).toHaveLength(factory.buildings.length);
+    expect(restored.buildings.size).toBe(factory.buildings.size);
     expect(bp2.buildings).toHaveLength(bp1.buildings.length);
 
+    const restoredBuildings = [...restored.buildings];
     // Conveyor belt + Signal + Monitor + SprayCoater derived links
-    const rBelt0 = mustAt(restored.buildings, 0);
-    const rBelt1 = mustAt(restored.buildings, 1);
-    const rBelt2 = mustAt(restored.buildings, 2);
-    const rMonitor = mustAt(restored.buildings, 3);
-    const rSpray = mustAt(restored.buildings, 4);
+    const rBelt0 = mustAt(restoredBuildings, 0);
+    const rBelt1 = mustAt(restoredBuildings, 1);
+    const rBelt2 = mustAt(restoredBuildings, 2);
+    const rMonitor = mustAt(restoredBuildings, 3);
+    const rSpray = mustAt(restoredBuildings, 4);
     if (
       rBelt0.kind !== BuildingKind.ConveyorBelt ||
       rBelt1.kind !== BuildingKind.ConveyorBelt ||
@@ -429,9 +473,9 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(rSpray.resolveCargoBelt()?.id).toBe(rBelt1.id);
 
     // Splitter stack, layouts, priorities, and DepotMkI stacked on Splitter
-    const rSpBase = mustAt(restored.buildings, 5);
-    const rSpTop = mustAt(restored.buildings, 6);
-    const rDepBase = mustAt(restored.buildings, 9);
+    const rSpBase = mustAt(restoredBuildings, 5);
+    const rSpTop = mustAt(restoredBuildings, 6);
+    const rDepBase = mustAt(restoredBuildings, 9);
     if (
       rSpBase.kind !== BuildingKind.Splitter ||
       rSpTop.kind !== BuildingKind.Splitter ||
@@ -451,10 +495,10 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(rDepBase.filterIds[29]).toBe(ItemId.CopperIngot);
 
     // DepotMkII stack + StorageTank stack & switches & filterId=0 in blueprint
-    const rDep2a = mustAt(restored.buildings, 10);
-    const rDep2b = mustAt(restored.buildings, 11);
-    const rTank0 = mustAt(restored.buildings, 12);
-    const rTank1 = mustAt(restored.buildings, 13);
+    const rDep2a = mustAt(restoredBuildings, 10);
+    const rDep2b = mustAt(restoredBuildings, 11);
+    const rTank0 = mustAt(restoredBuildings, 12);
+    const rTank1 = mustAt(restoredBuildings, 13);
     if (
       rDep2a.kind !== BuildingKind.DepotMkII ||
       rDep2b.kind !== BuildingKind.DepotMkII ||
@@ -473,7 +517,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(rTank1.stackBottom?.id).toBe(rTank0.id);
     expect(rTank0.ports[0]?.inputBelt).toBeDefined();
     expect(rTank0.ports[2]?.outputBelt).toBeDefined();
-    const rFrac = restored.buildings.find((b) => b.kind === BuildingKind.Fractionator);
+    const rFrac = restoredBuildings.find((b) => b.kind === BuildingKind.Fractionator);
     expect(rFrac?.kind === BuildingKind.Fractionator && rFrac.ports[0]?.inputBelt).toBeDefined();
     expect(rFrac?.kind === BuildingKind.Fractionator && rFrac.ports[2]?.outputBelt).toBeDefined();
     const tankRec = mustAt(bp1.buildings, 12);
@@ -481,8 +525,8 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect([...tankRec.parameters]).toEqual([-1, 1]);
 
     // Sorter Euler pose + filterId + signed int8 offsets
-    const rSorterToAsm = mustAt(restored.buildings, 22);
-    const rSorterBelts = mustAt(restored.buildings, 24);
+    const rSorterToAsm = mustAt(restoredBuildings, 22);
+    const rSorterBelts = mustAt(restoredBuildings, 24);
     if (rSorterToAsm.kind !== BuildingKind.Sorter || rSorterBelts.kind !== BuildingKind.Sorter) {
       throw new Error("Expected sorters");
     }
@@ -493,19 +537,19 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(rSorterBelts.output.offset).toBe(127);
 
     // Lab stack + Research Mode + Power coverage
-    const rLab0 = restored.buildings.find(
+    const rLab0 = restoredBuildings.find(
       (b) => b.kind === BuildingKind.Lab && b.recipeId === RecipeId.ElectromagneticMatrix,
     );
-    const rLabRes = restored.buildings.find((b) => b.kind === BuildingKind.Lab && b.researchMode);
+    const rLabRes = restoredBuildings.find((b) => b.kind === BuildingKind.Lab && b.researchMode);
     expect(rLab0?.kind === BuildingKind.Lab && rLab0.forceAcceleration).toBe(true);
     expect(rLab0?.kind === BuildingKind.Lab && rLab0.stackTop?.recipeId).toBe(
       RecipeId.ElectromagneticMatrix,
     );
     expect(rLabRes).toBeDefined();
 
-    const rTesla = restored.buildings.find((b) => b.kind === BuildingKind.TeslaTower);
-    const rWireless = restored.buildings.find((b) => b.kind === BuildingKind.WirelessPowerTower);
-    const rSub = restored.buildings.find((b) => b.kind === BuildingKind.SatelliteSubstation);
+    const rTesla = restoredBuildings.find((b) => b.kind === BuildingKind.TeslaTower);
+    const rWireless = restoredBuildings.find((b) => b.kind === BuildingKind.WirelessPowerTower);
+    const rSub = restoredBuildings.find((b) => b.kind === BuildingKind.SatelliteSubstation);
     expect(
       rTesla?.kind === BuildingKind.TeslaTower && rTesla.resolveConnectedPowerNodes().length,
     ).toBeGreaterThan(0);
@@ -537,23 +581,23 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
   it("normalizes native vertical belt micro-slope offsets on import and re-applies taper on export", () => {
     const factory = createFactory();
     editFactory(factory, (d) => {
-      const b0 = d.add({
+      const b0 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 4, y: 6, z: 0 },
         yaw: 90,
       });
-      const b1 = d.add({
+      const b1 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 4, y: 6, z: 1 },
         yaw: 90,
       });
-      const b2 = d.add({
+      const b2 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 4, y: 6, z: 2 },
         yaw: 90,
       });
-      d.connect(b0, b1);
-      d.connect(b1, b2);
+      d.buildings.connect(b0, b1);
+      d.buildings.connect(b1, b2);
     });
 
     const exported = factoryToBlueprint(factory);
@@ -569,9 +613,10 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(rec1.localOffsetX).toBeCloseTo((rec0.localOffsetX + rec2.localOffsetX) / 2, 6);
 
     const reimported = blueprintToFactory(decodeBlueprint(encodeBlueprint(exported)));
-    const rb0 = mustAt(reimported.buildings, 0);
-    const rb1 = mustAt(reimported.buildings, 1);
-    const rb2 = mustAt(reimported.buildings, 2);
+    const reBuildings = [...reimported.buildings];
+    const rb0 = mustAt(reBuildings, 0);
+    const rb1 = mustAt(reBuildings, 1);
+    const rb2 = mustAt(reBuildings, 2);
     if (
       rb0.kind !== BuildingKind.ConveyorBelt ||
       rb1.kind !== BuildingKind.ConveyorBelt ||
@@ -594,15 +639,15 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
   it("shifts negative area bounds cleanly and rejects oversized or invalid shifted geometry", () => {
     const shiftedFactory = createFactory();
     editFactory(shiftedFactory, (d) => {
-      const a = d.add({
+      const a = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
         position: { x: -10.5, y: 12.125, z: 1.75 },
       });
-      const b = d.add({
+      const b = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
         position: { x: -9.5, y: 12.125, z: 1.75 },
       });
-      d.connect(a, b);
+      d.buildings.connect(a, b);
     });
     const bp = factoryToBlueprint(shiftedFactory);
     expect(mustAt(bp.buildings, 0).localOffsetX).toBeCloseTo(0.5, 6);
@@ -613,25 +658,35 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     // Links at high latitude (y = 120) shrink on the sphere and exceed 5.3m2 when shifted to equator
     const highLatBelt = createFactory();
     editFactory(highLatBelt, (d) => {
-      const b0 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 120, z: 0 } });
-      const b1 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 2, y: 120, z: 0 } });
-      d.connect(b0, b1);
+      const b0 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 0, y: 120, z: 0 },
+      });
+      const b1 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 2, y: 120, z: 0 },
+      });
+      d.buildings.connect(b0, b1);
     });
     expectFactoryError(() => factoryToBlueprint(highLatBelt), FactoryErrorCode.INVALID_BLUEPRINT);
-    const firstBelt = mustAt(highLatBelt.buildings, 0);
+    const highLatBelts = [...highLatBelt.buildings];
+    const firstBelt = mustAt(highLatBelts, 0);
     expect(firstBelt.kind === BuildingKind.ConveyorBelt && firstBelt.outputBelt?.id).toBe(
-      mustAt(highLatBelt.buildings, 1).id,
+      mustAt(highLatBelts, 1).id,
     );
 
     const highLatSorter = createFactory();
     editFactory(highLatSorter, (d) => {
-      const belt = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 140, z: 0 } });
-      const sorter = d.add({
+      const belt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 0, y: 140, z: 0 },
+      });
+      const sorter = d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 2.5, y: 140, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: { x: 3.5, y: 140, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
       });
-      d.connect(belt, sorter);
+      d.buildings.connect(belt, sorter);
     });
     expectFactoryError(() => factoryToBlueprint(highLatSorter), FactoryErrorCode.INVALID_BLUEPRINT);
 
@@ -639,9 +694,13 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     const farSlotSorter = createFactory();
     editFactory(farSlotSorter, (d) => {
       const basePos = { x: 1_000_000, y: 0, z: 0 };
-      const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: basePos, yaw: 0 });
+      const asm = d.buildings.add({
+        itemId: ItemId.AssemblingMachineMkI,
+        position: basePos,
+        yaw: 0,
+      });
       const sPos = slotWorldPos(ItemId.AssemblingMachineMkI, basePos, 0, 0);
-      const sorter = d.add({
+      const sorter = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: sPos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: {
@@ -649,15 +708,15 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
           rotation: { x: 0, y: 0, z: 0, w: 1 },
         },
       });
-      d.connect(mustAt(asm.slots, 0), sorter);
+      d.buildings.connect(mustAt(asm.slots, 0), sorter);
     });
     expectFactoryError(() => factoryToBlueprint(farSlotSorter), FactoryErrorCode.INVALID_BLUEPRINT);
 
     // Span exceeding Int16 max (32767) keeps original coordinates with fallback (size = 1)
     const oversized = createFactory();
     editFactory(oversized, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: -50, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 40000, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: -50, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 40000, y: 0, z: 0 } });
     });
     const oversizedBp = factoryToBlueprint(oversized);
     expect(mustAt(oversizedBp.areas, 0).width).toBe(1);
@@ -756,7 +815,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
         })(),
       }),
     ]);
-    const depCleared = mustAt(blueprintToFactory(depotUnfiltered).buildings, 0);
+    const depCleared = mustAt([...blueprintToFactory(depotUnfiltered).buildings], 0);
     expect(depCleared.kind === BuildingKind.DepotMkI && depCleared.bannedCount).toBe(3);
     expect(depCleared.kind === BuildingKind.DepotMkI && depCleared.filterIds[0]).toBeUndefined();
 
@@ -829,7 +888,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     ]);
     const factory = blueprintToFactory(bp);
     editFactory(factory, (d) => {
-      const s = d.buildings[0];
+      const s = [...d.buildings][0];
       if (s?.kind === BuildingKind.Sorter) {
         s.itemId = ItemId.SorterMkIII;
       }
@@ -931,7 +990,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
         { parameters: makeMonitorParams(72000) },
       ),
     ]);
-    expect(blueprintToFactory(okMonitorBp).buildings).toHaveLength(1);
+    expect(blueprintToFactory(okMonitorBp).buildings.size).toBe(1);
 
     const overflowMonitorBp = makeSingleAreaBlueprint([
       makeBlueprintRecord(
@@ -1013,7 +1072,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
         parameters: Int32Array.of(0, 0, 0, 0, 0b0010),
       }),
     ]);
-    expect(blueprintToFactory(fiveParamsBp).buildings).toHaveLength(1);
+    expect(blueprintToFactory(fiveParamsBp).buildings.size).toBe(1);
 
     // Duplicate same-direction priority outputs on two connected ports rejected
     const dupOutBp = makeSingleAreaBlueprint([
@@ -1051,7 +1110,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
       ),
     ]);
     const f = blueprintToFactory(multiPresetBp);
-    const sp = f.buildings[0];
+    const sp = [...f.buildings][0];
     if (sp?.kind !== BuildingKind.Splitter) throw new Error("Expected splitter");
     expect(sp.priorityOutput?.index).toBe(0);
     expect(sp.priorityFilterId).toBe(ItemId.CopperIngot);
@@ -1065,43 +1124,44 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     // 1. Large-coordinate vertical run (x = 250) with upstream horizontal belt feeding run[0]
     const big = createFactory();
     editFactory(big, (d) => {
-      const lead = d.add({
+      const lead = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 249, y: 250, z: 0 },
         yaw: 90,
       });
-      const v0 = d.add({
+      const v0 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 250, y: 250, z: 0 },
         yaw: 90,
       });
-      const v1 = d.add({
+      const v1 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 250, y: 250, z: 1 },
         yaw: 90,
       });
-      const v2 = d.add({
+      const v2 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 250, y: 250, z: 2 },
         yaw: 90,
       });
-      d.connect(lead, v0);
-      d.connect(v0, v1);
-      d.connect(v1, v2);
+      d.buildings.connect(lead, v0);
+      d.buildings.connect(v0, v1);
+      d.buildings.connect(v1, v2);
     });
 
     // Inject unshifted large coords at x=250 by anchoring a second building at x=0
     editFactory(big, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
     });
     const bigBp = factoryToBlueprint(big);
     expect(mustAt(bigBp.buildings, 1).localOffsetX).toBeCloseTo(250, 2);
 
     const bigRestored = blueprintToFactory(decodeBlueprint(encodeBlueprint(bigBp)));
-    const rLead = mustAt(bigRestored.buildings, 0);
-    const rv0 = mustAt(bigRestored.buildings, 1);
-    const rv1 = mustAt(bigRestored.buildings, 2);
-    const rv2 = mustAt(bigRestored.buildings, 3);
+    const bigRestoredBuildings = [...bigRestored.buildings];
+    const rLead = mustAt(bigRestoredBuildings, 0);
+    const rv0 = mustAt(bigRestoredBuildings, 1);
+    const rv1 = mustAt(bigRestoredBuildings, 2);
+    const rv2 = mustAt(bigRestoredBuildings, 3);
     if (
       rLead.kind !== BuildingKind.ConveyorBelt ||
       rv0.kind !== BuildingKind.ConveyorBelt ||
@@ -1118,33 +1178,33 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     // 2. Direction-reversing vertical belt (z: 0 -> 1 -> 2 -> 1) round-trips cleanly onto crisp (x, y)
     const rev = createFactory();
     editFactory(rev, (d) => {
-      const b0 = d.add({
+      const b0 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 5, y: 5, z: 0 },
         yaw: 0,
       });
-      const b1 = d.add({
+      const b1 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 5, y: 5, z: 1 },
         yaw: 0,
       });
-      const b2 = d.add({
+      const b2 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 5, y: 5, z: 2 },
         yaw: 0,
       });
-      const b3 = d.add({
+      const b3 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 5, y: 5, z: 1 },
         yaw: 0,
       });
-      d.connect(b0, b1);
-      d.connect(b1, b2);
-      d.connect(b2, b3);
+      d.buildings.connect(b0, b1);
+      d.buildings.connect(b1, b2);
+      d.buildings.connect(b2, b3);
     });
     const revBp = factoryToBlueprint(rev);
     const revRestored = blueprintToFactory(decodeBlueprint(encodeBlueprint(revBp)));
-    const rb = revRestored.buildings;
+    const rb = [...revRestored.buildings];
     for (let i = 0; i < 4; i += 1) {
       const seg = mustAt(rb, i);
       if (seg.kind !== BuildingKind.ConveyorBelt) throw new Error("Expected belt");
@@ -1173,16 +1233,19 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
       ),
     ]);
     const factory = blueprintToFactory(bp);
-    const mon0 = mustAt(factory.buildings, 1);
+    const mon0 = mustAt([...factory.buildings], 1);
     expect(mon0.kind === BuildingKind.TrafficMonitor && mon0.resolveMonitoredBelt()?.id).toBe(1);
 
     // First post-import edit removes belt 1 and adds a new belt at the same position
     let newBeltId = 0;
     editFactory(factory, (d) => {
-      expect(d.remove(1)).toBe(true);
-      newBeltId = d.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 0, y: 0, z: 0 } }).id;
+      expect(d.buildings.remove(1)).toBe(true);
+      newBeltId = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkII,
+        position: { x: 0, y: 0, z: 0 },
+      }).id;
     });
-    const monAfter = factory.getBuilding(2);
+    const monAfter = factory.buildings.get(2);
     expect(
       monAfter?.kind === BuildingKind.TrafficMonitor && monAfter.resolveMonitoredBelt()?.id,
     ).toBe(newBeltId);

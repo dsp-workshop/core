@@ -2,7 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "../building.js";
 import type { CanConnectPower } from "./capabilities.js";
 
-/** Creation options for adding an {@link Accumulator} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link Accumulator} via {@link BuildingDraftCollection.add}. */
 export interface AccumulatorInitOptions extends UprightBuildingInitOptions {
   /** Fixed accumulator item identifier (`2206`; placed full accumulators normalize to `2206` in DSP). */
   readonly itemId: typeof ItemId.Accumulator;

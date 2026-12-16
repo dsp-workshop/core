@@ -10,7 +10,7 @@ import type {
   CanTargetLowAirDraft,
 } from "./capabilities.js";
 
-/** Creation options for adding a {@link LaserTurret} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link LaserTurret} via {@link BuildingDraftCollection.add}. */
 export interface LaserTurretInitOptions extends UprightBuildingInitOptions {
   /** Fixed Laser Turret item identifier. */
   readonly itemId: typeof ItemId.LaserTurret;

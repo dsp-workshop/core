@@ -1,3 +1,21 @@
+/**
+ * Domain validators and setters for mutable building configuration properties.
+ *
+ * Design intent:
+ * - Separates DSP domain validation from `EditSession` storage primitives so every draft setter
+ *   in `facade.ts` validates types, enum ranges, catalog membership, and cross-field coupling
+ *   before writing to `EditSession`.
+ * - Cross-building & cross-field invariants enforced here:
+ *   - Stacked `Lab` synchronization: changing `recipeId`, `forceAcceleration`, or `researchMode`
+ *     on any layer walks and updates the entire vertical Lab stack atomically.
+ *   - Extra-product coupling: `forceAcceleration` is cleared whenever a recipe is removed or
+ *     does not support extra products (`!recipe.productive`).
+ *   - `TrafficMonitor` rate/period quantization uses banker's rounding (`roundToEven`) to match
+ *     C# `Math.Round` / DSP's native fixed-point tick representation (`targetCargoBytes` in
+ *     tenths of items per `periodTicks`).
+ *   - Logistics stations, depots, turrets, battle bases, and holo beacons clamp or reject
+ *     out-of-range settings with `INVALID_ARGUMENT` / `OUT_OF_RANGE` matching DSP's UI limits.
+ */
 import { BUILDING_SPECS, type BuildingItemId, ItemId, RECIPES, type RecipeId } from "../catalog.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
@@ -30,6 +48,10 @@ const MONITOR_SOUND_LENGTH_PER_SECOND = 10000;
 const MONITOR_MAX_FALLOFF_METERS = 400;
 const INT32_MAX = 0x7fffffff;
 
+/**
+ * IEEE-754 round-half-to-even matching .NET's `Math.Round(double)` used by DSP when quantizing
+ * monitor cargo rates, period ticks, sound lengths, and falloff distances into integer parameters.
+ */
 function roundToEven(value: number): number {
   const floor = Math.floor(value);
   const diff = value - floor;

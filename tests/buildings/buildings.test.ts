@@ -61,44 +61,52 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
 
     editFactory(factory, (d) => {
       ids.push(
-        d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } }).id,
-        d.add({
+        d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } }).id,
+        d.buildings.add({
           itemId: ItemId.SorterMkI,
           input: { position: { x: 2, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
           output: { position: { x: 2, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         }).id,
-        d.add({ itemId: ItemId.Splitter, layout: SplitterLayout.B, position: { x: 4, y: 0, z: 0 } })
+        d.buildings.add({
+          itemId: ItemId.Splitter,
+          layout: SplitterLayout.B,
+          position: { x: 4, y: 0, z: 0 },
+        }).id,
+        d.buildings.add({ itemId: ItemId.TrafficMonitor, position: { x: 6, y: 0, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.SprayCoater, position: { x: 8, y: 0, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.Fractionator, position: { x: 12, y: 0, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.AssemblingMachineMkI, position: { x: 18, y: 0, z: 0 } })
           .id,
-        d.add({ itemId: ItemId.TrafficMonitor, position: { x: 6, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.SprayCoater, position: { x: 8, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.Fractionator, position: { x: 12, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.AssemblingMachineMkI, position: { x: 18, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.ArcSmelter, position: { x: 24, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.ChemicalPlant, position: { x: 30, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.OilRefinery, position: { x: 38, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.MiniatureParticleCollider, position: { x: 48, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.MatrixLab, position: { x: 58, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 10, z: 0 } }).id,
-        d.add({ itemId: ItemId.WirelessPowerTower, position: { x: 10, y: 10, z: 0 } }).id,
-        d.add({ itemId: ItemId.SatelliteSubstation, position: { x: 25, y: 10, z: 0 } }).id,
-        d.add({ itemId: ItemId.DepotMkI, position: { x: 65, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.DepotMkII, position: { x: 75, y: 0, z: 0 } }).id,
-        d.add({ itemId: ItemId.StorageTank, position: { x: 85, y: 0, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.ArcSmelter, position: { x: 24, y: 0, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.ChemicalPlant, position: { x: 30, y: 0, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.OilRefinery, position: { x: 38, y: 0, z: 0 } }).id,
+        d.buildings.add({
+          itemId: ItemId.MiniatureParticleCollider,
+          position: { x: 48, y: 0, z: 0 },
+        }).id,
+        d.buildings.add({ itemId: ItemId.MatrixLab, position: { x: 58, y: 0, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 10, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.WirelessPowerTower, position: { x: 10, y: 10, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.SatelliteSubstation, position: { x: 25, y: 10, z: 0 } })
+          .id,
+        d.buildings.add({ itemId: ItemId.DepotMkI, position: { x: 65, y: 0, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.DepotMkII, position: { x: 75, y: 0, z: 0 } }).id,
+        d.buildings.add({ itemId: ItemId.StorageTank, position: { x: 85, y: 0, z: 0 } }).id,
       );
     });
 
-    expect(factory.buildings.length).toBe(18);
-    expect(factory.columns.count).toBe(18);
+    expect(factory.buildings.size).toBe(18);
+    expect(factory.buildings.columns.count).toBe(18);
 
-    const kinds = factory.buildings.map((b) => b.kind);
+    const kinds = [...factory.buildings].map((b) => b.kind);
     expect(new Set(kinds).size).toBe(18);
 
     // Read-only handles carry no mutators or setters
-    const roBelt = factory.getBuilding(ids[0] ?? 0) as AnyBuilding;
+    const roBelt = factory.buildings.get(ids[0] ?? 0) as AnyBuilding;
     expect(roBelt.isRemoved).toBe(false);
     expect(Object.isFrozen(roBelt)).toBe(true);
     expect(Object.keys(roBelt)).toEqual([]);
-    expect("setFilter" in (factory.getBuilding(ids[15] ?? 0) as object)).toBe(false);
+    expect("setFilter" in (factory.buildings.get(ids[15] ?? 0) as object)).toBe(false);
     expect(() => {
       (roBelt as unknown as { itemId: number }).itemId = ItemId.ConveyorBeltMkIII;
     }).toThrow();
@@ -108,40 +116,40 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
 
     // In-place upgrades work on all 6 upgradeable kinds and reject mismatched building itemIds
     editFactory(factory, (d) => {
-      const belt = d.getBuilding(ids[0] ?? 0) as ConveyorBeltDraft;
+      const belt = d.buildings.get(ids[0] ?? 0) as ConveyorBeltDraft;
       belt.itemId = ItemId.ConveyorBeltMkIII;
       expect(() => {
         belt.itemId = ItemId.TeslaTower as unknown as ConveyorBeltDraft["itemId"];
       }).toThrowError(FactoryError);
 
-      const sorter = d.getBuilding(ids[1] ?? 0);
+      const sorter = d.buildings.get(ids[1] ?? 0);
       if (sorter?.kind === BuildingKind.Sorter) {
         sorter.itemId = ItemId.PileSorter;
       }
-      const assembler = d.getBuilding(ids[6] ?? 0);
+      const assembler = d.buildings.get(ids[6] ?? 0);
       if (assembler?.kind === BuildingKind.AssemblingMachine) {
         assembler.itemId = ItemId.ReComposingAssembler;
       }
-      const smelter = d.getBuilding(ids[7] ?? 0);
+      const smelter = d.buildings.get(ids[7] ?? 0);
       if (smelter?.kind === BuildingKind.Smelter) {
         smelter.itemId = ItemId.NegentropySmelter;
       }
-      const chem = d.getBuilding(ids[8] ?? 0);
+      const chem = d.buildings.get(ids[8] ?? 0);
       if (chem?.kind === BuildingKind.ChemicalPlant) {
         chem.itemId = ItemId.QuantumChemicalPlant;
       }
-      const lab = d.getBuilding(ids[11] ?? 0);
+      const lab = d.buildings.get(ids[11] ?? 0);
       if (lab?.kind === BuildingKind.Lab) {
         lab.itemId = ItemId.SelfEvolutionLab;
       }
     });
 
-    expect(factory.getBuilding(ids[0] ?? 0)?.itemId).toBe(ItemId.ConveyorBeltMkIII);
-    expect(factory.getBuilding(ids[1] ?? 0)?.itemId).toBe(ItemId.PileSorter);
-    expect(factory.getBuilding(ids[6] ?? 0)?.itemId).toBe(ItemId.ReComposingAssembler);
-    expect(factory.getBuilding(ids[7] ?? 0)?.itemId).toBe(ItemId.NegentropySmelter);
-    expect(factory.getBuilding(ids[8] ?? 0)?.itemId).toBe(ItemId.QuantumChemicalPlant);
-    expect(factory.getBuilding(ids[11] ?? 0)?.itemId).toBe(ItemId.SelfEvolutionLab);
+    expect(factory.buildings.get(ids[0] ?? 0)?.itemId).toBe(ItemId.ConveyorBeltMkIII);
+    expect(factory.buildings.get(ids[1] ?? 0)?.itemId).toBe(ItemId.PileSorter);
+    expect(factory.buildings.get(ids[6] ?? 0)?.itemId).toBe(ItemId.ReComposingAssembler);
+    expect(factory.buildings.get(ids[7] ?? 0)?.itemId).toBe(ItemId.NegentropySmelter);
+    expect(factory.buildings.get(ids[8] ?? 0)?.itemId).toBe(ItemId.QuantumChemicalPlant);
+    expect(factory.buildings.get(ids[11] ?? 0)?.itemId).toBe(ItemId.SelfEvolutionLab);
   });
 
   it("handles removed, rolled-back, closed draft, and invalid init option errors cleanly", () => {
@@ -151,9 +159,9 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
     let leakedDraftBelt: ConveyorBeltDraft | undefined;
 
     editFactory(factory, (d) => {
-      const b = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
+      const b = d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
       leakedDraftBelt = b;
-      committedBelt = factory.getBuilding(b.id) as ConveyorBelt;
+      committedBelt = factory.buildings.get(b.id) as ConveyorBelt;
     });
 
     expectFactoryError(() => {
@@ -166,7 +174,7 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
     let rolledBackHandle: AnyBuilding | undefined;
     expect(() =>
       editFactory(factory, (d) => {
-        rolledBackHandle = d.add({
+        rolledBackHandle = d.buildings.add({
           itemId: ItemId.ConveyorBeltMkII,
           position: { x: 1, y: 0, z: 0 },
         });
@@ -180,7 +188,7 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
 
     let reusedId = 0;
     editFactory(factory, (d) => {
-      reusedId = d.add({ itemId: ItemId.TeslaTower, position: { x: 5, y: 5, z: 0 } }).id;
+      reusedId = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 5, y: 5, z: 0 } }).id;
     });
     expect(reusedId).toBe(rolledBackHandle?.id);
     expect(rolledBackHandle?.isRemoved).toBe(true);
@@ -188,8 +196,8 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
 
     // Explicit remove invalidates handle except isRemoved, id, kind
     editFactory(factory, (d) => {
-      expect(d.remove(committedBelt)).toBe(true);
-      expect(d.remove(committedBelt)).toBe(false);
+      expect(d.buildings.remove(committedBelt)).toBe(true);
+      expect(d.buildings.remove(committedBelt)).toBe(false);
     });
     expect(committedBelt.isRemoved).toBe(true);
     expect(committedBelt.id).toBe(1);
@@ -205,7 +213,7 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
     editFactory(factory, (d) => {
       expectFactoryError(
         () =>
-          d.add({
+          d.buildings.add({
             itemId: ItemId.IronOre as unknown as typeof ItemId.TeslaTower,
             position: { x: 0, y: 0, z: 0 },
           }),
@@ -213,7 +221,7 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
       );
       expectFactoryError(
         () =>
-          d.add({
+          d.buildings.add({
             itemId: ItemId.Splitter,
             layout: 99 as unknown as SplitterLayout,
             position: { x: 0, y: 0, z: 0 },
@@ -222,7 +230,7 @@ describe("All 18 building kinds, strict read/write separation, and handle safety
       );
       expectFactoryError(
         () =>
-          d.add({
+          d.buildings.add({
             itemId: ItemId.ConveyorBeltMkI,
             position: { x: Number.POSITIVE_INFINITY, y: 0, z: 0 },
           }),
@@ -242,16 +250,28 @@ describe("ConveyorBelt path resolution, routing, explicit yaw, and signals", () 
     let explicitId = 0;
 
     editFactory(factory, (d) => {
-      const center = d.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 0, y: 0, z: 0 } });
-      const back = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: -1, z: 0 } });
-      const left = d.add({
+      const center = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkII,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      const back = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: -1, z: 0 },
+      });
+      const left = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
         position: { x: -1, y: 0, z: 0 },
         yaw: 90,
       });
-      const right = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
-      const out = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 1, z: 0 } });
-      const exp = d.add({
+      const right = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 1, y: 0, z: 0 },
+      });
+      const out = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: 1, z: 0 },
+      });
+      const exp = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
         position: { x: 10, y: 0, z: 0 },
         yaw: 45,
@@ -265,16 +285,16 @@ describe("ConveyorBelt path resolution, routing, explicit yaw, and signals", () 
       explicitId = exp.id;
 
       // Connect side belts BEFORE back belt to verify connection-order independence
-      d.connect(left, center);
-      d.connect(right, center);
-      d.connect(back, center);
-      d.connect(center, out);
+      d.buildings.connect(left, center);
+      d.buildings.connect(right, center);
+      d.buildings.connect(back, center);
+      d.buildings.connect(center, out);
       center.signal = { iconId: SignalIconId.Signal402, number: 120 };
     });
 
-    const center = factory.getBuilding(centerId) as ConveyorBelt;
-    const left = factory.getBuilding(leftId) as ConveyorBelt;
-    const exp = factory.getBuilding(explicitId) as ConveyorBelt;
+    const center = factory.buildings.get(centerId) as ConveyorBelt;
+    const left = factory.buildings.get(leftId) as ConveyorBelt;
+    const exp = factory.buildings.get(explicitId) as ConveyorBelt;
 
     const mainPath = center.resolvePath();
     const sidePath = left.resolvePath();
@@ -323,26 +343,38 @@ describe("All 7 connections, Splitter priority presets, Sorter distances/slots, 
     const slot3Pos = slotWorldPos(ItemId.AssemblingMachineMkI, asmPos, 0, 3);
 
     editFactory(factory, (d) => {
-      const splitter = d.add({
+      const splitter = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
         position: { x: 0, y: 0, z: 0 },
       });
-      const inBelt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: -1, z: 0 } });
-      const outBelt1 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 1, z: 0 } });
-      const outBelt2 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
-      const farBelt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 10, y: 0, z: 0 } });
+      const inBelt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: -1, z: 0 },
+      });
+      const outBelt1 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: 1, z: 0 },
+      });
+      const outBelt2 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 1, y: 0, z: 0 },
+      });
+      const farBelt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 10, y: 0, z: 0 },
+      });
 
-      d.connect(inBelt, mustAt(splitter.ports, 2));
-      d.connect(mustAt(splitter.ports, 0), outBelt1);
-      d.connect(mustAt(splitter.ports, 1), outBelt2);
+      d.buildings.connect(inBelt, mustAt(splitter.ports, 2));
+      d.buildings.connect(mustAt(splitter.ports, 0), outBelt1);
+      d.buildings.connect(mustAt(splitter.ports, 1), outBelt2);
       splitter.priorityInput = splitter.ports[2];
       splitter.priorityOutput = splitter.ports[0];
       splitter.priorityFilterId = ItemId.IronIngot;
 
       // Reject belt too far from port and invalid priority ports
       expectFactoryError(
-        () => d.connect(farBelt, mustAt(splitter.ports, 3)),
+        () => d.buildings.connect(farBelt, mustAt(splitter.ports, 3)),
         FactoryErrorCode.OUT_OF_RANGE,
       );
       expectFactoryError(() => {
@@ -357,45 +389,57 @@ describe("All 7 connections, Splitter priority presets, Sorter distances/slots, 
       outBelt2Id = outBelt2.id;
 
       // Fractionator 3 ports
-      const frac = d.add({ itemId: ItemId.Fractionator, position: { x: 5, y: 10, z: 0 } });
-      const fIn = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 5, y: 9, z: 0 } });
-      const fOut = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 5, y: 11, z: 0 } });
-      d.connect(fIn, mustAt(frac.ports, 0));
-      d.connect(mustAt(frac.ports, 1), fOut);
+      const frac = d.buildings.add({
+        itemId: ItemId.Fractionator,
+        position: { x: 5, y: 10, z: 0 },
+      });
+      const fIn = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 5, y: 9, z: 0 },
+      });
+      const fOut = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 5, y: 11, z: 0 },
+      });
+      d.buildings.connect(fIn, mustAt(frac.ports, 0));
+      d.buildings.connect(mustAt(frac.ports, 1), fOut);
       fracId = frac.id;
       fracInId = fIn.id;
       fracOutId = fOut.id;
 
       // AssemblingMachine + Sorters (Belt -> Sorter -> Slot and Slot -> Sorter -> Belt)
-      const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: asmPos });
-      const beltNearAsm = d.add({
+      const asm = d.buildings.add({ itemId: ItemId.AssemblingMachineMkI, position: asmPos });
+      const beltNearAsm = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 20, y: -3, z: 0 },
       });
-      const sorterIn = d.add({
+      const sorterIn = d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 20, y: -3, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: slot0Pos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
       });
-      const sorterOut = d.add({
+      const sorterOut = d.buildings.add({
         itemId: ItemId.SorterMkII,
         input: { position: slot3Pos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: { x: 20, y: -3, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
       });
 
-      d.connect(beltNearAsm, sorterIn, -3);
-      d.connect(sorterIn, mustAt(asm.slots, 0));
-      d.connect(mustAt(asm.slots, 3), sorterOut);
-      d.connect(sorterOut, beltNearAsm, 4);
+      d.buildings.connect(beltNearAsm, sorterIn, -3);
+      d.buildings.connect(sorterIn, mustAt(asm.slots, 0));
+      d.buildings.connect(mustAt(asm.slots, 3), sorterOut);
+      d.buildings.connect(sorterOut, beltNearAsm, 4);
       sorterIn.filterId = ItemId.IronIngot;
 
       // Reject changing belt offset without disconnecting first & forbid same building ends
-      expectFactoryError(() => d.connect(beltNearAsm, sorterIn, 1), FactoryErrorCode.INVALID_STATE);
       expectFactoryError(
-        () => d.connect(beltNearAsm, sorterIn, 200),
+        () => d.buildings.connect(beltNearAsm, sorterIn, 1),
+        FactoryErrorCode.INVALID_STATE,
+      );
+      expectFactoryError(
+        () => d.buildings.connect(beltNearAsm, sorterIn, 200),
         FactoryErrorCode.OUT_OF_RANGE,
       );
-      expectFactoryError(() => d.remove(asm), FactoryErrorCode.INVALID_STATE);
+      expectFactoryError(() => d.buildings.remove(asm), FactoryErrorCode.INVALID_STATE);
 
       asmId = asm.id;
       sorter1Id = sorterIn.id;
@@ -403,20 +447,20 @@ describe("All 7 connections, Splitter priority presets, Sorter distances/slots, 
       beltNearAsmId = beltNearAsm.id;
     });
 
-    const spRead = factory.getBuilding(splitterId);
+    const spRead = factory.buildings.get(splitterId);
     if (spRead?.kind !== BuildingKind.Splitter) throw new Error("Expected splitter");
     expect(spRead.priorityInput).toBe(spRead.ports[2]);
     expect(spRead.priorityOutput).toBe(spRead.ports[0]);
     expect(spRead.priorityFilterId).toBe(ItemId.IronIngot);
 
-    const fRead = factory.getBuilding(fracId);
+    const fRead = factory.buildings.get(fracId);
     if (fRead?.kind !== BuildingKind.Fractionator) throw new Error("Expected fractionator");
     expect(fRead.ports.length).toBe(3);
     expect(fRead.ports[0]?.inputBelt?.id).toBe(fracInId);
     expect(fRead.ports[1]?.outputBelt?.id).toBe(fracOutId);
 
-    const s1Read = factory.getBuilding(sorter1Id);
-    const s2Read = factory.getBuilding(sorter2Id);
+    const s1Read = factory.buildings.get(sorter1Id);
+    const s2Read = factory.buildings.get(sorter2Id);
     if (s1Read?.kind !== BuildingKind.Sorter || s2Read?.kind !== BuildingKind.Sorter) {
       throw new Error("Expected sorters");
     }
@@ -429,36 +473,36 @@ describe("All 7 connections, Splitter priority presets, Sorter distances/slots, 
 
     // Clone subset excludes outBelt1 -> converts priorityOutput into preset; disconnect & undo preserves exact priority
     const subClone = cloneFactory(filterFactory(factory, [splitterId, inBeltId, outBelt2Id]));
-    const clonedSp = subClone.getBuilding(splitterId);
+    const clonedSp = subClone.buildings.get(splitterId);
     if (clonedSp?.kind !== BuildingKind.Splitter) throw new Error("Expected cloned splitter");
     expect(clonedSp.priorityInput?.index).toBe(2);
     expect(clonedSp.priorityOutput).toBeUndefined();
 
     // Updating priorityFilterId in one edit, then disconnecting in another restores CopperIngot cleanly
     editFactory(factory, (d) => {
-      const s = d.getBuilding(splitterId);
+      const s = d.buildings.get(splitterId);
       if (s?.kind !== BuildingKind.Splitter) throw new Error("Expected splitter");
       s.priorityFilterId = ItemId.CopperIngot;
     });
 
     editFactory(factory, (d) => {
-      const s = d.getBuilding(splitterId);
+      const s = d.buildings.get(splitterId);
       if (s?.kind !== BuildingKind.Splitter) throw new Error("Expected splitter");
-      d.disconnect(mustAt(s.ports, 0));
+      d.buildings.disconnect(mustAt(s.ports, 0));
       expect(s.priorityFilterId).toBeUndefined();
-      d.disconnectAll(asmId);
-      expect(d.remove(asmId)).toBe(true);
+      d.buildings.disconnectAll(asmId);
+      expect(d.buildings.remove(asmId)).toBe(true);
     });
-    expect(factory.getBuilding(asmId)).toBeUndefined();
+    expect(factory.buildings.get(asmId)).toBeUndefined();
     expect(history.undo()).toBe(true);
-    expect(factory.getBuilding(asmId)).toBeDefined();
-    const restoredSp = factory.getBuilding(splitterId);
+    expect(factory.buildings.get(asmId)).toBeDefined();
+    const restoredSp = factory.buildings.get(splitterId);
     if (restoredSp?.kind === BuildingKind.Splitter) {
       expect(restoredSp.priorityOutput?.index).toBe(0);
       expect(restoredSp.priorityFilterId).toBe(ItemId.CopperIngot);
     }
     expect(history.redo()).toBe(true);
-    expect(factory.getBuilding(asmId)).toBeUndefined();
+    expect(factory.buildings.get(asmId)).toBeUndefined();
     history.dispose();
   });
 });
@@ -473,11 +517,20 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
     let colliderId = 0;
 
     editFactory(factory, (d) => {
-      const asm = d.add({ itemId: ItemId.AssemblingMachineMkII, position: { x: 0, y: 0, z: 0 } });
-      const smelter = d.add({ itemId: ItemId.PlaneSmelter, position: { x: 6, y: 0, z: 0 } });
-      const chem = d.add({ itemId: ItemId.ChemicalPlant, position: { x: 14, y: 0, z: 0 } });
-      const oil = d.add({ itemId: ItemId.OilRefinery, position: { x: 24, y: 0, z: 0 } });
-      const col = d.add({
+      const asm = d.buildings.add({
+        itemId: ItemId.AssemblingMachineMkII,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      const smelter = d.buildings.add({
+        itemId: ItemId.PlaneSmelter,
+        position: { x: 6, y: 0, z: 0 },
+      });
+      const chem = d.buildings.add({
+        itemId: ItemId.ChemicalPlant,
+        position: { x: 14, y: 0, z: 0 },
+      });
+      const oil = d.buildings.add({ itemId: ItemId.OilRefinery, position: { x: 24, y: 0, z: 0 } });
+      const col = d.buildings.add({
         itemId: ItemId.MiniatureParticleCollider,
         position: { x: 36, y: 0, z: 0 },
       });
@@ -515,11 +568,11 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
     });
 
     const copy = decodeFactory(encodeFactory(factory));
-    expect(copy.getBuilding(asmId)?.kind).toBe(BuildingKind.AssemblingMachine);
-    expect(copy.getBuilding(smelterId)?.kind).toBe(BuildingKind.Smelter);
-    expect(copy.getBuilding(chemId)?.kind).toBe(BuildingKind.ChemicalPlant);
-    expect(copy.getBuilding(oilId)?.kind).toBe(BuildingKind.OilRefinery);
-    expect(copy.getBuilding(colliderId)?.kind).toBe(BuildingKind.MiniatureParticleCollider);
+    expect(copy.buildings.get(asmId)?.kind).toBe(BuildingKind.AssemblingMachine);
+    expect(copy.buildings.get(smelterId)?.kind).toBe(BuildingKind.Smelter);
+    expect(copy.buildings.get(chemId)?.kind).toBe(BuildingKind.ChemicalPlant);
+    expect(copy.buildings.get(oilId)?.kind).toBe(BuildingKind.OilRefinery);
+    expect(copy.buildings.get(colliderId)?.kind).toBe(BuildingKind.MiniatureParticleCollider);
   });
 
   it("stacks Labs up to 15 layers, synchronizes researchMode/recipeId/forceAcceleration, and restricts slots to bottom", () => {
@@ -528,7 +581,7 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
 
     editFactory(factory, (d) => {
       for (let layer = 0; layer < 15; layer += 1) {
-        const lab = d.add({
+        const lab = d.buildings.add({
           itemId: layer % 2 === 0 ? ItemId.MatrixLab : ItemId.SelfEvolutionLab,
           position: { x: 0, y: 0, z: layer * 3 },
           yaw: layer === 1 ? 0.00005 : 0,
@@ -536,33 +589,39 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
         labIds.push(lab.id);
       }
 
-      const bottom = d.getBuilding(labIds[0] ?? 0);
+      const bottom = d.buildings.get(labIds[0] ?? 0);
       if (bottom?.kind !== BuildingKind.Lab) throw new Error("Expected lab");
       bottom.recipeId = RecipeId.ElectromagneticMatrix;
       bottom.forceAcceleration = true;
 
       for (let layer = 1; layer < 15; layer += 1) {
-        const top = d.getBuilding(labIds[layer] ?? 0);
-        const prev = d.getBuilding(labIds[layer - 1] ?? 0);
+        const top = d.buildings.get(labIds[layer] ?? 0);
+        const prev = d.buildings.get(labIds[layer - 1] ?? 0);
         if (top?.kind !== BuildingKind.Lab || prev?.kind !== BuildingKind.Lab) {
           throw new Error("Expected lab");
         }
-        d.stack(top, prev);
+        d.buildings.stack(top, prev);
         expect(top.recipeId).toBe(RecipeId.ElectromagneticMatrix);
         expect(top.forceAcceleration).toBe(true);
         expect(top.slots).toEqual([]);
       }
 
       // 16th layer rejected (OUT_OF_RANGE)
-      const layer16 = d.add({ itemId: ItemId.MatrixLab, position: { x: 0, y: 0, z: 45 } });
-      const layer15 = d.getBuilding(labIds[14] ?? 0);
+      const layer16 = d.buildings.add({
+        itemId: ItemId.MatrixLab,
+        position: { x: 0, y: 0, z: 45 },
+      });
+      const layer15 = d.buildings.get(labIds[14] ?? 0);
       if (layer15?.kind === BuildingKind.Lab) {
-        expectFactoryError(() => d.stack(layer16, layer15), FactoryErrorCode.OUT_OF_RANGE);
+        expectFactoryError(
+          () => d.buildings.stack(layer16, layer15),
+          FactoryErrorCode.OUT_OF_RANGE,
+        );
       }
-      expect(d.remove(layer16)).toBe(true);
+      expect(d.buildings.remove(layer16)).toBe(true);
 
       // Switching researchMode on top layer syncs entire stack & clears recipeId/forceAcceleration
-      const topLab = d.getBuilding(labIds[14] ?? 0);
+      const topLab = d.buildings.get(labIds[14] ?? 0);
       if (topLab?.kind === BuildingKind.Lab) {
         topLab.researchMode = true;
       }
@@ -574,7 +633,7 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
       const bottomSlot = bottom.slots[0];
       expect(bottomSlot).toBeDefined();
       const s0World = slotWorldPos(ItemId.MatrixLab, { x: 0, y: 0, z: 0 }, 0, 0);
-      const upperSorter = d.add({
+      const upperSorter = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: {
           position: { x: s0World.x, y: s0World.y, z: s0World.z + 3 },
@@ -586,10 +645,13 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
         },
       });
       // Stacking a standalone Lab whose own slot is already connected onto labIds[13] throws INVALID_STATE
-      d.unstack(topLab as typeof bottom);
-      const standaloneLab = d.add({ itemId: ItemId.MatrixLab, position: { x: 0, y: 0, z: 42 } });
+      d.buildings.unstack(topLab as typeof bottom);
+      const standaloneLab = d.buildings.add({
+        itemId: ItemId.MatrixLab,
+        position: { x: 0, y: 0, z: 42 },
+      });
       const uS0 = slotWorldPos(ItemId.MatrixLab, { x: 0, y: 0, z: 42 }, 0, 0);
-      const sConnect = d.add({
+      const sConnect = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: uS0, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: {
@@ -597,20 +659,20 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
           rotation: { x: 0, y: 0, z: 0, w: 1 },
         },
       });
-      d.connect(mustAt(standaloneLab.slots, 0), sConnect);
+      d.buildings.connect(mustAt(standaloneLab.slots, 0), sConnect);
       expectFactoryError(
-        () => d.stack(standaloneLab, d.getBuilding(labIds[13] ?? 0) as typeof bottom),
+        () => d.buildings.stack(standaloneLab, d.buildings.get(labIds[13] ?? 0) as typeof bottom),
         FactoryErrorCode.INVALID_STATE,
       );
-      d.disconnectAll(sConnect);
-      d.remove(sConnect);
-      d.remove(upperSorter);
-      d.remove(standaloneLab);
-      d.stack(topLab as typeof bottom, d.getBuilding(labIds[13] ?? 0) as typeof bottom);
+      d.buildings.disconnectAll(sConnect);
+      d.buildings.remove(sConnect);
+      d.buildings.remove(upperSorter);
+      d.buildings.remove(standaloneLab);
+      d.buildings.stack(topLab as typeof bottom, d.buildings.get(labIds[13] ?? 0) as typeof bottom);
     });
 
-    const bottomRead = factory.getBuilding(labIds[0] ?? 0);
-    const topRead = factory.getBuilding(labIds[14] ?? 0);
+    const bottomRead = factory.buildings.get(labIds[0] ?? 0);
+    const topRead = factory.buildings.get(labIds[14] ?? 0);
     if (bottomRead?.kind !== BuildingKind.Lab || topRead?.kind !== BuildingKind.Lab) {
       throw new Error("Expected labs");
     }
@@ -632,9 +694,18 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     let prolifBeltId = 0;
 
     editFactory(factory, (d) => {
-      const belt2 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 10, y: 0.2, z: 0 } });
-      const belt1 = d.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 10, y: 0, z: 0 } });
-      const mon = d.add({ itemId: ItemId.TrafficMonitor, position: { x: 10, y: 0, z: 0 } });
+      const belt2 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 10, y: 0.2, z: 0 },
+      });
+      const belt1 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkII,
+        position: { x: 10, y: 0, z: 0 },
+      });
+      const mon = d.buildings.add({
+        itemId: ItemId.TrafficMonitor,
+        position: { x: 10, y: 0, z: 0 },
+      });
 
       expect(mon.resolveMonitoredBelt()?.id).toBe(belt1.id);
       expect(belt1.resolveAttachedTrafficMonitors().map((m) => m.id)).toEqual([mon.id]);
@@ -670,15 +741,18 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       }, FactoryErrorCode.OUT_OF_RANGE);
 
       // SprayCoater dual belts: cargo at (20, 0, 0), proliferator at (20, -1, 1)
-      const cargoBelt = d.add({
+      const cargoBelt = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 20, y: 0, z: 0 },
       });
-      const prolifBelt = d.add({
+      const prolifBelt = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
         position: { x: 20, y: -1, z: 1 },
       });
-      const coater = d.add({ itemId: ItemId.SprayCoater, position: { x: 20, y: 0, z: 0 } });
+      const coater = d.buildings.add({
+        itemId: ItemId.SprayCoater,
+        position: { x: 20, y: 0, z: 0 },
+      });
 
       expect(coater.resolveCargoBelt()?.id).toBe(cargoBelt.id);
       expect(coater.resolveProliferatorBelt()?.id).toBe(prolifBelt.id);
@@ -698,24 +772,24 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
 
     // Removing primary belt re-links monitor to belt2; undoing restores link to belt1
     editFactory(factory, (d) => {
-      expect(d.remove(belt1Id)).toBe(true);
+      expect(d.buildings.remove(belt1Id)).toBe(true);
     });
-    expect(factory.getBuilding(monId)?.kind).toBe(BuildingKind.TrafficMonitor);
-    const monAfterRemove = factory.getBuilding(monId);
+    expect(factory.buildings.get(monId)?.kind).toBe(BuildingKind.TrafficMonitor);
+    const monAfterRemove = factory.buildings.get(monId);
     if (monAfterRemove?.kind === BuildingKind.TrafficMonitor) {
       expect(monAfterRemove.resolveMonitoredBelt()?.id).toBe(belt2Id);
       expect(monAfterRemove.soundFalloff).toEqual({ inner: 15, outer: 150 });
     }
 
     expect(history.undo()).toBe(true);
-    const monRestored = factory.getBuilding(monId);
+    const monRestored = factory.buildings.get(monId);
     if (monRestored?.kind === BuildingKind.TrafficMonitor) {
       expect(monRestored.resolveMonitoredBelt()?.id).toBe(belt1Id);
     }
     history.dispose();
 
-    const coaterRead = factory.getBuilding(coaterId);
-    const prolifRead = factory.getBuilding(prolifBeltId);
+    const coaterRead = factory.buildings.get(coaterId);
+    const prolifRead = factory.buildings.get(prolifBeltId);
     if (
       coaterRead?.kind !== BuildingKind.SprayCoater ||
       prolifRead?.kind !== BuildingKind.ConveyorBelt
@@ -741,30 +815,42 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
 
     editFactory(factory, (d) => {
       // TeslaTower coverRadius = 14m (~11.1 grids), connectDist = 22m (~17.5 grids)
-      const t1 = d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
-      const w2 = d.add({ itemId: ItemId.WirelessPowerTower, position: { x: 12, y: 0, z: 0 } });
-      const s3 = d.add({ itemId: ItemId.SatelliteSubstation, position: { x: 60, y: 0, z: 0 } });
+      const t1 = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+      const w2 = d.buildings.add({
+        itemId: ItemId.WirelessPowerTower,
+        position: { x: 12, y: 0, z: 0 },
+      });
+      const s3 = d.buildings.add({
+        itemId: ItemId.SatelliteSubstation,
+        position: { x: 60, y: 0, z: 0 },
+      });
 
-      const labBottom = d.add({ itemId: ItemId.MatrixLab, position: { x: 4, y: 0, z: 0 } });
-      const labTop = d.add({ itemId: ItemId.MatrixLab, position: { x: 4, y: 0, z: 3 } });
-      d.stack(labTop, labBottom);
+      const labBottom = d.buildings.add({
+        itemId: ItemId.MatrixLab,
+        position: { x: 4, y: 0, z: 0 },
+      });
+      const labTop = d.buildings.add({ itemId: ItemId.MatrixLab, position: { x: 4, y: 0, z: 3 } });
+      d.buildings.stack(labTop, labBottom);
 
       // Sorter with input inside coverage (5, 0, 0) vs output outside (25, 0, 0)
-      const sIn = d.add({
+      const sIn = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 5, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: { x: 25, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
       });
       // Sorter with input outside (-25, 0, 0) vs output inside (5, 0, 0) -> NOT covered
-      const sOut = d.add({
+      const sOut = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: -25, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: { x: 5, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
       });
 
       // Non-consumers inside radius must be excluded
-      const belt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
-      const depot = d.add({ itemId: ItemId.DepotMkI, position: { x: -4, y: 0, z: 0 } });
+      const belt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 1, y: 0, z: 0 },
+      });
+      const depot = d.buildings.add({ itemId: ItemId.DepotMkI, position: { x: -4, y: 0, z: 0 } });
 
       t1Id = t1.id;
       w2Id = w2.id;
@@ -776,9 +862,9 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       depotId = depot.id;
     });
 
-    const t1 = factory.getBuilding(t1Id);
-    const w2 = factory.getBuilding(w2Id);
-    const s3 = factory.getBuilding(s3Id);
+    const t1 = factory.buildings.get(t1Id);
+    const w2 = factory.buildings.get(w2Id);
+    const s3 = factory.buildings.get(s3Id);
     if (
       t1?.kind !== BuildingKind.TeslaTower ||
       w2?.kind !== BuildingKind.WirelessPowerTower ||
@@ -798,8 +884,8 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     expect(coveredIds.has(beltId)).toBe(false);
     expect(coveredIds.has(depotId)).toBe(false);
 
-    const labTopRead = factory.getBuilding(labTopId);
-    const beltRead = factory.getBuilding(beltId);
+    const labTopRead = factory.buildings.get(labTopId);
+    const beltRead = factory.buildings.get(beltId);
     if (labTopRead?.kind !== BuildingKind.Lab || !beltRead) {
       throw new Error("Expected lab and belt");
     }
@@ -821,8 +907,8 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     let beltBId = 0;
 
     editFactory(factory, (d) => {
-      const a = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
-      const b = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
+      const a = d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
+      const b = d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
       expect(Object.isFrozen(a)).toBe(true);
       expect(Object.keys(a)).toEqual([]);
       expect(Object.getPrototypeOf(a)).toBe(Object.getPrototypeOf(b));
@@ -835,8 +921,8 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       beltBId = b.id;
     });
 
-    const roA = factory.getBuilding(beltAId) as ConveyorBelt;
-    const roB = factory.getBuilding(beltBId) as ConveyorBelt;
+    const roA = factory.buildings.get(beltAId) as ConveyorBelt;
+    const roB = factory.buildings.get(beltBId) as ConveyorBelt;
     expect(Object.getPrototypeOf(roA)).toBe(Object.getPrototypeOf(roB));
 
     // Accessing endpoints on newly added building before rollback still marks endpoint owner rolled back
@@ -844,12 +930,15 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     let leakedSlot: AnyBuilding | undefined;
     expect(() =>
       editFactory(factory, (d) => {
-        const sp = d.add({
+        const sp = d.buildings.add({
           itemId: ItemId.Splitter,
           layout: SplitterLayout.A,
           position: { x: 5, y: 5, z: 0 },
         });
-        const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: { x: 10, y: 5, z: 0 } });
+        const asm = d.buildings.add({
+          itemId: ItemId.AssemblingMachineMkI,
+          position: { x: 10, y: 5, z: 0 },
+        });
         leakedPort = sp.ports[0];
         leakedSlot = asm;
         expect(leakedPort).toBeDefined();
@@ -865,15 +954,15 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     expect(leakedPort?.building.isRemoved).toBe(true);
     expectFactoryError(() => void leakedPort?.inputBelt, FactoryErrorCode.BUILDING_REMOVED);
 
-    // Removing a cached read handle evicts it, and undoing resurrects both old handle & getBuilding()
+    // Removing a cached read handle evicts it, and undoing resurrects both old handle & buildings.get()
     editFactory(factory, (d) => {
-      expect(d.remove(beltBId)).toBe(true);
+      expect(d.buildings.remove(beltBId)).toBe(true);
     });
     expect(roB.isRemoved).toBe(true);
-    expect(factory.getBuilding(beltBId)).toBeUndefined();
+    expect(factory.buildings.get(beltBId)).toBeUndefined();
     expect(history.undo()).toBe(true);
     expect(roB.isRemoved).toBe(false);
-    expect(factory.getBuilding(beltBId)?.id).toBe(beltBId);
+    expect(factory.buildings.get(beltBId)?.id).toBe(beltBId);
     history.dispose();
 
     // Extreme & negative coordinates in Power resolvers
@@ -883,14 +972,23 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     let farTower2Id = 0;
     let farAsmId = 0;
     editFactory(factory, (d) => {
-      const nt = d.add({ itemId: ItemId.TeslaTower, position: { x: -100, y: -200, z: 0 } });
-      const na = d.add({
+      const nt = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: -100, y: -200, z: 0 },
+      });
+      const na = d.buildings.add({
         itemId: ItemId.AssemblingMachineMkI,
         position: { x: -96, y: -200, z: 0 },
       });
-      const ft1 = d.add({ itemId: ItemId.TeslaTower, position: { x: 4e8, y: 4e8, z: 0 } });
-      const ft2 = d.add({ itemId: ItemId.TeslaTower, position: { x: 4e8 + 10, y: 4e8, z: 0 } });
-      const fa = d.add({
+      const ft1 = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 4e8, y: 4e8, z: 0 },
+      });
+      const ft2 = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 4e8 + 10, y: 4e8, z: 0 },
+      });
+      const fa = d.buildings.add({
         itemId: ItemId.AssemblingMachineMkI,
         position: { x: 4e8 + 4, y: 4e8, z: 0 },
       });
@@ -901,8 +999,8 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       farAsmId = fa.id;
     });
 
-    const negTower = factory.getBuilding(negTowerId);
-    const farTower1 = factory.getBuilding(farTower1Id);
+    const negTower = factory.buildings.get(negTowerId);
+    const farTower1 = factory.buildings.get(farTower1Id);
     if (negTower?.kind !== BuildingKind.TeslaTower || farTower1?.kind !== BuildingKind.TeslaTower) {
       throw new Error("Expected TeslaTowers");
     }
@@ -914,14 +1012,17 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
   it("prevents zombie handle aliasing after undo + new edit reusing an ID while preserving redo resurrection", () => {
     const factory = createFactory();
     const history = createHistory(factory);
-    let draftBelt: ReturnType<typeof factory.getBuilding> | undefined;
+    let draftBelt: ReturnType<typeof factory.buildings.get> | undefined;
 
     editFactory(factory, (d) => {
-      draftBelt = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
+      draftBelt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: 0, z: 0 },
+      });
     });
     expect(history.cursor).toBe(1);
     expect(draftBelt?.id).toBe(1);
-    const readBelt = factory.getBuilding(1);
+    const readBelt = factory.buildings.get(1);
     expect(readBelt?.kind).toBe(BuildingKind.ConveyorBelt);
     if (!draftBelt || !readBelt) throw new Error("Expected handles");
 
@@ -940,14 +1041,14 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     expect(history.undo()).toBe(true);
     let teslaId = 0;
     editFactory(factory, (d) => {
-      const tesla = d.add({ itemId: ItemId.TeslaTower, position: { x: 5, y: 5, z: 0 } });
+      const tesla = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 5, y: 5, z: 0 } });
       teslaId = tesla.id;
       expect(teslaId).toBe(1);
       // Stale handles from the undone belt must stay permanently removed and must NOT remove/touch tesla
       expect(draftBelt?.isRemoved).toBe(true);
       expect(readBelt.isRemoved).toBe(true);
-      expect(d.remove(readBelt)).toBe(false);
-      d.disconnectAll(readBelt);
+      expect(d.buildings.remove(readBelt)).toBe(false);
+      d.buildings.disconnectAll(readBelt);
     });
     history.dispose();
 
@@ -956,7 +1057,7 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     expectFactoryError(() => readBelt.itemId, FactoryErrorCode.BUILDING_REMOVED);
     expectFactoryError(() => draftBelt?.itemId, FactoryErrorCode.BUILDING_REMOVED);
 
-    const live = factory.getBuilding(1);
+    const live = factory.buildings.get(1);
     expect(live?.kind).toBe(BuildingKind.TeslaTower);
     expect(live?.isRemoved).toBe(false);
   });
@@ -964,10 +1065,16 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
   it("throws BUILDING_REMOVED before argument validation on removed draft handles", () => {
     const factory = createFactory();
     editFactory(factory, (d) => {
-      const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: { x: 0, y: 0, z: 0 } });
-      const mon = d.add({ itemId: ItemId.TrafficMonitor, position: { x: 2, y: 0, z: 0 } });
-      expect(d.remove(asm)).toBe(true);
-      expect(d.remove(mon)).toBe(true);
+      const asm = d.buildings.add({
+        itemId: ItemId.AssemblingMachineMkI,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      const mon = d.buildings.add({
+        itemId: ItemId.TrafficMonitor,
+        position: { x: 2, y: 0, z: 0 },
+      });
+      expect(d.buildings.remove(asm)).toBe(true);
+      expect(d.buildings.remove(mon)).toBe(true);
 
       expectFactoryError(() => {
         asm.forceAcceleration = "bad" as unknown as boolean;
@@ -989,16 +1096,25 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     let spId = 0;
 
     editFactory(factory, (d) => {
-      const b1 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
-      const b2 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
-      const b3 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 4, y: 0, z: 0 } });
-      const sp = d.add({
+      const b1 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      const b2 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 1, y: 0, z: 0 },
+      });
+      const b3 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 4, y: 0, z: 0 },
+      });
+      const sp = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
         position: { x: 5, y: 0, z: 0 },
       });
-      d.connect(b1, b2);
-      d.connect(b3, mustAt(sp.ports, 0));
+      d.buildings.connect(b1, b2);
+      d.buildings.connect(b3, mustAt(sp.ports, 0));
       b1Id = b1.id;
       b2Id = b2.id;
       b3Id = b3.id;
@@ -1006,10 +1122,10 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     });
 
     editFactory(factory, (d) => {
-      const b1 = d.getBuilding(b1Id);
-      const b2 = d.getBuilding(b2Id);
-      const b3 = d.getBuilding(b3Id);
-      const sp = d.getBuilding(spId);
+      const b1 = d.buildings.get(b1Id);
+      const b2 = d.buildings.get(b2Id);
+      const b3 = d.buildings.get(b3Id);
+      const sp = d.buildings.get(spId);
       if (
         b1?.kind !== BuildingKind.ConveyorBelt ||
         b2?.kind !== BuildingKind.ConveyorBelt ||
@@ -1018,8 +1134,8 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       ) {
         throw new Error("Expected belts and splitter");
       }
-      d.disconnect(b1, b2);
-      d.disconnect(b3, mustAt(sp.ports, 0));
+      d.buildings.disconnect(b1, b2);
+      d.buildings.disconnect(b3, mustAt(sp.ports, 0));
       expect(b3.outputPort).toBeUndefined();
       expect(sp.ports[0]?.inputBelt).toBeUndefined();
     });
@@ -1035,22 +1151,22 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     let midBeltId = 0;
 
     editFactory(factory, (d) => {
-      const s1 = d.add({
+      const s1 = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 0, y: 0, z: 0 }, rotation: rot },
         output: { position: { x: 0, y: 1, z: 0 }, rotation: rot },
       });
-      const s2 = d.add({
+      const s2 = d.buildings.add({
         itemId: ItemId.SorterMkII,
         input: { position: { x: 2, y: 0, z: 0 }, rotation: rot },
         output: { position: { x: 2, y: 2, z: 0 }, rotation: rot },
       });
-      const s3 = d.add({
+      const s3 = d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 4, y: 0, z: 0 }, rotation: rot },
         output: { position: { x: 4, y: 3, z: 0 }, rotation: rot },
       });
-      const s4 = d.add({
+      const s4 = d.buildings.add({
         itemId: ItemId.PileSorter,
         input: { position: { x: 6, y: 0, z: 0 }, rotation: rot },
         output: { position: { x: 6, y: 3, z: 0 }, rotation: rot },
@@ -1060,31 +1176,31 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       mk3Id = s3.id;
       pileId = s4.id;
 
-      const b0 = d.add({
+      const b0 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 10, y: 0, z: 0 },
         yaw: 0,
         tilt: 90,
       });
-      const b1 = d.add({
+      const b1 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 10, y: 1, z: 0 },
         yaw: 0,
         tilt: 90,
       });
-      const b2 = d.add({
+      const b2 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: 10, y: 2, z: 0 },
         yaw: 0,
         tilt: 90,
       });
-      d.connect(b0, b1);
-      d.connect(b1, b2);
+      d.buildings.connect(b0, b1);
+      d.buildings.connect(b1, b2);
       midBeltId = b1.id;
     });
 
     const getSorter = (id: number) => {
-      const b = factory.getBuilding(id);
+      const b = factory.buildings.get(id);
       if (b?.kind !== BuildingKind.Sorter) throw new Error("Expected sorter");
       return b;
     };
@@ -1094,7 +1210,7 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     expect(getSorter(pileId).resolveSpeed()).toEqual({ mode: "item", rate: 120 });
 
     // Positive +90° belt tilt rolls a North-going belt's top normal toward West (-X, left of travel)
-    const midBelt = factory.getBuilding(midBeltId);
+    const midBelt = factory.buildings.get(midBeltId);
     if (midBelt?.kind !== BuildingKind.ConveyorBelt) throw new Error("Expected belt");
     const path = midBelt.resolvePath();
     const q = path.steps[path.pivotIndex]!.rotation;

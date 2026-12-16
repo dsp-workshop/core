@@ -1,3 +1,17 @@
+/**
+ * DSP conveyor belt merge-input classification (`[backSlot, leftSlot, rightSlot]`) and
+ * primary ("main") upstream belt selection.
+ *
+ * Game-rule fidelity:
+ * - Mirrors DSP's `CargoPath` / `PlanetFactory` belt junction heuristics in `float32`:
+ *   1. Sorts up to 3 visible upstream belts deterministically by `(x, y, z, tilt, id)` so
+ *      tie-breaking never depends on insertion order or swap-remove slot numbers.
+ *   2. When an outgoing belt exists, flattens incoming deltas (`0.8 * dot(delta, up)`) against
+ *      the local surface normal and classifies back vs. left/right by longitudinal projection
+ *      (`<= -cos(45 deg)` for single-input straight-through) or cyclic `atan2` turn angles.
+ *   3. When no outgoing belt exists (dead-end belt), resolves back vs. sides using inter-input
+ *      angles (`>= 120 deg` T-junction vs. tilt continuity with the center belt).
+ */
 import type { FactoryStore } from "../engine/factory-store.js";
 import {
   toWorld,

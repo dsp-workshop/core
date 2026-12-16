@@ -40,7 +40,7 @@ export interface ConveyorBeltSignal {
   readonly number: number;
 }
 
-/** Creation options for adding a {@link ConveyorBelt} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link ConveyorBelt} via {@link BuildingDraftCollection.add}. */
 export interface ConveyorBeltInitOptions extends UprightBuildingInitOptions {
   /** Conveyor belt tier item identifier. */
   readonly itemId: ConveyorBeltItemId;

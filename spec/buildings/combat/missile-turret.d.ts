@@ -15,7 +15,7 @@ import type {
   CanTargetSpaceDraft,
 } from "./capabilities.js";
 
-/** Creation options for adding a {@link MissileTurret} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link MissileTurret} via {@link BuildingDraftCollection.add}. */
 export interface MissileTurretInitOptions extends UprightBuildingInitOptions {
   /** Fixed Missile Turret item identifier. */
   readonly itemId: typeof ItemId.MissileTurret;

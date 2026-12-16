@@ -10,7 +10,7 @@ import type { BattlefieldAnalysisBase } from "../combat/battlefield-analysis-bas
 import type { CanGridStore, CanGridStoreDraft } from "./capabilities.js";
 import type { LogisticsDistributor } from "./logistics-distributor.js";
 
-/** Creation options for adding a {@link DepotMkII} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link DepotMkII} via {@link BuildingDraftCollection.add}. */
 export interface DepotMkIIInitOptions extends UprightBuildingInitOptions {
   /** Fixed Mk.II storage depot item identifier. */
   readonly itemId: typeof ItemId.DepotMkII;

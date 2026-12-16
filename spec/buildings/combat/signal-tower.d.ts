@@ -2,7 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "../building.js";
 import type { CanSupplyPower } from "../power/capabilities.js";
 
-/** Creation options for adding a {@link SignalTower} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link SignalTower} via {@link BuildingDraftCollection.add}. */
 export interface SignalTowerInitOptions extends UprightBuildingInitOptions {
   /** Fixed Signal Tower item identifier. */
   readonly itemId: typeof ItemId.SignalTower;

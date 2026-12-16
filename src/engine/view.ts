@@ -1,3 +1,15 @@
+/**
+ * Zero-copy logical view / ROI subset layer (`FactoryView`) over a shared `FactoryStore`.
+ *
+ * Design intent:
+ * - Composable views without copying: `filterFactory` chains `allowedIds` intersections and
+ *   predicate conjunctions over the same backing store, registering each public `FactoryView`
+ *   in a private `WeakMap` (`VIEW_BINDINGS`) so forged view objects are rejected.
+ * - O(k log k) sparse collection: When `allowedIds.size * 4 < store.count`, `collectSlots()`
+ *   and `collectIds()` probe `slotOf(store, id)` for each allowed ID instead of scanning all
+ *   `store.count` slots, keeping small ROI operations (e.g., seam previews in a 100k-entity
+ *   factory) independent of total factory size while still returning canonical slot order.
+ */
 import type { Building, FactoryView } from "../contracts.js";
 import { FactoryError, FactoryErrorCode } from "./error.js";
 import { type FactoryStore, slotOf } from "./factory-store.js";
@@ -186,6 +198,18 @@ export function createFilteredViewBinding(
     },
     collectSlots(): number[] {
       const slots: number[] = [];
+      // Sparse fast path: avoid O(N) full-store scan when the allowed ID set is small
+      // relative to store.count, then sort slots to preserve deterministic dense iteration order.
+      if (nextAllowedIds !== null && nextAllowedIds.size * 4 < store.count) {
+        for (const id of nextAllowedIds) {
+          const slot = slotOf(store, id);
+          if (slot >= 0 && (nextPredicate === null || nextPredicate(id))) {
+            slots.push(slot);
+          }
+        }
+        slots.sort((a, b) => a - b);
+        return slots;
+      }
       for (let i = 0; i < store.count; i += 1) {
         if (includesId(store.buildingId[i] ?? 0)) {
           slots.push(i);
@@ -195,6 +219,22 @@ export function createFilteredViewBinding(
     },
     collectIds(): number[] {
       const ids: number[] = [];
+      // Sparse fast path: avoid O(N) full-store scan when the allowed ID set is small
+      // relative to store.count, then sort slots to preserve deterministic dense iteration order.
+      if (nextAllowedIds !== null && nextAllowedIds.size * 4 < store.count) {
+        const slots: number[] = [];
+        for (const id of nextAllowedIds) {
+          const slot = slotOf(store, id);
+          if (slot >= 0 && (nextPredicate === null || nextPredicate(id))) {
+            slots.push(slot);
+          }
+        }
+        slots.sort((a, b) => a - b);
+        for (let i = 0; i < slots.length; i += 1) {
+          ids.push(store.buildingId[slots[i] ?? 0] ?? 0);
+        }
+        return ids;
+      }
       for (let i = 0; i < store.count; i += 1) {
         const id = store.buildingId[i] ?? 0;
         if (includesId(id)) {

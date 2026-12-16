@@ -10,7 +10,7 @@ import type { CanGridStore, CanGridStoreDraft } from "./capabilities.js";
 import type { LogisticsDistributor } from "./logistics-distributor.js";
 import type { Splitter } from "./splitter.js";
 
-/** Creation options for adding a {@link DepotMkI} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link DepotMkI} via {@link BuildingDraftCollection.add}. */
 export interface DepotMkIInitOptions extends UprightBuildingInitOptions {
   /** Fixed Mk.I storage depot item identifier. */
   readonly itemId: typeof ItemId.DepotMkI;

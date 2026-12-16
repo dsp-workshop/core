@@ -1,6 +1,23 @@
+/**
+ * Deep cloning for full `FactoryStore` instances and filtered `FactoryViewBinding` subsets.
+ *
+ * Design intent:
+ * - Full-store fast path (`cloneFactoryStore`): Copies dense typed-array prefixes directly via
+ *   `TypedArray.prototype.set(src.subarray(0, count))` and allocates exact-fit sparse pools,
+ *   preserving slot order, `buildingId`s, `slotGen`, `nextId`, and all pools with zero shared
+ *   buffers.
+ * - Filtered-view path (`cloneFactoryStoreView`): Switches dynamically between dense O(N)
+ *   remapping and sparse O(k) `Map` + incident-edge collection (`selectedSrcSlots.length * 8 <
+ *   source.count`) so cloning a small ROI out of a huge factory does not scan all edges.
+ * - Boundary fidelity: Only internal stack links and edges whose both endpoints lie inside
+ *   the view are retained. Any Splitter priority port whose connected belt fell outside the
+ *   view is demoted into `priorityPresets` / `priorityFilterPresetId` so blueprint round-trip
+ *   preserves user priority intent.
+ */
 import {
   type BeltAux,
   captureBuildingSnapshot,
+  collectEdgeIdsForSlot,
   connectEdgeDirect,
   createFactoryStore,
   createFactoryStoreForClone,
@@ -469,11 +486,25 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
   dst.nextId = source.nextId;
   dst.nextGen = source.nextGen;
 
-  const srcToDst = new Int32Array(source.count).fill(-1);
+  // Sparse subsets (e.g. 1–64 local preview seam buildings inside a 100k factory) avoid
+  // allocating an O(N) dense Int32Array and scanning every edge in the source factory.
+  const useSparse = selectedSrcSlots.length * 8 < source.count;
+  const denseSrcToDst = useSparse ? null : new Int32Array(source.count).fill(-1);
+  const sparseSrcToDst = useSparse ? new Map<number, number>() : null;
+  const lookupDstSlot = (srcSlot: number): number => {
+    if (srcSlot < 0) return -1;
+    if (denseSrcToDst !== null) return denseSrcToDst[srcSlot] ?? -1;
+    return sparseSrcToDst?.get(srcSlot) ?? -1;
+  };
+
   for (let dstSlot = 0; dstSlot < selectedSrcSlots.length; dstSlot += 1) {
     const srcSlot = selectedSrcSlots[dstSlot];
     if (srcSlot === undefined) continue;
-    srcToDst[srcSlot] = dstSlot;
+    if (denseSrcToDst !== null) {
+      denseSrcToDst[srcSlot] = dstSlot;
+    } else {
+      sparseSrcToDst?.set(srcSlot, dstSlot);
+    }
     const snap = captureBuildingSnapshot(source, srcSlot);
     restoreBuildingSnapshotAtSlot(dst, snap, dstSlot);
   }
@@ -483,7 +514,7 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
     if (srcSlot === undefined) continue;
     const srcBottom = source.stackBottomSlot[srcSlot] ?? -1;
     if (srcBottom >= 0) {
-      const dstBottom = srcToDst[srcBottom] ?? -1;
+      const dstBottom = lookupDstSlot(srcBottom);
       if (dstBottom >= 0) {
         dst.stackBottomSlot[dstSlot] = dstBottom;
         dst.stackTopSlot[dstBottom] = dstSlot;
@@ -522,7 +553,7 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
           if (binding < 0) continue;
           if ((sstp.portDirs[base12 + p] ?? 0) !== PORT_DIR.Output) continue;
           const beltSlot = sstp.portBeltSlots[base12 + p] ?? -1;
-          if (beltSlot >= 0 && (srcToDst[beltSlot] ?? -1) >= 0) {
+          if (beltSlot >= 0 && lookupDstSlot(beltSlot) >= 0) {
             savedStationBindings.push({ dstSlot, portIndex: p, binding });
           }
         }
@@ -543,14 +574,14 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
 
     if (priorityIn >= 0) {
       const beltSlot = ssp.portBeltSlots[srcSIdx * 4 + priorityIn] ?? -1;
-      if (beltSlot < 0 || (srcToDst[beltSlot] ?? -1) < 0) {
+      if (beltSlot < 0 || lookupDstSlot(beltSlot) < 0) {
         presets |= 1 << priorityIn;
         priorityIn = -1;
       }
     }
     if (priorityOut >= 0) {
       const beltSlot = ssp.portBeltSlots[srcSIdx * 4 + priorityOut] ?? -1;
-      if (beltSlot < 0 || (srcToDst[beltSlot] ?? -1) < 0) {
+      if (beltSlot < 0 || lookupDstSlot(beltSlot) < 0) {
         presets |= 1 << priorityOut;
         if (presetFilter === 0 && priorityFilter !== 0) {
           presetFilter = priorityFilter;
@@ -570,12 +601,12 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
     });
   }
 
-  for (let e = 0; e < source.edgeCount; e += 1) {
+  const copyEdge = (e: number): void => {
     const srcFrom = source.edgeFromSlot[e] ?? -1;
     const srcTo = source.edgeToSlot[e] ?? -1;
-    const dstFrom = srcFrom >= 0 ? (srcToDst[srcFrom] ?? -1) : -1;
-    const dstTo = srcTo >= 0 ? (srcToDst[srcTo] ?? -1) : -1;
-    if (dstFrom < 0 || dstTo < 0) continue;
+    const dstFrom = lookupDstSlot(srcFrom);
+    const dstTo = lookupDstSlot(srcTo);
+    if (dstFrom < 0 || dstTo < 0) return;
 
     const kind = (source.edgeKind[e] ?? 0) as EdgeKind;
     const fromIndex = source.edgeFromIndex[e] ?? 0;
@@ -588,6 +619,33 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
       preferred = fromIndex;
     }
     connectEdgeDirect(dst, kind, dstFrom, fromIndex, dstTo, toIndex, offset, preferred);
+  };
+
+  if (useSparse) {
+    const candidateEdgeSet = new Set<number>();
+    for (let i = 0; i < selectedSrcSlots.length; i += 1) {
+      const srcSlot = selectedSrcSlots[i];
+      if (srcSlot === undefined) continue;
+      const incident = collectEdgeIdsForSlot(source, srcSlot);
+      for (let j = 0; j < incident.length; j += 1) {
+        const edgeId = incident[j];
+        if (edgeId !== undefined && edgeId >= 0) {
+          candidateEdgeSet.add(edgeId);
+        }
+      }
+    }
+    if (candidateEdgeSet.size > 0) {
+      const sortedEdges = Array.from(candidateEdgeSet);
+      sortedEdges.sort((a, b) => a - b);
+      for (let i = 0; i < sortedEdges.length; i += 1) {
+        const edgeId = sortedEdges[i];
+        if (edgeId !== undefined) copyEdge(edgeId);
+      }
+    }
+  } else {
+    for (let e = 0; e < source.edgeCount; e += 1) {
+      copyEdge(e);
+    }
   }
 
   for (const s of savedSplitterStates) {

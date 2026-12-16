@@ -9,7 +9,7 @@ import type {
 import type { CanConsumePower } from "../power/capabilities.js";
 import type { CanProduce, CanProduceDraft } from "./capabilities.js";
 
-/** Creation options for adding an {@link AssemblingMachine} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link AssemblingMachine} via {@link BuildingDraftCollection.add}. */
 export interface AssemblingMachineInitOptions extends UprightBuildingInitOptions {
   /** Assembling machine tier item identifier. */
   readonly itemId: AssemblingMachineItemId;

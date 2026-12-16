@@ -7,7 +7,7 @@ import type {
 } from "../building.js";
 import type { CanSupplyPower } from "./capabilities.js";
 
-/** Creation options for adding an {@link ArtificialStar} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link ArtificialStar} via {@link BuildingDraftCollection.add}. */
 export interface ArtificialStarInitOptions extends UprightBuildingInitOptions {
   /** Fixed artificial star item identifier. */
   readonly itemId: typeof ItemId.ArtificialStar;

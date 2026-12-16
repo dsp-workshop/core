@@ -24,13 +24,31 @@ describe("Combat and defense buildings", () => {
   it("initializes all 7 turrets with native DSP target priority defaults and validates mutations", () => {
     const factory = createFactory();
     const ids = editFactory(factory, (d) => {
-      const gauss = d.add({ itemId: ItemId.GaussTurret, position: { x: 0, y: 0, z: 0 } });
-      const laser = d.add({ itemId: ItemId.LaserTurret, position: { x: 10, y: 0, z: 0 } });
-      const cannon = d.add({ itemId: ItemId.ImplosionCannon, position: { x: 20, y: 0, z: 0 } });
-      const plasma = d.add({ itemId: ItemId.PlasmaTurret, position: { x: 30, y: 0, z: 0 } });
-      const missile = d.add({ itemId: ItemId.MissileTurret, position: { x: 40, y: 0, z: 0 } });
-      const jammer = d.add({ itemId: ItemId.JammerTower, position: { x: 50, y: 0, z: 0 } });
-      const srPlasma = d.add({ itemId: ItemId.SRPlasmaTurret, position: { x: 60, y: 0, z: 0 } });
+      const gauss = d.buildings.add({ itemId: ItemId.GaussTurret, position: { x: 0, y: 0, z: 0 } });
+      const laser = d.buildings.add({
+        itemId: ItemId.LaserTurret,
+        position: { x: 10, y: 0, z: 0 },
+      });
+      const cannon = d.buildings.add({
+        itemId: ItemId.ImplosionCannon,
+        position: { x: 20, y: 0, z: 0 },
+      });
+      const plasma = d.buildings.add({
+        itemId: ItemId.PlasmaTurret,
+        position: { x: 30, y: 0, z: 0 },
+      });
+      const missile = d.buildings.add({
+        itemId: ItemId.MissileTurret,
+        position: { x: 40, y: 0, z: 0 },
+      });
+      const jammer = d.buildings.add({
+        itemId: ItemId.JammerTower,
+        position: { x: 50, y: 0, z: 0 },
+      });
+      const srPlasma = d.buildings.add({
+        itemId: ItemId.SRPlasmaTurret,
+        position: { x: 60, y: 0, z: 0 },
+      });
 
       expect(gauss.group).toBeUndefined();
       expect(gauss.groundPriority).toBe(TurretTargetPriority.High);
@@ -103,10 +121,11 @@ describe("Combat and defense buildings", () => {
     const cloned = cloneFactory(factory);
 
     for (const candidate of [factory, roundTripped, decodedSnap, cloned]) {
-      const gauss = candidate.buildings.find((b) => b.kind === BuildingKind.GaussTurret);
-      const plasma = candidate.buildings.find((b) => b.kind === BuildingKind.PlasmaTurret);
-      const missile = candidate.buildings.find((b) => b.kind === BuildingKind.MissileTurret);
-      const jammer = candidate.buildings.find((b) => b.kind === BuildingKind.JammerTower);
+      const buildings = [...candidate.buildings];
+      const gauss = buildings.find((b) => b.kind === BuildingKind.GaussTurret);
+      const plasma = buildings.find((b) => b.kind === BuildingKind.PlasmaTurret);
+      const missile = buildings.find((b) => b.kind === BuildingKind.MissileTurret);
+      const jammer = buildings.find((b) => b.kind === BuildingKind.JammerTower);
 
       expect(gauss?.kind).toBe(BuildingKind.GaussTurret);
       if (gauss?.kind === BuildingKind.GaussTurret) {
@@ -133,21 +152,21 @@ describe("Combat and defense buildings", () => {
     // Undo / redo on JammerTower phaseShift and group
     const history = createHistory(factory);
     editFactory(factory, (d) => {
-      const j = d.getBuilding(ids.jammerId);
+      const j = d.buildings.get(ids.jammerId);
       if (j?.kind === BuildingKind.JammerTower) {
         j.phaseShift = 4.2;
         j.group = undefined;
       }
     });
-    const jAfter = factory.getBuilding(ids.jammerId);
+    const jAfter = factory.buildings.get(ids.jammerId);
     expect(jAfter?.kind === BuildingKind.JammerTower && jAfter.phaseShift).toBe(4.2);
     expect(jAfter?.kind === BuildingKind.JammerTower && jAfter.group).toBeUndefined();
     expect(history.undo()).toBe(true);
-    const jUndo = factory.getBuilding(ids.jammerId);
+    const jUndo = factory.buildings.get(ids.jammerId);
     expect(jUndo?.kind === BuildingKind.JammerTower && jUndo.phaseShift).toBe(2.5);
     expect(jUndo?.kind === BuildingKind.JammerTower && jUndo.group).toBe(2);
     expect(history.redo()).toBe(true);
-    const jRedo = factory.getBuilding(ids.jammerId);
+    const jRedo = factory.buildings.get(ids.jammerId);
     expect(jRedo?.kind === BuildingKind.JammerTower && jRedo.phaseShift).toBe(4.2);
     history.dispose();
   });
@@ -156,30 +175,54 @@ describe("Combat and defense buildings", () => {
     const factory = createFactory();
     const { beltId, gaussId, srPlasmaId } = editFactory(factory, (d) => {
       // Turret local ammo channel axis is +X at yaw = 0, so a belt running along X passes cleanly
-      const b0 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: -2, y: 0, z: 0 } });
-      const b1 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: -1, y: 0, z: 0 } });
-      const b2 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
-      const b3 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 1, y: 0, z: 0 } });
-      const b4 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 2, y: 0, z: 0 } });
-      d.connect(b0, b1);
-      d.connect(b1, b2);
-      d.connect(b2, b3);
-      d.connect(b3, b4);
+      const b0 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: -2, y: 0, z: 0 },
+      });
+      const b1 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: -1, y: 0, z: 0 },
+      });
+      const b2 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      const b3 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 1, y: 0, z: 0 },
+      });
+      const b4 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 2, y: 0, z: 0 },
+      });
+      d.buildings.connect(b0, b1);
+      d.buildings.connect(b1, b2);
+      d.buildings.connect(b2, b3);
+      d.buildings.connect(b3, b4);
 
-      const gauss = d.add({
+      const gauss = d.buildings.add({
         itemId: ItemId.GaussTurret,
         position: { x: 0, y: 0, z: 0 },
         yaw: 0,
       });
 
-      const b10 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 20, y: -1, z: 0 } });
-      const b11 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 20, y: 0, z: 0 } });
-      const b12 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 20, y: 1, z: 0 } });
-      d.connect(b10, b11);
-      d.connect(b11, b12);
+      const b10 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 20, y: -1, z: 0 },
+      });
+      const b11 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 20, y: 0, z: 0 },
+      });
+      const b12 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 20, y: 1, z: 0 },
+      });
+      d.buildings.connect(b10, b11);
+      d.buildings.connect(b11, b12);
 
       // Yaw = 90 rotates +X channel onto -Y/Y axis, matching belt along Y
-      const srPlasma = d.add({
+      const srPlasma = d.buildings.add({
         itemId: ItemId.SRPlasmaTurret,
         position: { x: 20, y: 0, z: 0 },
         yaw: 90,
@@ -188,9 +231,9 @@ describe("Combat and defense buildings", () => {
       return { beltId: b2.id, gaussId: gauss.id, srPlasmaId: srPlasma.id };
     });
 
-    const belt = factory.getBuilding(beltId);
-    const gauss = factory.getBuilding(gaussId);
-    const srPlasma = factory.getBuilding(srPlasmaId);
+    const belt = factory.buildings.get(beltId);
+    const gauss = factory.buildings.get(gaussId);
+    const srPlasma = factory.buildings.get(srPlasmaId);
     expect(belt?.kind).toBe(BuildingKind.ConveyorBelt);
     expect(gauss?.kind).toBe(BuildingKind.GaussTurret);
     expect(srPlasma?.kind).toBe(BuildingKind.SRPlasmaTurret);
@@ -211,7 +254,7 @@ describe("Combat and defense buildings", () => {
     // Elevated turret still requires ground support (native DSP rule)
     const elevated = createFactory();
     editFactory(elevated, (d) => {
-      d.add({ itemId: ItemId.GaussTurret, position: { x: 0, y: 0, z: 2 } });
+      d.buildings.add({ itemId: ItemId.GaussTurret, position: { x: 0, y: 0, z: 2 } });
     });
     expect(diagnoseFactory(elevated).map((x) => x.code)).toContain(DiagnosticCode.NEED_GROUND);
   });
@@ -219,9 +262,12 @@ describe("Combat and defense buildings", () => {
   it("supports SignalTower power supply and PlanetaryShieldGenerator spacing and 80-per-planet cap", () => {
     const factory = createFactory();
     const { sigId, shieldId } = editFactory(factory, (d) => {
-      const sig = d.add({ itemId: ItemId.SignalTower, position: { x: 0, y: 0, z: 0 } });
-      const tesla = d.add({ itemId: ItemId.TeslaTower, position: { x: 20, y: 0, z: 0 } });
-      const shield = d.add({
+      const sig = d.buildings.add({ itemId: ItemId.SignalTower, position: { x: 0, y: 0, z: 0 } });
+      const tesla = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 20, y: 0, z: 0 },
+      });
+      const shield = d.buildings.add({
         itemId: ItemId.PlanetaryShieldGenerator,
         position: { x: 8, y: 0, z: 0 },
       });
@@ -237,8 +283,8 @@ describe("Combat and defense buildings", () => {
     // SignalTower participates in POWER_TOO_CLOSE (< 3.5 m)
     const tooClosePower = createFactory();
     editFactory(tooClosePower, (d) => {
-      d.add({ itemId: ItemId.SignalTower, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 2, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.SignalTower, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 2, y: 0, z: 0 } });
     });
     expect(diagnoseFactory(tooClosePower).map((x) => x.code)).toContain(
       DiagnosticCode.POWER_TOO_CLOSE,
@@ -247,8 +293,8 @@ describe("Combat and defense buildings", () => {
     // PlanetaryShieldGenerator spacing (< 36 m -> SHIELD_TOO_CLOSE; >= 36 m -> clean)
     const shieldTooClose = createFactory();
     editFactory(shieldTooClose, (d) => {
-      d.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 25, y: 0, z: 0 } }); // ~31.4 m
+      d.buildings.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 25, y: 0, z: 0 } }); // ~31.4 m
     });
     expect(diagnoseFactory(shieldTooClose).map((x) => x.code)).toContain(
       DiagnosticCode.SHIELD_TOO_CLOSE,
@@ -256,8 +302,8 @@ describe("Combat and defense buildings", () => {
 
     const shieldClean = createFactory();
     editFactory(shieldClean, (d) => {
-      d.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 30, y: 0, z: 0 } }); // ~37.7 m
+      d.buildings.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 30, y: 0, z: 0 } }); // ~37.7 m
     });
     expect(diagnoseFactory(shieldClean)).toEqual([]);
 
@@ -265,7 +311,7 @@ describe("Combat and defense buildings", () => {
     const capTarget = createFactory();
     editFactory(capTarget, (d) => {
       for (let i = 0; i < 80; i += 1) {
-        d.add({
+        d.buildings.add({
           itemId: ItemId.PlanetaryShieldGenerator,
           position: { x: (i % 10) * 40, y: Math.floor(i / 10) * 40, z: 0 },
         });
@@ -275,13 +321,19 @@ describe("Combat and defense buildings", () => {
 
     const capIncoming = createFactory();
     editFactory(capIncoming, (d) => {
-      d.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 0, y: 400, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.PlanetaryShieldGenerator,
+        position: { x: 0, y: 400, z: 0 },
+      });
     });
     const mergeCapDiags = diagnoseMerge(capTarget, capIncoming);
     expect(mergeCapDiags.map((x) => x.code)).toEqual([DiagnosticCode.EXCEEDED_MAXIMUM]);
 
     editFactory(capTarget, (d) => {
-      d.add({ itemId: ItemId.PlanetaryShieldGenerator, position: { x: 0, y: 400, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.PlanetaryShieldGenerator,
+        position: { x: 0, y: 400, z: 0 },
+      });
     });
     expect(diagnoseFactory(capTarget).map((x) => x.code)).toEqual([
       DiagnosticCode.EXCEEDED_MAXIMUM,
@@ -292,16 +344,16 @@ describe("Combat and defense buildings", () => {
     // SRPlasma <-> SRPlasma < 10.5 m (~6.3 m)
     const srPair = createFactory();
     editFactory(srPair, (d) => {
-      d.add({ itemId: ItemId.SRPlasmaTurret, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.SRPlasmaTurret, position: { x: 6, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.SRPlasmaTurret, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.SRPlasmaTurret, position: { x: 6, y: 0, z: 0 } });
     });
     expect(diagnoseFactory(srPair).map((x) => x.code)).toContain(DiagnosticCode.PLASMA_TOO_CLOSE);
 
     // Plasma <-> SRPlasma < 10.5 m (~8.8 m)
     const mixedPair = createFactory();
     editFactory(mixedPair, (d) => {
-      d.add({ itemId: ItemId.PlasmaTurret, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.SRPlasmaTurret, position: { x: 7, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.PlasmaTurret, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.SRPlasmaTurret, position: { x: 7, y: 0, z: 0 } });
     });
     expect(diagnoseFactory(mixedPair).map((x) => x.code)).toContain(
       DiagnosticCode.PLASMA_TOO_CLOSE,
@@ -310,8 +362,8 @@ describe("Combat and defense buildings", () => {
     // Plasma <-> Plasma at ~8.8 m does NOT emit PLASMA_TOO_CLOSE (native DSP rule)
     const plasmaPair = createFactory();
     editFactory(plasmaPair, (d) => {
-      d.add({ itemId: ItemId.PlasmaTurret, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.PlasmaTurret, position: { x: 7, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.PlasmaTurret, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.PlasmaTurret, position: { x: 7, y: 0, z: 0 } });
     });
     expect(diagnoseFactory(plasmaPair).map((x) => x.code)).not.toContain(
       DiagnosticCode.PLASMA_TOO_CLOSE,
@@ -320,11 +372,11 @@ describe("Combat and defense buildings", () => {
     // Cross-factory merge check
     const target = createFactory();
     editFactory(target, (d) => {
-      d.add({ itemId: ItemId.PlasmaTurret, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.PlasmaTurret, position: { x: 0, y: 0, z: 0 } });
     });
     const source = createFactory();
     editFactory(source, (d) => {
-      d.add({ itemId: ItemId.SRPlasmaTurret, position: { x: 7, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.SRPlasmaTurret, position: { x: 7, y: 0, z: 0 } });
     });
     expect(diagnoseMerge(target, source).map((x) => x.code)).toContain(
       DiagnosticCode.PLASMA_TOO_CLOSE,
@@ -334,7 +386,7 @@ describe("Combat and defense buildings", () => {
   it("supports BattlefieldAnalysisBase settings, DepotMkII stacking, spacing, codec, and blueprint round-trips", () => {
     const factory = createFactory();
     const { baseId, depotId } = editFactory(factory, (d) => {
-      const base = d.add({
+      const base = d.buildings.add({
         itemId: ItemId.BattlefieldAnalysisBase,
         position: { x: 0, y: 0, z: 0 },
         yaw: 0,
@@ -382,34 +434,34 @@ describe("Combat and defense buildings", () => {
       }).toThrowError(FactoryError);
 
       // Stack DepotMkII on top at z = 6 (8 m) with 90-degree yaw transposition
-      const badYawDepot = d.add({
+      const badYawDepot = d.buildings.add({
         itemId: ItemId.DepotMkII,
         position: { x: 0, y: 0, z: 6 },
         yaw: 0,
       });
-      expect(() => d.stack(badYawDepot, base)).toThrowError(FactoryError);
-      d.remove(badYawDepot);
+      expect(() => d.buildings.stack(badYawDepot, base)).toThrowError(FactoryError);
+      d.buildings.remove(badYawDepot);
 
-      const depot = d.add({
+      const depot = d.buildings.add({
         itemId: ItemId.DepotMkII,
         position: { x: 0, y: 0, z: 6 },
         yaw: 90,
       });
-      d.stack(depot, base);
+      d.buildings.stack(depot, base);
       expect(base.stackBottom).toBeUndefined();
       expect(base.stackTop?.id).toBe(depot.id);
       expect(depot.stackBottom?.id).toBe(base.id);
 
       // LogisticsDistributor cannot mount directly on BattlefieldAnalysisBase
-      const dist = d.add({
+      const dist = d.buildings.add({
         itemId: ItemId.LogisticsDistributor,
         position: { x: 0, y: 0, z: 6 },
         yaw: 0,
       });
-      expect(() => d.stack(dist, base as unknown as Parameters<typeof d.stack>[1])).toThrowError(
-        FactoryError,
-      );
-      d.remove(dist);
+      expect(() =>
+        d.buildings.stack(dist, base as unknown as Parameters<typeof d.buildings.stack>[1]),
+      ).toThrowError(FactoryError);
+      d.buildings.remove(dist);
 
       return { baseId: base.id, depotId: depot.id };
     });
@@ -423,7 +475,9 @@ describe("Combat and defense buildings", () => {
     const cloned = cloneFactory(factory);
 
     for (const candidate of [factory, snapCopy, bpCopy, cloned]) {
-      const b = candidate.buildings.find((x) => x.kind === BuildingKind.BattlefieldAnalysisBase);
+      const b = [...candidate.buildings].find(
+        (x) => x.kind === BuildingKind.BattlefieldAnalysisBase,
+      );
       expect(b?.kind).toBe(BuildingKind.BattlefieldAnalysisBase);
       if (b?.kind === BuildingKind.BattlefieldAnalysisBase) {
         expect(b.bannedCount).toBe(15);
@@ -447,17 +501,17 @@ describe("Combat and defense buildings", () => {
     // Undo / redo on combatDroneIds
     const history = createHistory(factory);
     editFactory(factory, (d) => {
-      const b = d.getBuilding(baseId);
+      const b = d.buildings.get(baseId);
       if (b?.kind === BuildingKind.BattlefieldAnalysisBase) {
         b.combatDroneIds[0] = ItemId.AttackDrone;
       }
     });
-    const after = factory.getBuilding(baseId);
+    const after = factory.buildings.get(baseId);
     expect(after?.kind === BuildingKind.BattlefieldAnalysisBase && after.combatDroneIds[0]).toBe(
       ItemId.AttackDrone,
     );
     expect(history.undo()).toBe(true);
-    const undone = factory.getBuilding(baseId);
+    const undone = factory.buildings.get(baseId);
     expect(undone?.kind === BuildingKind.BattlefieldAnalysisBase && undone.combatDroneIds[0]).toBe(
       ItemId.PrecisionDrone,
     );
@@ -467,8 +521,8 @@ describe("Combat and defense buildings", () => {
     // BATTLE_BASE_TOO_CLOSE (< 10 m)
     const tooCloseBase = createFactory();
     editFactory(tooCloseBase, (d) => {
-      d.add({ itemId: ItemId.BattlefieldAnalysisBase, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.BattlefieldAnalysisBase, position: { x: 7, y: 0, z: 0 } }); // ~8.8 m
+      d.buildings.add({ itemId: ItemId.BattlefieldAnalysisBase, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.BattlefieldAnalysisBase, position: { x: 7, y: 0, z: 0 } }); // ~8.8 m
     });
     expect(diagnoseFactory(tooCloseBase).map((x) => x.code)).toContain(
       DiagnosticCode.BATTLE_BASE_TOO_CLOSE,
@@ -476,22 +530,25 @@ describe("Combat and defense buildings", () => {
 
     const cleanBase = createFactory();
     editFactory(cleanBase, (d) => {
-      d.add({ itemId: ItemId.BattlefieldAnalysisBase, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.BattlefieldAnalysisBase, position: { x: 9, y: 0, z: 0 } }); // ~11.3 m
+      d.buildings.add({ itemId: ItemId.BattlefieldAnalysisBase, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.BattlefieldAnalysisBase, position: { x: 9, y: 0, z: 0 } }); // ~11.3 m
     });
     expect(diagnoseFactory(cleanBase)).toEqual([]);
 
     // Unfiltered BattleBase blueprint round-trip (p[1] === 0, cfgBase === 10)
     const unfiltered = createFactory();
     editFactory(unfiltered, (d) => {
-      const b = d.add({ itemId: ItemId.BattlefieldAnalysisBase, position: { x: 0, y: 0, z: 0 } });
+      const b = d.buildings.add({
+        itemId: ItemId.BattlefieldAnalysisBase,
+        position: { x: 0, y: 0, z: 0 },
+      });
       b.constructionDronePriority = ConstructionDronePriority.Construct;
       b.combatDroneIds[5] = ItemId.AttackDrone;
     });
     const unfilteredBp = factoryToBlueprint(unfiltered);
     expect(unfilteredBp.buildings[0]?.parameters[1]).toBe(0);
     const unfilteredRt = blueprintToFactory(unfilteredBp);
-    const rtBase = unfilteredRt.buildings[0];
+    const rtBase = [...unfilteredRt.buildings][0];
     expect(rtBase?.kind).toBe(BuildingKind.BattlefieldAnalysisBase);
     if (rtBase?.kind === BuildingKind.BattlefieldAnalysisBase) {
       expect(rtBase.constructionDronePriority).toBe(ConstructionDronePriority.Construct);
@@ -502,7 +559,7 @@ describe("Combat and defense buildings", () => {
     // Verify invalid snapshot drone mask is rejected
     try {
       editFactory(unfiltered, (d) => {
-        const b = d.getBuilding(unfiltered.buildings[0]?.id ?? 0);
+        const b = d.buildings.get([...unfiltered.buildings][0]?.id ?? 0);
         if (b?.kind === BuildingKind.BattlefieldAnalysisBase) {
           (b.combatDroneIds as unknown as number[]).push(5101);
         }

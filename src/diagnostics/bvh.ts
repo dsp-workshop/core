@@ -1,3 +1,22 @@
+/**
+ * Incremental flat TypedArray SoA Dynamic AABB Tree (`FactoryBvh`) for broad-phase collision
+ * queries in `diagnoseFactory` and `diagnoseMerge`.
+ *
+ * Architecture & performance design:
+ * - Zero-object node storage: All node bounds (`minX..maxZ`), links (`parentOrNext`, `left`,
+ *   `right`), AVL `height`, category `nodeMask` (`FACILITY | BELT | SORTER`), and leaf
+ *   `nodeBuildingId` live in parallel typed arrays with an intrusive free list (`freeList`).
+ * - Lazy incremental sync (`subscribeCommit` + `sync()`): Small edits mark only added/updated
+ *   IDs dirty and remove deleted leaves incrementally with SAH insertion + AVL rotations, while
+ *   bulk edits (`> max(256, 25% of count)`) flip `needsFullRebuild` for a single O(N log N)
+ *   top-down median-partition build using in-place 3-way Dutch National Flag quickselect
+ *   (`partitionLeavesAroundMid`) so equal-coordinate grid stripes never degrade to O(N^2).
+ * - Category bitmask pruning (`nodeMask`): Internal nodes store the bitwise OR of descendant
+ *   masks so belt-vs-facility, sorter-vs-sorter, and belt-overlap queries skip whole subtrees
+ *   in one integer check.
+ * - OBB cache (`obbCache`) & `WeakMap` lifecycle (`BVH_MAP`): Each `FactoryStore` owns at most
+ *   one lazily allocated BVH that is garbage-collected with the store.
+ */
 import { type FactoryStore, KIND_CODE, slotOf, subscribeCommit } from "../engine/factory-store.js";
 import { toMetres } from "../math/vec3.js";
 import {
@@ -369,15 +388,13 @@ export class FactoryBvh {
     const dy = bMaxY - bMinY;
     const dz = bMaxZ - bMinZ;
     const axis = dx >= dy && dx >= dz ? 0 : dz >= dy ? 2 : 1;
-    const slice = leaves.slice(start, end);
     const minArr = axis === 0 ? this.minX : axis === 1 ? this.minY : this.minZ;
     const maxArr = axis === 0 ? this.maxX : axis === 1 ? this.maxY : this.maxZ;
-    slice.sort((a, b) => minArr[a]! + maxArr[a]! - (minArr[b]! + maxArr[b]!));
-    for (let i = 0; i < n; i += 1) {
-      leaves[start + i] = slice[i]!;
-    }
-
     const mid = start + (n >> 1);
+    // In-place quickselect partitions leaves around the median centroid in O(n) average time
+    // with zero temporary array slices, reducing full BVH construction from O(N log^2 N) to O(N log N).
+    this.partitionLeavesAroundMid(leaves, start, end - 1, mid, minArr, maxArr);
+
     const leftNode = this.buildTopDown(leaves, start, mid);
     const rightNode = this.buildTopDown(leaves, mid, end);
     const parent = this.allocNode();
@@ -395,6 +412,65 @@ export class FactoryBvh {
     this.maxY[parent] = Math.max(this.maxY[leftNode]!, this.maxY[rightNode]!);
     this.maxZ[parent] = Math.max(this.maxZ[leftNode]!, this.maxZ[rightNode]!);
     return parent;
+  }
+
+  private partitionLeavesAroundMid(
+    leaves: number[],
+    leftInit: number,
+    rightInit: number,
+    k: number,
+    minArr: Float32Array,
+    maxArr: Float32Array,
+  ): void {
+    let left = leftInit;
+    let right = rightInit;
+    while (left < right) {
+      const midIdx = (left + right) >> 1;
+      const a = leaves[left]!;
+      const b = leaves[midIdx]!;
+      const c = leaves[right]!;
+      const ka = minArr[a]! + maxArr[a]!;
+      const kb = minArr[b]! + maxArr[b]!;
+      const kc = minArr[c]! + maxArr[c]!;
+      // Median-of-three pivot guards against degenerate grid-sorted inputs.
+      let pivotIdx = midIdx;
+      if ((ka <= kb && kb <= kc) || (kc <= kb && kb <= ka)) {
+        pivotIdx = midIdx;
+      } else if ((kb <= ka && ka <= kc) || (kc <= ka && ka <= kb)) {
+        pivotIdx = left;
+      } else {
+        pivotIdx = right;
+      }
+      const pivotLeaf = leaves[pivotIdx]!;
+      const pivotKey = minArr[pivotLeaf]! + maxArr[pivotLeaf]!;
+      // Three-way Dutch National Flag partition handles equal-coordinate stripes in O(n).
+      let lt = left;
+      let i = left;
+      let gt = right;
+      while (i <= gt) {
+        const cur = leaves[i]!;
+        const key = minArr[cur]! + maxArr[cur]!;
+        if (key < pivotKey) {
+          leaves[i] = leaves[lt]!;
+          leaves[lt] = cur;
+          lt += 1;
+          i += 1;
+        } else if (key > pivotKey) {
+          leaves[i] = leaves[gt]!;
+          leaves[gt] = cur;
+          gt -= 1;
+        } else {
+          i += 1;
+        }
+      }
+      if (k < lt) {
+        right = lt - 1;
+      } else if (k > gt) {
+        left = gt + 1;
+      } else {
+        return;
+      }
+    }
   }
 
   private insertBuildingAtSlot(id: number, slot: number): void {

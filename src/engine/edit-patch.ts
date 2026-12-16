@@ -1,3 +1,21 @@
+/**
+ * Transactional edit session and symmetric O(Δ) inverse-patch engine.
+ *
+ * Architecture & invariants:
+ * - Single-writer transaction (`store.activeEdit`): Nested `editFactory` or `applyPatch` calls
+ *   fail immediately with `EDIT_ACTIVE`; handles attempting writes after commit/rollback fail
+ *   with `DRAFT_CLOSED`.
+ * - Dual-purpose inverse log (`undoOps`): Every mutating method on `EditSession` pushes the
+ *   exact inverse `PatchOp` onto `undoOps`. If the callback throws, `runEditWithResult` replays
+ *   `undoOps` in reverse (LIFO) to restore the store bit-for-bit, including `nextId` and
+ *   revision counters. On commit, reversing `undoOps` yields the opaque `FactoryPatch` passed
+ *   to `FactoryHistory`.
+ * - Symmetric replay (`applyPatch`): Applying a `FactoryPatch` records its own reverse ops to
+ *   produce the symmetric redo/undo patch in O(Δ) time, guarded by `WeakMap`-stored metadata
+ *   (`PATCH_DATA`) verifying both `factoryToken` ownership and `expectedStateVersion`.
+ * - Granular revision tracking: Edits set `dirtyGeometry` and/or `dirtyTopology` only when
+ *   positions/stacks/variants or edges change, letting downstream caches skip unnecessary work.
+ */
 import { validateFiniteAngle } from "../math/vec3.js";
 import { FactoryError, FactoryErrorCode } from "./error.js";
 import {
@@ -220,6 +238,10 @@ interface FactoryPatchData {
   readonly dirtyTopology: boolean;
 }
 
+/**
+ * WeakMap storing private patch internals (`factoryToken`, `expectedStateVersion`, `ops`,
+ * dirty flags) so public `FactoryPatch` objects remain opaque, immutable, and unforgeable.
+ */
 const PATCH_DATA = new WeakMap<FactoryPatch, FactoryPatchData>();
 
 function estimateOpBytes(op: PatchOp): number {

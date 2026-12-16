@@ -1,3 +1,13 @@
+/**
+ * Native DSP sorter reach (`1..4` grid spans) and transfer-rate calculation.
+ *
+ * Game-rule fidelity:
+ * - Preserves imported `nativeSpan` when available from a blueprint; otherwise derives span
+ *   from spherical angular chord length (`|normalize(toWorld(from)) - normalize(toWorld(to))| /
+ *   GRID_ANGLE`), subtracting `0.3` grids for slot-to-slot sorters to match `BuildTool_Inserter`.
+ * - Computes round-trip rates (`300_000 / (singleTripTicks * span)`) for Mk.I/II/III sorters
+ *   and fixed `120 items/s` (`mode: "item"`) for `PileSorter`.
+ */
 import { ItemId } from "../catalog.js";
 import type { Sorter, SorterSpeed } from "../contracts.js";
 import { BuildingKind, type FactoryStore, SORTER_TARGET_KIND } from "../engine/factory-store.js";

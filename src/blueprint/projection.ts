@@ -1,3 +1,24 @@
+/**
+ * Lossless bidirectional projection between `@dspws/core`'s `FactoryStore` and `@dspws/blueprint`'s
+ * native DSP `Blueprint` representation.
+ *
+ * Pipeline architecture:
+ * - Export (`factoryStoreToBlueprint`):
+ *   1. Materializes a filtered view if needed, then serializes each dense slot into a
+ *      `BlueprintBuilding` record (`exportBuildingToRecord`).
+ *   2. Re-applies DSP's native vertical-belt micro-slope taper (`applyVerticalBeltOffsetsOnExport`)
+ *      so purely vertical belts paste cleanly in-game.
+ *   3. Computes integer-anchored area bounding box (`encodeAxisBounds`, equatorial 200 segments)
+ *      and shifts coordinates to non-negative local offsets; when shifted, re-validates all
+ *      connections and stacks in `float32` (`validateShiftedGeometry`) so precision loss on huge
+ *      coordinates is caught deterministically instead of emitting a corrupt blueprint.
+ *   4. Writes native `outputObjIndex`/`inputObjIndex` link fields (`exportConnectionsAndStacks`).
+ * - Import (`blueprintToFactoryStore`):
+ *   1. Enforces single-area (`areaIndex === 0`) and contiguous record indices (`rec.index === i`).
+ *   2. Imports per-building state, restores stacks and cargo edges, normalizes vertical-belt
+ *      micro-slopes back to crisp `(x, y)` coordinates, and finally restores Splitter priority
+ *      ports and Station port bindings once all connected belt directions are known.
+ */
 import {
   type Blueprint,
   type BlueprintArea,
@@ -111,6 +132,11 @@ function recordSecondPos(rec: BlueprintBuilding): Vector3 {
   };
 }
 
+/**
+ * Post-shift `float32` integrity guard: shifting coordinates by a large integer origin can alter
+ * `float32` rounding enough to push tight slot-coincidence or stack-joint distances past DSP's
+ * strict native tolerances. Rejecting here prevents silent blueprint corruption.
+ */
 function validateShiftedGeometry(store: FactoryStore, records: readonly BlueprintBuilding[]): void {
   for (let e = 0; e < store.edgeCount; e += 1) {
     const kind = store.edgeKind[e] ?? 0;

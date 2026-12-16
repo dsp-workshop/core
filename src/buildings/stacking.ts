@@ -1,3 +1,18 @@
+/**
+ * Vertical building stacking geometry and pairing rules (`FactoryDraft.stack` / `unstack`).
+ *
+ * Game-rule fidelity:
+ * - Supported stacking pairs mirror DSP's `multiLevel` / `multiLevelAlternativeIds` matrix:
+ *   same-kind stacking for `Splitter`, `Lab`, `DepotMkI`, `DepotMkII`, `StorageTank`, and
+ *   `AutomaticPiler`; cross-kind mounting for `DepotMkI` onto `Splitter`, `DepotMkII` onto
+ *   `BattlefieldAnalysisBase`, and `LogisticsDistributor` onto `DepotMkI`/`DepotMkII`.
+ * - Yaw alignment: `Splitter` stacks may rotate freely, `DepotMkII` on `BattlefieldAnalysisBase`
+ *   must be transposed by exactly 90 degrees (`multiLevelAlternativeYawTransposes`), and all
+ *   other pairs must match the underlying building's yaw within `STACK_YAW_TOLERANCE_DEG`.
+ * - Joint offset: upper building position must match `bottom.pos + rotate(joint, bottom.yaw)`
+ *   within `STACK_POS_TOLERANCE_SQ` (`1e-8` m^2), where `LogisticsDistributor` mounts on the
+ *   depot's top collider face while all other pairs use `bottomSpec.lapJoint`.
+ */
 import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";

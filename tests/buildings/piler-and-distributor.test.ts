@@ -90,36 +90,39 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     let towerId = 0;
 
     editFactory(factory, (draft) => {
-      towerId = draft.add({ itemId: ItemId.TeslaTower, position: { x: 6, y: 0, z: 0 } }).id;
+      towerId = draft.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 6, y: 0, z: 0 },
+      }).id;
 
       // Stack 10 AutomaticPilers vertically (exceeds 8-layer storage limit, allowed by native DSP)
       let prev: AutomaticPiler | undefined;
       for (let layer = 0; layer < 10; layer += 1) {
         const pos = { x: 0, y: 0, z: Math.fround(layer * PILER_LAYER_STEP) };
-        const piler = draft.add({ itemId: ItemId.AutomaticPiler, position: pos, yaw: 0 });
+        const piler = draft.buildings.add({ itemId: ItemId.AutomaticPiler, position: pos, yaw: 0 });
         if (prev !== undefined) {
-          draft.stack(piler, prev);
+          draft.buildings.stack(piler, prev);
         }
         pilerIds.push(piler.id);
         prev = piler;
       }
 
       // Connect ports on layer 0: port 1 (input) -> port 0 (output) = forward piling
-      const p0 = mustDefined(draft.getBuilding(mustAt(pilerIds, 0)), "piler 0") as AutomaticPiler;
-      const inBelt = draft.add({
+      const p0 = mustDefined(draft.buildings.get(mustAt(pilerIds, 0)), "piler 0") as AutomaticPiler;
+      const inBelt = draft.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.AutomaticPiler, { x: 0, y: 0, z: 0 }, 0, 1),
       });
-      const outBelt = draft.add({
+      const outBelt = draft.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.AutomaticPiler, { x: 0, y: 0, z: 0 }, 0, 0),
       });
-      draft.connect(inBelt, mustAt(p0.ports, 1));
-      draft.connect(mustAt(p0.ports, 0), outBelt);
+      draft.buildings.connect(inBelt, mustAt(p0.ports, 1));
+      draft.buildings.connect(mustAt(p0.ports, 0), outBelt);
     });
 
-    const bottomPiler = factory.getBuilding(mustAt(pilerIds, 0)) as AutomaticPiler;
-    const topPiler = factory.getBuilding(mustAt(pilerIds, 9)) as AutomaticPiler;
+    const bottomPiler = factory.buildings.get(mustAt(pilerIds, 0)) as AutomaticPiler;
+    const topPiler = factory.buildings.get(mustAt(pilerIds, 9)) as AutomaticPiler;
     expect(bottomPiler.kind).toBe(BuildingKind.AutomaticPiler);
     expect(bottomPiler.ports).toHaveLength(2);
     expect(bottomPiler.ports[1]?.inputBelt).toBeDefined();
@@ -138,21 +141,21 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     // Floating unstacked AutomaticPiler reports NEED_GROUND
     const floating = createFactory();
     editFactory(floating, (draft) => {
-      draft.add({ itemId: ItemId.AutomaticPiler, position: { x: 0, y: 0, z: 2 } });
+      draft.buildings.add({ itemId: ItemId.AutomaticPiler, position: { x: 0, y: 0, z: 2 } });
     });
     expect(diagnoseFactory(floating).map((d) => d.code)).toContain(DiagnosticCode.NEED_GROUND);
 
     // Round-trip through snapshot codec and blueprint projection
     const decoded = decodeFactory(encodeFactory(factory));
-    expect(decoded.buildings).toHaveLength(factory.buildings.length);
-    expect((decoded.getBuilding(mustAt(pilerIds, 9)) as AutomaticPiler).stackBottom?.id).toBe(
+    expect(decoded.buildings.size).toBe(factory.buildings.size);
+    expect((decoded.buildings.get(mustAt(pilerIds, 9)) as AutomaticPiler).stackBottom?.id).toBe(
       pilerIds[8],
     );
 
     const bp = factoryToBlueprint(factory);
     const reimported = blueprintToFactory(bp);
-    expect(reimported.buildings).toHaveLength(factory.buildings.length);
-    const rePilers = reimported.buildings.filter(
+    expect(reimported.buildings.size).toBe(factory.buildings.size);
+    const rePilers = [...reimported.buildings].filter(
       (b): b is AutomaticPiler => b.kind === BuildingKind.AutomaticPiler,
     );
     expect(rePilers).toHaveLength(10);
@@ -169,23 +172,26 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     let towerId = 0;
 
     editFactory(factory, (draft) => {
-      towerId = draft.add({ itemId: ItemId.TeslaTower, position: { x: 6, y: 0, z: 0 } }).id;
+      towerId = draft.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 6, y: 0, z: 0 },
+      }).id;
 
       // Stack 8 DepotMkI layers + 1 LogisticsDistributor cap on top (valid 8-depot stack + cap)
       let prevDepot: DepotMkI | undefined;
       for (let i = 0; i < 8; i += 1) {
-        const d = draft.add({
+        const d = draft.buildings.add({
           itemId: ItemId.DepotMkI,
           position: { x: 0, y: 0, z: Math.fround(i * DEPOT1_LAYER_STEP) },
           yaw: 90,
         });
         if (prevDepot !== undefined) {
-          draft.stack(d, prevDepot);
+          draft.buildings.stack(d, prevDepot);
         }
         prevDepot = d;
       }
       depot1TopId = mustDefined(prevDepot, "top depot1").id;
-      const dist1 = draft.add({
+      const dist1 = draft.buildings.add({
         itemId: ItemId.LogisticsDistributor,
         position: {
           x: 0,
@@ -194,33 +200,33 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
         },
         yaw: 90,
       });
-      draft.stack(dist1, mustDefined(prevDepot, "top depot1"));
+      draft.buildings.stack(dist1, mustDefined(prevDepot, "top depot1"));
       dist1Id = dist1.id;
 
       // Single DepotMkII + LogisticsDistributor cap
-      const depot2 = draft.add({
+      const depot2 = draft.buildings.add({
         itemId: ItemId.DepotMkII,
         position: { x: 10, y: 0, z: 0 },
         yaw: 0,
       });
       depot2Id = depot2.id;
-      const dist2 = draft.add({
+      const dist2 = draft.buildings.add({
         itemId: ItemId.LogisticsDistributor,
         position: { x: 10, y: 0, z: DEPOT2_DIST_OFFSET },
         yaw: 0,
       });
-      draft.stack(dist2, depot2);
+      draft.buildings.stack(dist2, depot2);
       dist2Id = dist2.id;
     });
 
     // Defaults & stacking topology
-    const readDist1 = () => factory.getBuilding(dist1Id) as LogisticsDistributor;
-    const readDist2 = () => factory.getBuilding(dist2Id) as LogisticsDistributor;
+    const readDist1 = () => factory.buildings.get(dist1Id) as LogisticsDistributor;
+    const readDist2 = () => factory.buildings.get(dist2Id) as LogisticsDistributor;
     expect(readDist1().kind).toBe(BuildingKind.LogisticsDistributor);
     expect(readDist1().stackBottom?.id).toBe(depot1TopId);
     expect(readDist1().stackTop).toBeUndefined();
-    expect((factory.getBuilding(depot1TopId) as DepotMkI).stackTop?.id).toBe(dist1Id);
-    expect((factory.getBuilding(depot2Id) as DepotMkII).stackTop?.id).toBe(dist2Id);
+    expect((factory.buildings.get(depot1TopId) as DepotMkI).stackTop?.id).toBe(dist1Id);
+    expect((factory.buildings.get(depot2Id) as DepotMkII).stackTop?.id).toBe(dist2Id);
     expect(readDist1().filterId).toBeUndefined();
     expect(readDist1().playerMode).toBe(PlayerDeliveryMode.Both);
     expect(readDist1().distributorMode).toBe(DistributorDeliveryMode.Disabled);
@@ -236,7 +242,7 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
 
     // Mutate settings and verify interaction rules
     editFactory(factory, (draft) => {
-      const d1 = mustDefined(draft.getBuilding(dist1Id), "dist1");
+      const d1 = mustDefined(draft.buildings.get(dist1Id), "dist1");
       if (d1.kind !== BuildingKind.LogisticsDistributor) expect.unreachable();
       d1.filterId = ItemId.IronIngot;
       d1.playerMode = PlayerDeliveryMode.Recycle;
@@ -246,7 +252,7 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
       d1.botAutoReplenish = true;
       d1.maxChargePower = 6.3;
 
-      const d2 = mustDefined(draft.getBuilding(dist2Id), "dist2");
+      const d2 = mustDefined(draft.buildings.get(dist2Id), "dist2");
       if (d2.kind !== BuildingKind.LogisticsDistributor) expect.unreachable();
       d2.playerMode = PlayerDeliveryMode.Recycle;
       d2.recycleAll = true; // filterId stays undefined (exports as -1)
@@ -265,7 +271,7 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
 
     // Changing distributorMode or playerMode clears recycleAll
     editFactory(factory, (draft) => {
-      const d1 = mustDefined(draft.getBuilding(dist1Id), "dist1");
+      const d1 = mustDefined(draft.buildings.get(dist1Id), "dist1");
       if (d1.kind !== BuildingKind.LogisticsDistributor) expect.unreachable();
       d1.distributorMode = DistributorDeliveryMode.Demand;
       expect(d1.recycleAll).toBe(false);
@@ -277,7 +283,7 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     // Validation & atomic rollback
     expectFactoryError(() => {
       editFactory(factory, (draft) => {
-        const d1 = mustDefined(draft.getBuilding(dist1Id), "dist1");
+        const d1 = mustDefined(draft.buildings.get(dist1Id), "dist1");
         if (d1.kind !== BuildingKind.LogisticsDistributor) expect.unreachable();
         d1.maxChargePower = 3.0;
         d1.recycleAll = true; // playerMode is Supply, not Recycle
@@ -287,7 +293,7 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
 
     expectFactoryError(() => {
       editFactory(factory, (draft) => {
-        const d1 = mustDefined(draft.getBuilding(dist1Id), "dist1");
+        const d1 = mustDefined(draft.buildings.get(dist1Id), "dist1");
         if (d1.kind !== BuildingKind.LogisticsDistributor) expect.unreachable();
         d1.maxChargePower = 9.1;
       });
@@ -295,7 +301,7 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
 
     expectFactoryError(() => {
       editFactory(factory, (draft) => {
-        const d1 = mustDefined(draft.getBuilding(dist1Id), "dist1");
+        const d1 = mustDefined(draft.buildings.get(dist1Id), "dist1");
         if (d1.kind !== BuildingKind.LogisticsDistributor) expect.unreachable();
         d1.maxChargePower = 0.89;
       });
@@ -304,12 +310,15 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     // Reject stacking onto incompatible building (e.g. StorageTank) or stacking onto a distributor
     expectFactoryError(() => {
       editFactory(factory, (draft) => {
-        const tank = draft.add({ itemId: ItemId.StorageTank, position: { x: 30, y: 0, z: 0 } });
-        const badDist = draft.add({
+        const tank = draft.buildings.add({
+          itemId: ItemId.StorageTank,
+          position: { x: 30, y: 0, z: 0 },
+        });
+        const badDist = draft.buildings.add({
           itemId: ItemId.LogisticsDistributor,
           position: { x: 30, y: 0, z: 3 },
         });
-        draft.stack(badDist, tank as unknown as DepotMkI);
+        draft.buildings.stack(badDist, tank as unknown as DepotMkI);
       });
     }, FactoryErrorCode.INVALID_ARGUMENT);
 
@@ -323,16 +332,16 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
 
     // Clone & merge preserve distributor settings and stack links
     const cloned = cloneFactory(factory);
-    expect((cloned.getBuilding(dist1Id) as LogisticsDistributor).maxChargePower).toBe(
+    expect((cloned.buildings.get(dist1Id) as LogisticsDistributor).maxChargePower).toBe(
       Math.fround(6.3),
     );
-    expect((cloned.getBuilding(dist2Id) as LogisticsDistributor).stackBottom?.id).toBe(depot2Id);
+    expect((cloned.buildings.get(dist2Id) as LogisticsDistributor).stackBottom?.id).toBe(depot2Id);
 
     const merged = createFactory();
-    const idMap = editFactory(merged, (draft) =>
+    const { buildings: idMap } = editFactory(merged, (draft) =>
       draft.merge(factory, { anchor: { x: 100, y: 0, z: 0 } }),
     );
-    const mergedDist2 = merged.getBuilding(
+    const mergedDist2 = merged.buildings.get(
       mustDefined(idMap.get(dist2Id), "merged dist2").id,
     ) as LogisticsDistributor;
     expect(mergedDist2.recycleAll).toBe(true);
@@ -345,13 +354,17 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     let distRecycleAllNoFilterId = 0;
 
     editFactory(factory, (draft) => {
-      const depotA = draft.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 0, z: 0 }, yaw: 0 });
-      const distA = draft.add({
+      const depotA = draft.buildings.add({
+        itemId: ItemId.DepotMkI,
+        position: { x: 0, y: 0, z: 0 },
+        yaw: 0,
+      });
+      const distA = draft.buildings.add({
         itemId: ItemId.LogisticsDistributor,
         position: { x: 0, y: 0, z: DEPOT1_DIST_OFFSET },
         yaw: 0,
       });
-      draft.stack(distA, depotA);
+      draft.buildings.stack(distA, depotA);
       distA.filterId = ItemId.CopperOre;
       distA.playerMode = PlayerDeliveryMode.Recycle;
       distA.recycleAll = true;
@@ -359,17 +372,17 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
       distA.maxChargePower = 4.5;
       distWithFilterId = distA.id;
 
-      const depotB = draft.add({
+      const depotB = draft.buildings.add({
         itemId: ItemId.DepotMkII,
         position: { x: 10, y: 0, z: 0 },
         yaw: 180,
       });
-      const distB = draft.add({
+      const distB = draft.buildings.add({
         itemId: ItemId.LogisticsDistributor,
         position: { x: 10, y: 0, z: DEPOT2_DIST_OFFSET },
         yaw: 180,
       });
-      draft.stack(distB, depotB);
+      draft.buildings.stack(distB, depotB);
       distB.playerMode = PlayerDeliveryMode.Recycle;
       distB.recycleAll = true;
       distB.maxChargePower = 9;
@@ -378,8 +391,8 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
 
     // 1. Binary snapshot round-trip
     const decoded = decodeFactory(encodeFactory(factory));
-    const decA = decoded.getBuilding(distWithFilterId) as LogisticsDistributor;
-    const decB = decoded.getBuilding(distRecycleAllNoFilterId) as LogisticsDistributor;
+    const decA = decoded.buildings.get(distWithFilterId) as LogisticsDistributor;
+    const decB = decoded.buildings.get(distRecycleAllNoFilterId) as LogisticsDistributor;
     expect(decA.filterId).toBe(ItemId.CopperOre);
     expect(decA.playerMode).toBe(PlayerDeliveryMode.Recycle);
     expect(decA.distributorMode).toBe(DistributorDeliveryMode.Disabled);
@@ -394,7 +407,7 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     // Reject corrupted distributor flags in snapshot (watts below 900_000)
     const distOnly = createFactory();
     editFactory(distOnly, (draft) => {
-      draft.add({ itemId: ItemId.LogisticsDistributor, position: { x: 0, y: 0, z: 0 } });
+      draft.buildings.add({ itemId: ItemId.LogisticsDistributor, position: { x: 0, y: 0, z: 0 } });
     });
     const corrupt = encodeFactory(distOnly).slice();
     const view = new DataView(corrupt.buffer, corrupt.byteOffset, corrupt.byteLength);
@@ -430,8 +443,8 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     expect(recB.parameters[3]).toBe(0);
 
     const reimported = blueprintToFactory(bp);
-    expect(reimported.buildings).toHaveLength(4);
-    const reDists = reimported.buildings.filter(
+    expect(reimported.buildings.size).toBe(4);
+    const reDists = [...reimported.buildings].filter(
       (b): b is LogisticsDistributor => b.kind === BuildingKind.LogisticsDistributor,
     );
     expect(reDists).toHaveLength(2);
@@ -458,7 +471,7 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     // 1. Unmounted LogisticsDistributor reports NEED_DEPOT (and NOT NEED_GROUND)
     const unmounted = createFactory();
     editFactory(unmounted, (draft) => {
-      draft.add({ itemId: ItemId.LogisticsDistributor, position: { x: 0, y: 0, z: 2 } });
+      draft.buildings.add({ itemId: ItemId.LogisticsDistributor, position: { x: 0, y: 0, z: 2 } });
     });
     expect(diagnoseFactory(unmounted).map((d) => d.code)).toEqual([DiagnosticCode.NEED_DEPOT]);
 
@@ -466,12 +479,15 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     const mounted = createFactory();
     let distId = 0;
     editFactory(mounted, (draft) => {
-      const depot = draft.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 0, z: 0 } });
-      const dist = draft.add({
+      const depot = draft.buildings.add({
+        itemId: ItemId.DepotMkI,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      const dist = draft.buildings.add({
         itemId: ItemId.LogisticsDistributor,
         position: { x: 0, y: 0, z: DEPOT1_DIST_OFFSET },
       });
-      draft.stack(dist, depot);
+      draft.buildings.stack(dist, depot);
       distId = dist.id;
     });
     expect(diagnoseFactory(mounted)).toHaveLength(0);
@@ -482,11 +498,11 @@ describe("AutomaticPiler and LogisticsDistributor", () => {
     // 3. diagnoseMerge: pasting an unmounted distributor onto an existing top-layer depot succeeds
     const target = createFactory();
     editFactory(target, (draft) => {
-      draft.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 0, z: 0 }, yaw: 90 });
+      draft.buildings.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 0, z: 0 }, yaw: 90 });
     });
     const distSource = createFactory();
     editFactory(distSource, (draft) => {
-      draft.add({
+      draft.buildings.add({
         itemId: ItemId.LogisticsDistributor,
         position: { x: 0, y: 0, z: DEPOT1_DIST_OFFSET },
         yaw: 90,

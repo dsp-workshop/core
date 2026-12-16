@@ -11,7 +11,7 @@ import type {
   CanTargetLowAirDraft,
 } from "./capabilities.js";
 
-/** Creation options for adding a {@link JammerTower} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link JammerTower} via {@link BuildingDraftCollection.add}. */
 export interface JammerTowerInitOptions extends UprightBuildingInitOptions {
   /** Fixed Jammer Tower item identifier. */
   readonly itemId: typeof ItemId.JammerTower;

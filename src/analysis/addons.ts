@@ -1,3 +1,21 @@
+/**
+ * Spatial attachment resolution for belt-mounted addon buildings (`TrafficMonitor`,
+ * `SprayCoater` cargo & proliferator layers, and belt-fed `AmmoTurret`s).
+ *
+ * Game-rule & caching design:
+ * - Native laser-probe geometry (`probeAddonPose`, `canAttachProbe`, `addonPassesBeltPose`):
+ *   Mirrors DSP's `AddonPass` rules—each addon projects a world-space probe point and lateral
+ *   tube (axis aligned along local `+Z` for monitors/spray cargo or `+X` for spray proliferator
+ *   and ammo turrets), requiring `< 1.0 m^2` distance, `< 0.3 m` lateral offset, and `|dot| > 0.95`
+ *   alignment with the belt's outgoing direction. Ties within `1e-6` distance-squared reject
+ *   attachment deterministically.
+ * - Lazy spatial-hash cache (`ADDON_CACHE_MAP` WeakMap): Buckets belts and addons into `4 m`
+ *   3D cells using 53-bit-safe integer keys (`packAddonCoords`) so repeated queries do O(1)
+ *   3x3x3 cell probes. Invalidates automatically on `store.geometryRevision` changes, or
+ *   mid-transaction whenever `activeEdit.undoOps.length` advances.
+ * - View-scoped resolution: Every public resolver respects `viewBinding.includesSlot` so
+ *   filtered `FactoryView` subsets never leak attachments to out-of-view buildings.
+ */
 import type {
   AmmoTurret,
   ConveyorBelt,
@@ -418,7 +436,8 @@ function findNearestBeltSlot(
         const bucket = beltCells.get(packAddonCoords(cx + dx, cy + dy, cz + dz));
         if (bucket === undefined) continue;
         for (let i = 0; i < bucket.length; i += 1) {
-          const beltSlot = bucket[i]!;
+          const beltSlot = bucket[i];
+          if (beltSlot === undefined) continue;
           if (includesSlot !== undefined && !includesSlot(beltSlot)) {
             continue;
           }
@@ -477,7 +496,8 @@ function findAddonsForBelt(
         const bucket = addonCells.get(packAddonCoords(cx + dx, cy + dy, cz + dz));
         if (bucket === undefined) continue;
         for (let i = 0; i < bucket.length; i += 1) {
-          const addonSlot = bucket[i]!;
+          const addonSlot = bucket[i];
+          if (addonSlot === undefined) continue;
           if (includesSlot !== undefined && !includesSlot(addonSlot)) {
             continue;
           }
@@ -495,8 +515,9 @@ function findAddonsForBelt(
     // Deduplicate if two probes shared a cell (SprayCoater has separate role cells, so safe)
     let write = 1;
     for (let read = 1; read < matchedSlots.length; read += 1) {
-      if (matchedSlots[read] !== matchedSlots[write - 1]) {
-        matchedSlots[write++] = matchedSlots[read]!;
+      const slot = matchedSlots[read];
+      if (slot !== undefined && slot !== matchedSlots[write - 1]) {
+        matchedSlots[write++] = slot;
       }
     }
     matchedSlots.length = write;

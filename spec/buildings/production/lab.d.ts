@@ -10,7 +10,7 @@ import type {
 import type { CanConsumePower } from "../power/capabilities.js";
 import type { CanProduce, CanProduceDraft } from "./capabilities.js";
 
-/** Creation options for adding a {@link Lab} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link Lab} via {@link BuildingDraftCollection.add}. */
 export interface LabInitOptions extends UprightBuildingInitOptions {
   /** Lab tier item identifier. */
   readonly itemId: LabItemId;

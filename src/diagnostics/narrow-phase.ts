@@ -1,3 +1,22 @@
+/**
+ * Narrow-phase collision primitives and geometric alignment checks matching Unity PhysX and
+ * DSP's `BuildTool_BlueprintPaste` placement rules.
+ *
+ * Key geometric fidelity details:
+ * - Closed-set SAT & Sphere-vs-OBB (`obbIntersectsObb`, `sphereIntersectsObb`): Uses strict
+ *   `|t| > ra + rb` separation (touching faces/edges count as overlapping, matching PhysX
+ *   `OverlapBox` / `OverlapSphere`), plus zero-allocation `deltaCx` / `deltaSx` parameters
+ *   to model East-West planetary latitude compression without re-building cached OBBs.
+ * - Dynamic sorter OBBs (`buildBuildingObbs`): Stretches each sorter's collider along its
+ *   endpoint span (`span * 0.5 - 0.5`), extends each non-slot end by `0.35 m`, and orients
+ *   the frame with a Unity-compatible `LookRotation(forward, avgUp)` preserving roll.
+ * - Port approach corridors (`ownsBeltPortApproachPose`, `matchBeltToFacilityPort`): Distinguishes
+ *   legitimate belt-port entry/exit and exterior 90-degree elbows (`along > 0.35 m`) from
+ *   illegal side penetrations (`PORT_CONFLICT`) or double occupancy (`PORT_OCCUPIED`).
+ * - Sorter geometry constraints (`checkSorterGeometry`): Enforces DSP's four endpoint-pair
+ *   regimes (belt-belt, belt-slot, free-end, slot-slot) for minimum/maximum physical distance,
+ *   grid span, vertical level delta, and endpoint skew.
+ */
 import {
   BUILDING_SPECS,
   type BuildingItemId,
@@ -620,21 +639,28 @@ export function getPortPosesWorld(
   return out;
 }
 
-/** Returns world-grid sorter slot poses for a facility. */
+/** Returns world-grid sorter slot poses and Core-XY outward normals for a facility. */
 export function getSlotPosesWorld(
   itemId: number,
   pos: Vector3,
   yaw: number,
-): readonly { readonly index: number; readonly gridPos: Vector3 }[] {
+): readonly {
+  readonly index: number;
+  readonly gridPos: Vector3;
+  readonly outwardNormal: Vector3;
+}[] {
   const slotSpecs = BUILDING_SPECS[itemId as BuildingItemId].slotPoses;
   if (slotSpecs.length === 0) return [];
   const rot = yawQuaternion(yaw);
   const out = [];
   for (let i = 0; i < slotSpecs.length; i += 1) {
     const s = slotSpecs[i]!;
+    const fwd = transformVec3ByQuat({ x: 0, y: 0, z: 1 }, quatMultiply(rot, s.rotation));
+    const nLen = Math.hypot(fwd.x, fwd.z) || 1;
     out.push({
       index: i,
       gridPos: vec3Add(pos, toGrid(transformVec3ByQuat(s.position, rot))),
+      outwardNormal: { x: fwd.x / nLen, y: fwd.z / nLen, z: 0 },
     });
   }
   return out;

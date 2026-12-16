@@ -1,3 +1,20 @@
+/**
+ * Native DSP spherical blueprint belt-deduplication (`BELT_OVERLAP`) detector.
+ *
+ * Why this exists:
+ * - When DSP pastes a blueprint onto a spherical planet, `BuildTool_BlueprintPaste` buckets
+ *   same-tier belt nodes into `0.2 m` (`BUCKET_WIDTH`) world-space deduplication cells and
+ *   tests weighted neighbor centroids (`0.7 * p + 0.15 * (prev + next)`) against a `0.5 m`
+ *   representative radius. If two distinct belts fall into the same bucket at any valid
+ *   latitude pose, DSP silently merges/corrupts them.
+ * - Analytical latitude-range minimization (`minimumSquared`): Instead of sampling latitudes
+ *   numerically, projects each belt as `(cos(lat), sin(lat))` basis vectors and solves the
+ *   exact closed-form minimum of the squared Euclidean distance over every latitude band's
+ *   `[low, high]` interval.
+ * - Spatial hashing performance: Packs `(tier, floor(2*x), floor(2*y))` into a single safe
+ *   JavaScript integer (`packBeltBucketKey`) to eliminate string allocations in the hot
+ *   3x3 neighborhood probe, falling back to string keys only outside `[-1M, +1M)`.
+ */
 import { resolveMainInputSlot } from "../analysis/belt-inputs.js";
 import { KIND_CODE } from "../engine/factory-store.js";
 import { type ResolvedMergeTransform, transformGridPoint } from "../engine/merge.js";
@@ -349,6 +366,36 @@ function getPosesForMaxLatitude(area: BlueprintArea, maxLatitude: number): Paste
  * When `maxLatitude` is provided, restricts evaluation to upright (`turn = 0`) bands up to
  * `maxLatitude` (falling back to the tightest compression in range when overflowing).
  */
+const BELT_BUCKET_BIAS = 0x100000;
+const BELT_BUCKET_STRIDE = 0x200000;
+const BELT_BUCKET_MIN = -BELT_BUCKET_BIAS;
+const BELT_BUCKET_MAX = BELT_BUCKET_BIAS - 1;
+
+type BeltBucketKey = number | string;
+
+/**
+ * Packs `(beltTier, cx, cy)` into a single 53-bit-safe integer key (`tier * 2^42 + cx' * 2^21 + cy'`)
+ * for zero-allocation `Map` lookups during belt-overlap candidate bucketing, falling back to a
+ * string key only for extreme out-of-range coordinates.
+ */
+function packBeltBucketKey(itemId: number, cx: number, cy: number): BeltBucketKey {
+  const tier = itemId - 2001;
+  if (
+    tier >= 0 &&
+    tier <= 3 &&
+    cx >= BELT_BUCKET_MIN &&
+    cx <= BELT_BUCKET_MAX &&
+    cy >= BELT_BUCKET_MIN &&
+    cy <= BELT_BUCKET_MAX
+  ) {
+    return (
+      (tier * BELT_BUCKET_STRIDE + (cx + BELT_BUCKET_BIAS)) * BELT_BUCKET_STRIDE +
+      (cy + BELT_BUCKET_BIAS)
+    );
+  }
+  return `${itemId}:${cx}:${cy}`;
+}
+
 export function findBeltOverlapPairs(
   records: readonly BeltRecord[],
   skipTargetTarget: boolean,
@@ -359,7 +406,7 @@ export function findBeltOverlapPairs(
   const area = measureArea(records);
   const shiftedPositions: Point[] = new Array(records.length);
   const byKey = new Map<string, number>();
-  const buckets = new Map<string, number[]>();
+  const buckets = new Map<BeltBucketKey, number[]>();
   const incoming = new Int32Array(records.length).fill(-1);
   let beltCount = 0;
 
@@ -388,7 +435,7 @@ export function findBeltOverlapPairs(
 
     if (isBelt(r.itemId)) {
       beltCount += 1;
-      const key = `${r.itemId}:${Math.floor(2 * sp[0])}:${Math.floor(2 * sp[1])}`;
+      const key = packBeltBucketKey(r.itemId, Math.floor(2 * sp[0]), Math.floor(2 * sp[1]));
       let list = buckets.get(key);
       if (list === undefined) {
         list = [i];
@@ -513,7 +560,7 @@ export function findBeltOverlapPairs(
     const cy = Math.floor(2 * sp[1]);
     for (let dx = -1; dx <= 1; dx += 1) {
       for (let dy = -1; dy <= 1; dy += 1) {
-        const list = buckets.get(`${current.itemId}:${cx + dx}:${cy + dy}`);
+        const list = buckets.get(packBeltBucketKey(current.itemId, cx + dx, cy + dy));
         if (list === undefined) continue;
         for (let k = 0; k < list.length; k += 1) {
           const otherIndex = list[k]!;

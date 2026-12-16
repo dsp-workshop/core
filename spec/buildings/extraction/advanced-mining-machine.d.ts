@@ -9,7 +9,7 @@ import type {
 import type { StationStore, StationStoreDraft, TransportMode } from "../logistics/capabilities.js";
 import type { CanConsumePower } from "../power/capabilities.js";
 
-/** Creation options for adding an {@link AdvancedMiningMachine} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link AdvancedMiningMachine} via {@link BuildingDraftCollection.add}. */
 export interface AdvancedMiningMachineInitOptions extends UprightBuildingInitOptions {
   /** Fixed advanced mining machine item identifier. */
   readonly itemId: typeof ItemId.AdvancedMiningMachine;

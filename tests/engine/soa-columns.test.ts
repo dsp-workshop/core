@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveMainInputSlot } from "../../src/analysis/belt-inputs.js";
 import { BUILDING_SPECS, type BuildingItemId, ItemId, RecipeId } from "../../src/catalog.js";
-import { createFactoryColumns } from "../../src/engine/columns-view.js";
+import { createBuildingColumns } from "../../src/engine/columns-view.js";
 import { FactoryError, FactoryErrorCode } from "../../src/engine/error.js";
 import {
   addBuildingDirect,
@@ -92,10 +92,10 @@ describe("FactoryError and math utilities", () => {
   });
 });
 
-describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
+describe("SoA FactoryStore and zero-copy BuildingColumns", () => {
   it("supports all 60 building item IDs across 48 kinds with Math.fround alignment", () => {
     const store = createFactoryStore();
-    const columns = createFactoryColumns(store);
+    const columns = createBuildingColumns(store);
     const allIds = Object.keys(BUILDING_SPECS).map(Number) as BuildingItemId[];
     expect(allIds).toHaveLength(60);
 
@@ -216,7 +216,7 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
 
   it("grows capacity seamlessly beyond initial capacity while preserving zero-copy views", () => {
     const store = createFactoryStore();
-    const columns = createFactoryColumns(store);
+    const columns = createBuildingColumns(store);
     const total = 150;
     for (let i = 0; i < total; i += 1) {
       addBuildingDirect(store, {
@@ -235,7 +235,7 @@ describe("SoA FactoryStore and zero-copy FactoryColumns", () => {
 
   it("maintains dense contiguous slots on swap-remove and updates all adjacent slot refs", () => {
     const store = createFactoryStore();
-    const columns = createFactoryColumns(store);
+    const columns = createBuildingColumns(store);
 
     const a = addBuildingDirect(store, {
       itemId: ItemId.ConveyorBeltMkI,

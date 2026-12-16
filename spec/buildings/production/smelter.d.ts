@@ -9,7 +9,7 @@ import type {
 import type { CanConsumePower } from "../power/capabilities.js";
 import type { CanProduce, CanProduceDraft } from "./capabilities.js";
 
-/** Creation options for adding a {@link Smelter} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link Smelter} via {@link BuildingDraftCollection.add}. */
 export interface SmelterInitOptions extends UprightBuildingInitOptions {
   /** Smelter tier item identifier. */
   readonly itemId: SmelterItemId;

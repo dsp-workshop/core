@@ -2,7 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "../building.js";
 import type { CanSupplyPower } from "./capabilities.js";
 
-/** Creation options for adding a {@link TeslaTower} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link TeslaTower} via {@link BuildingDraftCollection.add}. */
 export interface TeslaTowerInitOptions extends UprightBuildingInitOptions {
   /** Fixed Tesla tower item identifier. */
   readonly itemId: typeof ItemId.TeslaTower;

@@ -1,3 +1,24 @@
+/**
+ * Uncompressed v1 binary snapshot codec (`"DSPW"` wire format) for `FactoryStore`.
+ *
+ * Wire framing (all multi-byte fields little-endian):
+ * 1. Fixed 60-byte header: magic `"DSPW"`, format version (`1`), header flags (`FLAG_HAS_HOLO_BEACONS`),
+ *    dense building `count`, `nextId`, and exact entry counts for edges and each sparse pool.
+ * 2. Dense SoA columns block (`59 bytes * count`): Written/read as raw contiguous typed-array
+ *    slices on little-endian hosts (`writeTypedColumn` / `readTypedColumn`, falling back to
+ *    per-element `DataView` loops on big-endian hosts) for maximum bulk throughput.
+ * 3. Fixed- and variable-length sparse blocks in canonical order: explicit edges, belt signals,
+ *    sorters, splitters, labs, traffic monitors, spray coaters, depots (with optional 4-byte
+ *    `combatDroneMask` for `BattlefieldAnalysisBase`), storage tanks, logistics stations, and
+ *    the optional UTF-8 `HoloBeacon` block gated by `FLAG_HAS_HOLO_BEACONS`.
+ * 4. Trailing 4-byte IEEE 802.3 CRC32 checksum over bytes `[0 .. length - 4)`.
+ *
+ * Security & strict validation on decode:
+ * - Verifies magic, version, flags, CRC32, minimum header-implied byte length, finite `float32`
+ *   positions/quaternions, unique in-range `buildingId`s, valid item/recipe/filter/icon/tone
+ *   catalog IDs, stack pair compatibility, and zero trailing garbage—throwing `INVALID_BYTES`
+ *   on any malformed input.
+ */
 import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {

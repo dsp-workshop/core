@@ -15,7 +15,7 @@ import type {
   CanStationStoreDraft,
 } from "./capabilities.js";
 
-/** Creation options for adding an {@link InterstellarLogisticsStation} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link InterstellarLogisticsStation} via {@link BuildingDraftCollection.add}. */
 export interface InterstellarLogisticsStationInitOptions extends UprightBuildingInitOptions {
   /** Fixed interstellar logistics station item identifier. */
   readonly itemId: typeof ItemId.InterstellarLogisticsStation;

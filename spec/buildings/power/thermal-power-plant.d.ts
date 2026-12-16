@@ -7,7 +7,7 @@ import type {
 } from "../building.js";
 import type { CanSupplyPower } from "./capabilities.js";
 
-/** Creation options for adding a {@link ThermalPowerPlant} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link ThermalPowerPlant} via {@link BuildingDraftCollection.add}. */
 export interface ThermalPowerPlantInitOptions extends UprightBuildingInitOptions {
   /** Fixed thermal power plant item identifier. */
   readonly itemId: typeof ItemId.ThermalPowerPlant;

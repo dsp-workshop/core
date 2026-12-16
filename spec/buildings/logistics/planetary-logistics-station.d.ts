@@ -13,7 +13,7 @@ import type {
   CanStationStoreDraft,
 } from "./capabilities.js";
 
-/** Creation options for adding a {@link PlanetaryLogisticsStation} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link PlanetaryLogisticsStation} via {@link BuildingDraftCollection.add}. */
 export interface PlanetaryLogisticsStationInitOptions extends UprightBuildingInitOptions {
   /** Fixed planetary logistics station item identifier. */
   readonly itemId: typeof ItemId.PlanetaryLogisticsStation;

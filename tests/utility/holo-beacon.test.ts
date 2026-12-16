@@ -35,7 +35,7 @@ function expectFactoryError(fn: () => unknown, code: FactoryErrorCode): void {
 }
 
 function getHoloBeacon(factory: ReturnType<typeof createFactory>, id: number): HoloBeacon {
-  const b = factory.getBuilding(id);
+  const b = factory.buildings.get(id);
   expect(b?.kind).toBe(BuildingKind.HoloBeacon);
   if (b === undefined || b.kind !== BuildingKind.HoloBeacon) {
     throw new Error("Expected HoloBeacon");
@@ -49,7 +49,7 @@ describe("HoloBeacon (2401)", () => {
     let beaconId = 0;
 
     editFactory(factory, (d) => {
-      const b = d.add({
+      const b = d.buildings.add({
         itemId: ItemId.HoloBeacon,
         position: { x: 2, y: 3, z: 0 },
         yaw: 90,
@@ -190,11 +190,11 @@ describe("HoloBeacon (2401)", () => {
     let beaconId = 0;
 
     editFactory(factory, (d) => {
-      const tower = d.add({
+      const tower = d.buildings.add({
         itemId: ItemId.TeslaTower,
         position: { x: 0, y: 0, z: 0 },
       });
-      const beacon = d.add({
+      const beacon = d.buildings.add({
         itemId: ItemId.HoloBeacon,
         position: { x: 3, y: 0, z: 0 },
       });
@@ -213,9 +213,12 @@ describe("HoloBeacon (2401)", () => {
     let b2Id = 0;
     let elevatedId = 0;
     editFactory(badFactory, (d) => {
-      b1Id = d.add({ itemId: ItemId.HoloBeacon, position: { x: 0, y: 0, z: 0 } }).id;
-      b2Id = d.add({ itemId: ItemId.HoloBeacon, position: { x: 0.2, y: 0, z: 0 } }).id;
-      elevatedId = d.add({ itemId: ItemId.HoloBeacon, position: { x: 10, y: 0, z: 2 } }).id;
+      b1Id = d.buildings.add({ itemId: ItemId.HoloBeacon, position: { x: 0, y: 0, z: 0 } }).id;
+      b2Id = d.buildings.add({ itemId: ItemId.HoloBeacon, position: { x: 0.2, y: 0, z: 0 } }).id;
+      elevatedId = d.buildings.add({
+        itemId: ItemId.HoloBeacon,
+        position: { x: 10, y: 0, z: 2 },
+      }).id;
     });
     const diags = diagnoseFactory(badFactory);
     expect(diags).toContainEqual({
@@ -235,7 +238,7 @@ describe("HoloBeacon (2401)", () => {
     let extraId = 0;
     editFactory(capFactory, (d) => {
       for (let i = 0; i < 257; i += 1) {
-        const b = d.add({
+        const b = d.buildings.add({
           itemId: ItemId.HoloBeacon,
           position: { x: (i % 32) * 2, y: Math.floor(i / 32) * 2, z: 0 },
         });
@@ -252,7 +255,7 @@ describe("HoloBeacon (2401)", () => {
     const target = createFactory();
     editFactory(target, (d) => {
       for (let i = 0; i < 255; i += 1) {
-        d.add({
+        d.buildings.add({
           itemId: ItemId.HoloBeacon,
           position: { x: (i % 32) * 2, y: Math.floor(i / 32) * 2, z: 0 },
         });
@@ -261,8 +264,8 @@ describe("HoloBeacon (2401)", () => {
     const source = createFactory();
     let s2Id = 0;
     editFactory(source, (d) => {
-      d.add({ itemId: ItemId.HoloBeacon, position: { x: 0, y: 0, z: 0 } });
-      s2Id = d.add({ itemId: ItemId.HoloBeacon, position: { x: 2, y: 0, z: 0 } }).id;
+      d.buildings.add({ itemId: ItemId.HoloBeacon, position: { x: 0, y: 0, z: 0 } });
+      s2Id = d.buildings.add({ itemId: ItemId.HoloBeacon, position: { x: 2, y: 0, z: 0 } }).id;
     });
     const mergeDiags = diagnoseMerge(target, source, { anchor: { x: 0, y: 40, z: 0 } });
     expect(mergeDiags).toEqual([
@@ -280,7 +283,7 @@ describe("HoloBeacon (2401)", () => {
     const rawComment = "[-] Check \\iron-ingot; line 1\n[+] Line 2 \\\\ literal backslash";
 
     editFactory(factory, (d) => {
-      const b = d.add({
+      const b = d.buildings.add({
         itemId: ItemId.HoloBeacon,
         position: { x: 4, y: 5, z: 0 },
         yaw: 180,
@@ -311,7 +314,7 @@ describe("HoloBeacon (2401)", () => {
     const decoded = decodeBlueprint(encoded);
     const restored = blueprintToFactory(decoded);
     const b1 = getHoloBeacon(factory, beaconId);
-    const b2 = getHoloBeacon(restored, restored.buildings[0]?.id ?? -1);
+    const b2 = getHoloBeacon(restored, [...restored.buildings][0]?.id ?? -1);
 
     expect(b2.color).toBe(b1.color);
     expect(b2.height).toBe(b1.height);
@@ -334,7 +337,7 @@ describe("HoloBeacon (2401)", () => {
     let id1 = 0;
 
     editFactory(factory, (d) => {
-      const b = d.add({ itemId: ItemId.HoloBeacon, position: { x: 1, y: 2, z: 0 } });
+      const b = d.buildings.add({ itemId: ItemId.HoloBeacon, position: { x: 1, y: 2, z: 0 } });
       id1 = b.id;
       b.name = "First";
       b.tags = ["a", "b"];
@@ -343,7 +346,7 @@ describe("HoloBeacon (2401)", () => {
     });
 
     editFactory(factory, (d) => {
-      const b = d.getBuilding(id1);
+      const b = d.buildings.get(id1);
       if (b?.kind === BuildingKind.HoloBeacon) {
         b.color = 200;
         b.height = 30;
@@ -399,7 +402,7 @@ describe("HoloBeacon (2401)", () => {
     const merged = createFactory();
     let mergedId = 0;
     editFactory(merged, (d) => {
-      const map = d.merge(factory, { anchor: { x: 10, y: 0, z: 0 } });
+      const { buildings: map } = d.merge(factory, { anchor: { x: 10, y: 0, z: 0 } });
       mergedId = map.get(id1)?.id ?? -1;
     });
     const mb = getHoloBeacon(merged, mergedId);
@@ -410,7 +413,7 @@ describe("HoloBeacon (2401)", () => {
     // Rollback on error restores all text & color fields
     expect(() =>
       editFactory(factory, (d) => {
-        const b = d.getBuilding(id1);
+        const b = d.buildings.get(id1);
         if (b?.kind === BuildingKind.HoloBeacon) {
           b.name = "ShouldRollback";
           b.tags = ["rolled"];
@@ -442,9 +445,9 @@ describe("HoloBeacon (2401)", () => {
 
     // Remove and undo removal restores HoloBeacon settings cleanly
     editFactory(factory, (d) => {
-      expect(d.remove(id1)).toBe(true);
+      expect(d.buildings.remove(id1)).toBe(true);
     });
-    expect(factory.buildings).toHaveLength(0);
+    expect(factory.buildings.size).toBe(0);
     expect(history.undo()).toBe(true);
     expect(getHoloBeacon(factory, id1).commentColors).toEqual(sb.commentColors);
   });

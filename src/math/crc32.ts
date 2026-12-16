@@ -1,3 +1,10 @@
+/**
+ * Slice-by-8 IEEE 802.3 CRC32 (reflected polynomial `0xedb88320`) used to integrity-check
+ * uncompressed v1 `"DSPW"` binary factory snapshots.
+ *
+ * Precomputes eight 256-entry `Uint32Array` lookup tables (`T0..T7`) at module initialization
+ * so bulk snapshot hashing processes 8 bytes per loop iteration with zero allocations.
+ */
 const CRC32_TABLES: readonly Uint32Array[] = (() => {
   const tables: Uint32Array[] = [];
   for (let t = 0; t < 8; t += 1) {

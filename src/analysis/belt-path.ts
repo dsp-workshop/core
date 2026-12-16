@@ -1,3 +1,18 @@
+/**
+ * Native DSP conveyor belt centerline Bezier solver and discrete cargo-step sampler.
+ *
+ * Design intent:
+ * - Matches DSP's `CargoPath` geometry in `float32`: builds a primary cubic Bezier arc
+ *   (`createBaseArc`) spanning midpoints to the main input and output belts, plus a secondary
+ *   T-junction extension arc (`createExtensionArc`) whenever a belt merges into the side of a
+ *   downstream belt whose own main input is a different belt (`hasExtension`).
+ * - Lazy step materialization: `ConveyorBeltPath.steps` computes per-tick `Pose` frames
+ *   (tangent frame + interpolated roll around `+Z`) on first access and caches the frozen array,
+ *   so callers inspecting only `curves` or `stepCount` pay zero per-step quaternion cost.
+ * - Dual-layer caching (`VIEW_BELT_PATH_CACHE` WeakMap): Fast-hits on `store.stateVersion`
+ *   when idle, and falls back to exact structural `BeltShape` comparison (`shapesEqual`) after
+ *   unrelated edits elsewhere in the factory so unchanged belt segments keep their cached path.
+ */
 import type { ConveyorBelt, ConveyorBeltPath } from "../contracts.js";
 import { BuildingKind, type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
 import type { FactoryViewBinding } from "../engine/view.js";

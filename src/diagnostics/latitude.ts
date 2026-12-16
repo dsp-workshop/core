@@ -1,6 +1,16 @@
 /**
  * Planetary latitude-zone grid geometry and East-West compression model matching native DSP
  * spherical planet bands (`PlanetGrid.cs` / `BuildTool_BlueprintPaste.cs`).
+ *
+ * Design intent:
+ * - Models all 11 spherical planet longitude bands (1000 grids at the equator down to 40 near
+ *   the poles) and exposes 15 discrete target-latitude ticks (`0 deg` uncompressed through
+ *   `88.2 deg`) shared between `diagnoseFactory` / `diagnoseMerge` and editor UI sliders.
+ * - Dynamic worst-case compression (`createLatitudeEvaluationContext`): Rather than applying a
+ *   single pessimistic global scale factor, computes per-row `scaleXAtY(y)` by pushing the
+ *   blueprint's North-South span against both edges of every band up to `maxLatitudeDeg`,
+ *   flagging overflow buildings outside the centered safe strip (`OUT_OF_LATITUDE_BOUNDS`)
+ *   and falling back to `rangeMinScaleX` for overflowed rows.
  */
 
 /** Angular latitude increment per meridional grid row in radians (`0.36 deg`). */

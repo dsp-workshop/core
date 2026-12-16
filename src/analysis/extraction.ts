@@ -1,3 +1,14 @@
+/**
+ * Resource-extraction footprint geometry resolvers for `MiningMachine`, `AdvancedMiningMachine`,
+ * and `WaterPump` in factory grid coordinates.
+ *
+ * Game-rule fidelity:
+ * - `MiningMachine`: circular sector centered `1.2 m` behind the origin (`local -Z`, rotated
+ *   by `yaw`, facing `yaw + 180 deg`) with `7.75 m` radius and `acos(0.73)` (~43.1 deg) half-angle.
+ * - `AdvancedMiningMachine`: oriented rectangle centered `10 m` behind origin with `7.75 m`
+ *   half-length and `6.25 m` half-width.
+ * - `WaterPump`: transforms the four prefab `waterPoints` from `BUILDING_SPECS` into world grid.
+ */
 import { BUILDING_SPECS, ItemId } from "../catalog.js";
 import type { FactoryStore } from "../engine/factory-store.js";
 import {

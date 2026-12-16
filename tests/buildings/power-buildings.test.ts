@@ -161,22 +161,32 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
     let geoId = 0;
 
     editFactory(factory, (d) => {
-      const wind = d.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
-      const thermal = d.add({ itemId: ItemId.ThermalPowerPlant, position: { x: 10, y: 0, z: 0 } });
-      const solar = d.add({ itemId: ItemId.SolarPanel, position: { x: 20, y: 0, z: 0 } });
-      const acc = d.add({ itemId: ItemId.Accumulator, position: { x: 30, y: 0, z: 0 } });
-      const ray = d.add({ itemId: ItemId.RayReceiver, position: { x: 40, y: 0, z: 0 }, yaw: 90 });
-      const exchanger = d.add({
+      const wind = d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
+      const thermal = d.buildings.add({
+        itemId: ItemId.ThermalPowerPlant,
+        position: { x: 10, y: 0, z: 0 },
+      });
+      const solar = d.buildings.add({ itemId: ItemId.SolarPanel, position: { x: 20, y: 0, z: 0 } });
+      const acc = d.buildings.add({ itemId: ItemId.Accumulator, position: { x: 30, y: 0, z: 0 } });
+      const ray = d.buildings.add({
+        itemId: ItemId.RayReceiver,
+        position: { x: 40, y: 0, z: 0 },
+        yaw: 90,
+      });
+      const exchanger = d.buildings.add({
         itemId: ItemId.EnergyExchanger,
         position: { x: 55, y: 0, z: 0 },
         yaw: 0,
       });
-      const star = d.add({ itemId: ItemId.ArtificialStar, position: { x: 70, y: 0, z: 0 } });
-      const fusion = d.add({
+      const star = d.buildings.add({
+        itemId: ItemId.ArtificialStar,
+        position: { x: 70, y: 0, z: 0 },
+      });
+      const fusion = d.buildings.add({
         itemId: ItemId.MiniFusionPowerPlant,
         position: { x: 85, y: 0, z: 0 },
       });
-      const geo = d.add({
+      const geo = d.buildings.add({
         itemId: ItemId.GeothermalPowerStation,
         position: { x: 100, y: 0, z: 0 },
       });
@@ -221,27 +231,27 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
       }, FactoryErrorCode.INVALID_ARGUMENT);
 
       // Connect belts to RayReceiver (2 ports) and EnergyExchanger (4 ports)
-      const rayIn = d.add({
+      const rayIn = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.RayReceiver, { x: 40, y: 0, z: 0 }, 90, 0),
       });
-      const rayOut = d.add({
+      const rayOut = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.RayReceiver, { x: 40, y: 0, z: 0 }, 90, 1),
       });
-      d.connect(rayIn, mustAt(ray.ports, 0));
-      d.connect(mustAt(ray.ports, 1), rayOut);
+      d.buildings.connect(rayIn, mustAt(ray.ports, 0));
+      d.buildings.connect(mustAt(ray.ports, 1), rayOut);
 
-      const exIn = d.add({
+      const exIn = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.EnergyExchanger, { x: 55, y: 0, z: 0 }, 0, 0),
       });
-      const exOut = d.add({
+      const exOut = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.EnergyExchanger, { x: 55, y: 0, z: 0 }, 0, 3),
       });
-      d.connect(exIn, mustAt(exchanger.ports, 0));
-      d.connect(mustAt(exchanger.ports, 3), exOut);
+      d.buildings.connect(exIn, mustAt(exchanger.ports, 0));
+      d.buildings.connect(mustAt(exchanger.ports, 3), exOut);
 
       // Connect sorters to ThermalPowerPlant, ArtificialStar, and MiniFusionPowerPlant slots
       for (const [building, itemId, pos] of [
@@ -250,11 +260,11 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
         [fusion, ItemId.MiniFusionPowerPlant, { x: 85, y: 0, z: 0 }],
       ] as const) {
         const sPos = slotWorldPos(itemId, pos, 0, 0);
-        const belt = d.add({
+        const belt = d.buildings.add({
           itemId: ItemId.ConveyorBeltMkI,
           position: { x: sPos.x, y: sPos.y - 1, z: sPos.z },
         });
-        const sorter = d.add({
+        const sorter = d.buildings.add({
           itemId: ItemId.SorterMkI,
           input: {
             position: { x: sPos.x, y: sPos.y - 1, z: sPos.z },
@@ -262,8 +272,8 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
           },
           output: { position: sPos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         });
-        d.connect(belt, sorter);
-        d.connect(sorter, mustAt(building.slots, 0));
+        d.buildings.connect(belt, sorter);
+        d.buildings.connect(sorter, mustAt(building.slots, 0));
       }
 
       windId = wind.id;
@@ -279,9 +289,9 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
 
     // Undo/redo on mutable power settings
     editFactory(factory, (d) => {
-      const ray = d.getBuilding(rayId);
-      const ex = d.getBuilding(exchangerId);
-      const star = d.getBuilding(starId);
+      const ray = d.buildings.get(rayId);
+      const ex = d.buildings.get(exchangerId);
+      const star = d.buildings.get(starId);
       if (
         ray?.kind !== BuildingKind.RayReceiver ||
         ex?.kind !== BuildingKind.EnergyExchanger ||
@@ -296,9 +306,9 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
 
     expect(history.undo()).toBe(true);
     {
-      const ray = factory.getBuilding(rayId);
-      const ex = factory.getBuilding(exchangerId);
-      const star = factory.getBuilding(starId);
+      const ray = factory.buildings.get(rayId);
+      const ex = factory.buildings.get(exchangerId);
+      const star = factory.buildings.get(starId);
       if (
         ray?.kind !== BuildingKind.RayReceiver ||
         ex?.kind !== BuildingKind.EnergyExchanger ||
@@ -313,10 +323,10 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
 
     // Clone, filter, merge, snapshot codec, and blueprint round-trip
     const cloned = cloneFactory(factory);
-    expect(cloned.buildings).toHaveLength(factory.buildings.length);
+    expect(cloned.buildings.size).toBe(factory.buildings.size);
 
     const subset = cloneFactory(filterFactory(factory, [windId, solarId, accId, geoId]));
-    expect(subset.buildings.map((b) => b.kind)).toEqual([
+    expect([...subset.buildings].map((b) => b.kind)).toEqual([
       BuildingKind.WindTurbine,
       BuildingKind.SolarPanel,
       BuildingKind.Accumulator,
@@ -324,13 +334,15 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
     ]);
 
     const merged = createFactory();
-    const idMap = editFactory(merged, (d) => d.merge(factory, { anchor: { x: 200, y: 0, z: 0 } }));
-    expect(idMap.size).toBe(factory.buildings.length);
+    const { buildings: idMap } = editFactory(merged, (d) =>
+      d.merge(factory, { anchor: { x: 200, y: 0, z: 0 } }),
+    );
+    expect(idMap.size).toBe(factory.buildings.size);
 
     const snapshotRt = decodeFactory(encodeFactory(factory));
-    const snapRay = snapshotRt.getBuilding(rayId);
-    const snapEx = snapshotRt.getBuilding(exchangerId);
-    const snapStar = snapshotRt.getBuilding(starId);
+    const snapRay = snapshotRt.buildings.get(rayId);
+    const snapEx = snapshotRt.buildings.get(exchangerId);
+    const snapStar = snapshotRt.buildings.get(starId);
     expect(snapRay?.kind === BuildingKind.RayReceiver && snapRay.mode).toBe(
       RayReceiverMode.PhotonGeneration,
     );
@@ -351,12 +363,13 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
     expect([...(geoRec?.parameters ?? [])]).toEqual([0]);
 
     const bpRt = blueprintToFactory(decodeBlueprint(encodeBlueprint(bp1)));
-    expect(bpRt.buildings).toHaveLength(factory.buildings.length);
-    const bpRay = bpRt.buildings.find((b) => b.kind === BuildingKind.RayReceiver);
-    const bpEx = bpRt.buildings.find((b) => b.kind === BuildingKind.EnergyExchanger);
-    const bpStar = bpRt.buildings.find((b) => b.kind === BuildingKind.ArtificialStar);
-    const bpThermal = bpRt.buildings.find((b) => b.kind === BuildingKind.ThermalPowerPlant);
-    const bpFusion = bpRt.buildings.find((b) => b.kind === BuildingKind.MiniFusionPowerPlant);
+    expect(bpRt.buildings.size).toBe(factory.buildings.size);
+    const bpBuildings = [...bpRt.buildings];
+    const bpRay = bpBuildings.find((b) => b.kind === BuildingKind.RayReceiver);
+    const bpEx = bpBuildings.find((b) => b.kind === BuildingKind.EnergyExchanger);
+    const bpStar = bpBuildings.find((b) => b.kind === BuildingKind.ArtificialStar);
+    const bpThermal = bpBuildings.find((b) => b.kind === BuildingKind.ThermalPowerPlant);
+    const bpFusion = bpBuildings.find((b) => b.kind === BuildingKind.MiniFusionPowerPlant);
     if (
       bpRay?.kind !== BuildingKind.RayReceiver ||
       bpEx?.kind !== BuildingKind.EnergyExchanger ||
@@ -399,26 +412,29 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
 
     editFactory(factory, (d) => {
       // WindTurbine (connect=16.5m, cover=10.5m) at x=0
-      const wind = d.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
+      const wind = d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
       // SolarPanel (connect=6.75m, cover=0) at x=10 (~12.57m from wind <= max(16.5, 6.75))
-      const solar = d.add({ itemId: ItemId.SolarPanel, position: { x: 10, y: 0, z: 0 } });
+      const solar = d.buildings.add({ itemId: ItemId.SolarPanel, position: { x: 10, y: 0, z: 0 } });
       // Accumulator (connect=4.2m, cover=0) at x=14 (~5.03m from solar <= 6.75m, ~17.59m > 16.5m from wind)
-      const acc = d.add({ itemId: ItemId.Accumulator, position: { x: 14, y: 0, z: 0 } });
+      const acc = d.buildings.add({ itemId: ItemId.Accumulator, position: { x: 14, y: 0, z: 0 } });
       // Geothermal (connect=22.0m, cover=0) at x=30 (~20.11m from acc <= 22.0m, ~25.13m > 22.0m from solar)
-      const geo = d.add({ itemId: ItemId.GeothermalPowerStation, position: { x: 30, y: 0, z: 0 } });
+      const geo = d.buildings.add({
+        itemId: ItemId.GeothermalPowerStation,
+        position: { x: 30, y: 0, z: 0 },
+      });
 
       // Assembler inside WindTurbine cover (x=4 -> ~5.03m <= 10.5m)
-      const asmNearWind = d.add({
+      const asmNearWind = d.buildings.add({
         itemId: ItemId.AssemblingMachineMkI,
         position: { x: 4, y: 0, z: 0 },
       });
       // Assembler next to SolarPanel (x=12 -> ~15.08m > 10.5m from wind, ~2.51m from solar) -> NOT powered because solar coverRadius === 0
-      const asmNearSolar = d.add({
+      const asmNearSolar = d.buildings.add({
         itemId: ItemId.AssemblingMachineMkI,
         position: { x: 12, y: 0, z: 0 },
       });
       // Sorter with input inside WindTurbine cover
-      const sorter = d.add({
+      const sorter = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 2, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: { x: 2, y: 2, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
@@ -433,13 +449,13 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
       sorterId = sorter.id;
     });
 
-    const wind = factory.getBuilding(windId);
-    const solar = factory.getBuilding(solarId);
-    const acc = factory.getBuilding(accId);
-    const geo = factory.getBuilding(geoId);
-    const asmNearWind = factory.getBuilding(asmNearWindId);
-    const asmNearSolar = factory.getBuilding(asmNearSolarId);
-    const sorter = factory.getBuilding(sorterId);
+    const wind = factory.buildings.get(windId);
+    const solar = factory.buildings.get(solarId);
+    const acc = factory.buildings.get(accId);
+    const geo = factory.buildings.get(geoId);
+    const asmNearWind = factory.buildings.get(asmNearWindId);
+    const asmNearSolar = factory.buildings.get(asmNearSolarId);
+    const sorter = factory.buildings.get(sorterId);
 
     if (
       wind?.kind !== BuildingKind.WindTurbine ||
@@ -502,7 +518,7 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
       makeBlueprintRecord(0, ItemId.AccumulatorFull, BUILDING_SPECS[ItemId.Accumulator].modelIndex),
     ]);
     const factory = blueprintToFactory(bpFullAcc);
-    const acc = mustAt(factory.buildings, 0);
+    const acc = mustAt([...factory.buildings], 0);
     expect(acc.kind).toBe(BuildingKind.Accumulator);
     expect(acc.itemId).toBe(ItemId.Accumulator);
     const reexported = factoryToBlueprint(factory);
@@ -518,7 +534,7 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
       ),
     ]);
     const geoFactory = blueprintToFactory(bpGeo);
-    expect(mustAt(geoFactory.buildings, 0).kind).toBe(BuildingKind.GeothermalPowerStation);
+    expect(mustAt([...geoFactory.buildings], 0).kind).toBe(BuildingKind.GeothermalPowerStation);
     expect([...mustAt(factoryToBlueprint(geoFactory).buildings, 0).parameters]).toEqual([0]);
 
     // Invalid blueprint parameters rejected with INVALID_BLUEPRINT
@@ -572,8 +588,11 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
     // WindTurbine - WindTurbine: < 10.5m -> WIND_TOO_CLOSE; > 10.5m -> OK
     const fWindClose = createFactory();
     editFactory(fWindClose, (d) => {
-      d.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.WindTurbine, position: { x: 10.4 / GRID_METRES, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.WindTurbine,
+        position: { x: 10.4 / GRID_METRES, y: 0, z: 0 },
+      });
     });
     expect(diagnoseFactory(fWindClose).some((d) => d.code === DiagnosticCode.WIND_TOO_CLOSE)).toBe(
       true,
@@ -581,16 +600,19 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
 
     const fWindOk = createFactory();
     editFactory(fWindOk, (d) => {
-      d.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.WindTurbine, position: { x: 10.6 / GRID_METRES, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.WindTurbine,
+        position: { x: 10.6 / GRID_METRES, y: 0, z: 0 },
+      });
     });
     expect(diagnoseFactory(fWindOk)).toEqual([]);
 
     // Geothermal - Geothermal: < 12.0m -> GEOTHERMAL_TOO_CLOSE; > 12.0m -> OK
     const fGeoClose = createFactory();
     editFactory(fGeoClose, (d) => {
-      d.add({ itemId: ItemId.GeothermalPowerStation, position: { x: 0, y: 0, z: 0 } });
-      d.add({
+      d.buildings.add({ itemId: ItemId.GeothermalPowerStation, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({
         itemId: ItemId.GeothermalPowerStation,
         position: { x: 11.9 / GRID_METRES, y: 0, z: 0 },
       });
@@ -601,8 +623,8 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
 
     const fGeoOk = createFactory();
     editFactory(fGeoOk, (d) => {
-      d.add({ itemId: ItemId.GeothermalPowerStation, position: { x: 0, y: 0, z: 0 } });
-      d.add({
+      d.buildings.add({ itemId: ItemId.GeothermalPowerStation, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({
         itemId: ItemId.GeothermalPowerStation,
         position: { x: 12.1 / GRID_METRES, y: 0, z: 0 },
       });
@@ -612,8 +634,11 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
     // Non-accumulator power nodes < 3.5m -> POWER_TOO_CLOSE; > 3.5m -> OK
     const fPowerClose = createFactory();
     editFactory(fPowerClose, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 3.4 / GRID_METRES, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 3.4 / GRID_METRES, y: 0, z: 0 },
+      });
     });
     expect(
       diagnoseFactory(fPowerClose).some((d) => d.code === DiagnosticCode.POWER_TOO_CLOSE),
@@ -621,16 +646,22 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
 
     const fPowerOk = createFactory();
     editFactory(fPowerOk, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 3.6 / GRID_METRES, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 3.6 / GRID_METRES, y: 0, z: 0 },
+      });
     });
     expect(diagnoseFactory(fPowerOk)).toEqual([]);
 
     // Accumulator is exempt from POWER_TOO_CLOSE (adjacent Accumulators at 3.2m don't trigger POWER_TOO_CLOSE)
     const fAccClose = createFactory();
     editFactory(fAccClose, (d) => {
-      d.add({ itemId: ItemId.Accumulator, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.Accumulator, position: { x: 3.2 / GRID_METRES, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.Accumulator, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.Accumulator,
+        position: { x: 3.2 / GRID_METRES, y: 0, z: 0 },
+      });
     });
     expect(diagnoseFactory(fAccClose).some((d) => d.code === DiagnosticCode.POWER_TOO_CLOSE)).toBe(
       false,
@@ -640,10 +671,10 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
     const target = createFactory();
     const source = createFactory();
     editFactory(target, (d) => {
-      d.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
     });
     editFactory(source, (d) => {
-      d.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
     });
     expect(
       diagnoseMerge(target, source, { anchor: { x: 10.4 / GRID_METRES, y: 0, z: 0 } }).some(
@@ -658,7 +689,10 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
   it("rejects corrupted EnergyExchanger mutually exclusive flags in snapshot codec-v1", () => {
     const factory = createFactory();
     editFactory(factory, (d) => {
-      const ex = d.add({ itemId: ItemId.EnergyExchanger, position: { x: 0, y: 0, z: 0 } });
+      const ex = d.buildings.add({
+        itemId: ItemId.EnergyExchanger,
+        position: { x: 0, y: 0, z: 0 },
+      });
       ex.mode = EnergyExchangerMode.Charge;
     });
     const encoded = encodeFactory(factory);

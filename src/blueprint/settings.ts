@@ -1,3 +1,20 @@
+/**
+ * Native DSP `BlueprintBuilding.parameters` (`Int32Array`) and `content` codec for all 60
+ * supported building items.
+ *
+ * Design intent:
+ * - Faithfully mirrors DSP's fixed-stride integer parameter layouts (e.g., 128-int monitor /
+ *   distributor / turret buffers, 110-int depot / battle-base buffers whose config tail shifts
+ *   from offset 10 to 70 when cell filters are enabled, 2048-int logistics station buffers with
+ *   storage `[0..191]`, port I/O `[192..239]`, and runtime settings `[320..331]`, and 2048-int
+ *   holo-beacon buffers + escaped 4-line `content` payload).
+ * - Two-phase import for connection-dependent settings: Splitter priority ports/presets and
+ *   Station output-port storage bindings depend on finalized belt-port edge directions, so they
+ *   are deferred to `restoreSplitterSettingsFromRecords` and `restoreStationSettingsFromRecords`
+ *   after `importConnectionsAndStacks` runs.
+ * - Strict validation: rejects unsupported items, out-of-range parameters, invalid recipes for
+ *   a facility kind, or non-standard legacy poses (`needsLegacyPose`) with `INVALID_BLUEPRINT`.
+ */
 import type { BlueprintBuilding } from "@dspws/blueprint";
 import { computeSorterReach } from "../analysis/sorter.js";
 import { BUILDING_SPECS, type BuildingItemId, ItemId, RECIPES, type RecipeId } from "../catalog.js";

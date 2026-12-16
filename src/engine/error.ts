@@ -1,3 +1,11 @@
+/**
+ * Structured error model for `@dspws/core`.
+ *
+ * All public and internal precondition failures throw `FactoryError` with a stable
+ * `FactoryErrorCode` so callers and tests can match error categories programmatically
+ * without coupling to human-readable message wording.
+ */
+
 /** Machine-readable error classification codes thrown via {@link FactoryError}. */
 export const FactoryErrorCode = Object.freeze({
   BUILDING_REMOVED: "BUILDING_REMOVED",

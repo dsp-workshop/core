@@ -95,7 +95,7 @@ function synthesizeFactory(targetBuildings: number): {
       ItemId.ConveyorBeltMkII,
       ItemId.ConveyorBeltMkIII,
     ] as const;
-    let prevBelt: ReturnType<typeof d.add> | null = null;
+    let prevBelt: ReturnType<typeof d.buildings.add> | null = null;
     for (let i = 0; i < beltCount; i += 1) {
       const laneIdx = Math.floor(i / 8);
       const stepInLane = i % 8;
@@ -105,7 +105,7 @@ function synthesizeFactory(targetBuildings: number): {
       const y = Math.fround(baseRow + stepInLane);
       const z = 0;
       expectedChecksum += x + y + z;
-      const belt = d.add({
+      const belt = d.buildings.add({
         itemId: beltItems[i % 3] ?? ItemId.ConveyorBeltMkIII,
         position: { x, y, z },
         yaw: 0,
@@ -119,7 +119,7 @@ function synthesizeFactory(targetBuildings: number): {
         prevBelt.kind === BuildingKind.ConveyorBelt &&
         belt.kind === BuildingKind.ConveyorBelt
       ) {
-        d.connect(prevBelt, belt);
+        d.buildings.connect(prevBelt, belt);
       }
       prevBelt = belt;
       beltIds.push(belt.id);
@@ -137,7 +137,7 @@ function synthesizeFactory(targetBuildings: number): {
     for (let i = 0; i < sorterCount; i += 1) {
       const pos = placeCoord(placed, 0);
       const outPos = { x: Math.fround(pos.x + 1), y: pos.y, z: pos.z };
-      const s = d.add({
+      const s = d.buildings.add({
         itemId: sorterItems[i % 4] ?? ItemId.SorterMkIII,
         input: { position: pos, rotation: identity },
         output: { position: outPos, rotation: identity },
@@ -157,7 +157,7 @@ function synthesizeFactory(targetBuildings: number): {
     ] as const;
     for (let i = 0; i < asmCount; i += 1) {
       const pos = placeCoord(placed, 0);
-      const asm = d.add({
+      const asm = d.buildings.add({
         itemId: asmItems[i % 4] ?? ItemId.AssemblingMachineMkIII,
         position: pos,
         yaw: ((i % 4) * 90) as number,
@@ -178,7 +178,7 @@ function synthesizeFactory(targetBuildings: number): {
     ] as const;
     for (let i = 0; i < smelterCount; i += 1) {
       const pos = placeCoord(placed, 0);
-      const sm = d.add({
+      const sm = d.buildings.add({
         itemId: smelterItems[i % 3] ?? ItemId.ArcSmelter,
         position: pos,
       });
@@ -192,7 +192,7 @@ function synthesizeFactory(targetBuildings: number): {
     const splitterLayouts = [SplitterLayout.A, SplitterLayout.B, SplitterLayout.C] as const;
     for (let i = 0; i < splitterCount; i += 1) {
       const pos = placeCoord(placed, 0);
-      d.add({
+      d.buildings.add({
         itemId: ItemId.Splitter,
         layout: splitterLayouts[i % 3] ?? SplitterLayout.A,
         position: pos,
@@ -202,15 +202,15 @@ function synthesizeFactory(targetBuildings: number): {
 
     // 6. Power grid
     for (let i = 0; i < teslaCount; i += 1) {
-      d.add({ itemId: ItemId.TeslaTower, position: placeCoord(placed, 0) });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: placeCoord(placed, 0) });
       placed += 1;
     }
     for (let i = 0; i < wirelessCount; i += 1) {
-      d.add({ itemId: ItemId.WirelessPowerTower, position: placeCoord(placed, 0) });
+      d.buildings.add({ itemId: ItemId.WirelessPowerTower, position: placeCoord(placed, 0) });
       placed += 1;
     }
     for (let i = 0; i < subCount; i += 1) {
-      d.add({ itemId: ItemId.SatelliteSubstation, position: placeCoord(placed, 0) });
+      d.buildings.add({ itemId: ItemId.SatelliteSubstation, position: placeCoord(placed, 0) });
       placed += 1;
     }
 
@@ -232,7 +232,7 @@ function synthesizeFactory(targetBuildings: number): {
       const itemId = specialtyItems[k] ?? ItemId.StorageTank;
       for (let i = 0; i < countForKind; i += 1) {
         const pos = placeCoord(placed, 0);
-        const b = d.add({ itemId, position: pos });
+        const b = d.buildings.add({ itemId, position: pos });
         if (b.kind === BuildingKind.Lab) {
           b.recipeId = RecipeId.ElectromagneticMatrix;
         } else if (b.kind === BuildingKind.ChemicalPlant) {
@@ -251,7 +251,7 @@ function synthesizeFactory(targetBuildings: number): {
 }
 
 function measureSoaFootprintBytes(factory: Factory): number {
-  const c = factory.columns;
+  const c = factory.buildings.columns;
   return (
     c.buildingId.byteLength +
     c.itemId.byteLength +
@@ -294,10 +294,10 @@ interface BenchmarkRow {
 
 function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): BenchmarkRow {
   const { factory, beltIds, asmIds, expectedChecksum } = synthesizeFactory(scale);
-  expect(factory.columns.count).toBe(scale);
+  expect(factory.buildings.columns.count).toBe(scale);
   if (scale >= 10_000) {
     const kindsSeen = new Set<BuildingKind>();
-    const itemIds = factory.columns.itemId;
+    const itemIds = factory.buildings.columns.itemId;
     for (let i = 0; i < itemIds.length; i += 1) {
       const id = itemIds[i] as BuildingItemId | undefined;
       if (id !== undefined) {
@@ -312,7 +312,7 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
 
   // 1. Zero-copy dense columns linear scan
   const tScan0 = performance.now();
-  const { posX, posY, posZ, count } = factory.columns;
+  const { posX, posY, posZ, count } = factory.buildings.columns;
   let sum = 0;
   for (let i = 0; i < count; i += 1) {
     sum += (posX[i] ?? 0) + (posY[i] ?? 0) + (posZ[i] ?? 0);
@@ -333,7 +333,7 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
     const tDec0 = performance.now();
     const decoded = decodeFactory(snapshotBytes);
     decodeMs = performance.now() - tDec0;
-    expect(decoded.columns.count).toBe(scale);
+    expect(decoded.buildings.columns.count).toBe(scale);
   }
 
   // 3. Incremental editFactory() + createHistory() undo/redo
@@ -343,13 +343,13 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
   const tEdit0 = performance.now();
   editFactory(factory, (d) => {
     for (const id of sampleBelts) {
-      const b = d.getBuilding(id);
+      const b = d.buildings.get(id);
       if (b?.kind === BuildingKind.ConveyorBelt) {
         b.itemId = ItemId.ConveyorBeltMkI;
       }
     }
     for (const id of sampleAsms) {
-      const a = d.getBuilding(id);
+      const a = d.buildings.get(id);
       if (a?.kind === BuildingKind.AssemblingMachine) {
         a.recipeId = RecipeId.MagneticCoil;
       }
@@ -377,16 +377,18 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
     const tClone0 = performance.now();
     const fullClone = cloneFactory(factory);
     fullCloneMs = performance.now() - tClone0;
-    expect(fullClone.columns.count).toBe(scale);
+    expect(fullClone.buildings.columns.count).toBe(scale);
   }
 
   let subsetCloneMs = 0;
   {
-    const selection = Array.from(factory.columns.buildingId.subarray(0, Math.min(1000, scale)));
+    const selection = Array.from(
+      factory.buildings.columns.buildingId.subarray(0, Math.min(1000, scale)),
+    );
     const tSub0 = performance.now();
     const subClone = cloneFactory(filterFactory(factory, selection));
     subsetCloneMs = performance.now() - tSub0;
-    expect(subClone.columns.count).toBe(selection.length);
+    expect(subClone.buildings.columns.count).toBe(selection.length);
   }
 
   // 5. Incremental BVH diagnostics & ghost merge diagnostics (up to 100k target scale)
@@ -396,14 +398,14 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
     const ghost = createFactory();
     editFactory(ghost, (d) => {
       for (let i = 0; i < 4; i += 1) {
-        d.add({ itemId: ItemId.TeslaTower, position: { x: i * 4, y: 0, z: 0 } });
-        d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: i, y: 1, z: 0 } });
+        d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: i * 4, y: 0, z: 0 } });
+        d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: i, y: 1, z: 0 } });
       }
     });
     // Warm up BVH once, then measure incremental diagnoseFactory + diagnoseMerge
     diagnoseFactory(factory);
     editFactory(factory, (d) => {
-      const first = d.getBuilding(beltIds[0] ?? 1);
+      const first = d.buildings.get(beltIds[0] ?? 1);
       if (first?.kind === BuildingKind.ConveyorBelt) {
         first.itemId = ItemId.ConveyorBeltMkII;
       }
@@ -428,7 +430,7 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
     const tBpIn0 = performance.now();
     const roundTripped = blueprintToFactory(bp);
     bpImportMs = performance.now() - tBpIn0;
-    expect(roundTripped.columns.count).toBe(scale);
+    expect(roundTripped.buildings.columns.count).toBe(scale);
   }
 
   return {

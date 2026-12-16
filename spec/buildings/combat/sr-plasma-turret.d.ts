@@ -11,7 +11,7 @@ import type {
   CanTargetLowAirDraft,
 } from "./capabilities.js";
 
-/** Creation options for adding an {@link SRPlasmaTurret} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link SRPlasmaTurret} via {@link BuildingDraftCollection.add}. */
 export interface SRPlasmaTurretInitOptions extends UprightBuildingInitOptions {
   /** Fixed Short-Range Plasma Turret item identifier. */
   readonly itemId: typeof ItemId.SRPlasmaTurret;

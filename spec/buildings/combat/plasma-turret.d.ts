@@ -11,7 +11,7 @@ import type {
   CanTargetSpaceDraft,
 } from "./capabilities.js";
 
-/** Creation options for adding a {@link PlasmaTurret} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link PlasmaTurret} via {@link BuildingDraftCollection.add}. */
 export interface PlasmaTurretInitOptions extends UprightBuildingInitOptions {
   /** Fixed Plasma Turret item identifier. */
   readonly itemId: typeof ItemId.PlasmaTurret;

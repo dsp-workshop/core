@@ -1,4 +1,19 @@
-import type { MergeOptions } from "../contracts.js";
+/**
+ * Rigid-body placement transform and transactional factory merge (`FactoryDraft.merge`).
+ *
+ * Design intent:
+ * - Exact cardinal trigonometry: `computeTrigForClockwiseYaw` snaps multiples of 90 degrees
+ *   to exact `{0, 1, -1}` sin/cos values to prevent float32 drift on orthogonal blueprint
+ *   rotations, while matching DSP's clockwise yaw convention (`rx = dx*cos + dy*sin`,
+ *   `ry = dy*cos - dx*sin`).
+ * - Self-merge safety: `mergeIntoDraft` snapshots all selected source buildings, internal
+ *   stack links, edges, splitter priorities, and station port bindings upfront before mutating
+ *   the target store, so `draft.merge(factory)` never reads partially written rows.
+ * - Full undoability: Every inserted building, stack link, edge, priority, and port binding
+ *   records its symmetric inverse operation on `session.undoOps`, making merges atomic on
+ *   throw and O(Δ) reversible via `FactoryHistory`.
+ */
+import type { FactoryMergeOptions } from "../contracts.js";
 import {
   exchangeRotation,
   type Quaternion,
@@ -23,7 +38,7 @@ import {
 } from "./factory-store.js";
 import type { FactoryViewBinding } from "./view.js";
 
-/** Validated rigid horizontal placement transform derived from {@link MergeOptions}. */
+/** Validated rigid horizontal placement transform derived from {@link FactoryMergeOptions}. */
 export interface ResolvedMergeTransform {
   readonly origin: Vector3;
   readonly anchor: Vector3;
@@ -58,8 +73,8 @@ function computeTrigForClockwiseYaw(yaw: number): { readonly cos: number; readon
   return { cos: Math.cos(rad), sin: Math.sin(rad) };
 }
 
-/** Validates and resolves {@link MergeOptions} into a reusable rigid transform. */
-export function resolveMergeTransform(options?: MergeOptions): ResolvedMergeTransform {
+/** Validates and resolves {@link FactoryMergeOptions} into a reusable rigid transform. */
+export function resolveMergeTransform(options?: FactoryMergeOptions): ResolvedMergeTransform {
   if (options === undefined) {
     return IDENTITY_TRANSFORM;
   }
@@ -219,7 +234,7 @@ export interface MergedBuildingEntry {
 export function mergeIntoDraft(
   session: EditSession,
   sourceBinding: FactoryViewBinding,
-  options?: MergeOptions,
+  options?: FactoryMergeOptions,
 ): readonly MergedBuildingEntry[] {
   session.assertOpen();
   const transform = resolveMergeTransform(options);

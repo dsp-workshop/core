@@ -1,3 +1,20 @@
+/**
+ * Explicit cargo-topology validation and connection/disconnection rules for belts, ports,
+ * facility slots, sorters, and splitter priority routing.
+ *
+ * Game-rule fidelity:
+ * - Native squared-metre placement limits are enforced at edit time: belt-to-belt (`<= 5.3`),
+ *   belt-to-port / port-to-belt (`<= 16`, or `<= 28` for OilExtractor due to its wider base),
+ *   sorter-to-belt (`<= 5`), and strict slot coincidence (`<= 1e-8` grid squared) for sorters
+ *   attached to facility slots.
+ * - Capacity invariants: a conveyor belt supports at most 1 outgoing link, 3 merging incoming
+ *   belts (`BELT_INPUT_CAPACITY`), and 8 sorter endpoints (`BELT_SORTER_CAPACITY`), and cannot
+ *   mix port links with conflicting belt links on the same end.
+ * - Multi-level Lab rule: only the bottom layer of a Lab stack (`stackBottomSlot < 0`) may
+ *   connect sorters to its slots; upper layers inherit items vertically from below.
+ * - Idempotency & transactionality: connecting an already-identical edge is a no-op, whereas
+ *   conflicting endpoints throw `INVALID_STATE` or `OUT_OF_RANGE` before mutating `EditSession`.
+ */
 import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";

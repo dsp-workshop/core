@@ -8,7 +8,7 @@ import type {
 } from "../building.js";
 import type { CanConsumePower } from "../power/capabilities.js";
 
-/** Creation options for adding an {@link AutomaticPiler} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link AutomaticPiler} via {@link BuildingDraftCollection.add}. */
 export interface AutomaticPilerInitOptions extends UprightBuildingInitOptions {
   /** Fixed automatic piler item identifier. */
   readonly itemId: typeof ItemId.AutomaticPiler;

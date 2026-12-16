@@ -1,3 +1,21 @@
+/**
+ * Pure public domain contracts for `@dspws/core`.
+ *
+ * Architecture notes:
+ * - Read vs. Draft separation: Every mutable building exposes a strictly read-only handle
+ *   interface (e.g. `AssemblingMachine`) for normal inspection and a `*Draft` counterpart
+ *   (e.g. `AssemblingMachineDraft`) valid only inside an active `editFactory` callback.
+ *   Buildings with no mutable properties reuse their read-only handle inside drafts.
+ * - Capability mixins (`HasPorts`, `HasSlots`, `CanStack`, `CanProduce`, `CanGridStore`,
+ *   `CanStationStore`, `CanConnectPower`, `CanSupplyPower`, `CanConsumePower`, etc.) model
+ *   shared DSP behaviors orthogonally so downstream consumers can narrow by capability rather
+ *   than switching on every `BuildingKind`.
+ * - `Factory` extends `FactoryView` with direct SoA typed-array views (`columns`) for
+ *   zero-copy bulk rendering/analysis, whereas filtered views (`filterFactory`) remain pure
+ *   logical subsets without materializing copied column buffers.
+ * - Enum-like constant objects use `Object.freeze({ ... } as const)` paired with same-name
+ *   type unions to match native DSP numeric encodings without TypeScript `enum` emit overhead.
+ */
 import type {
   AssemblingMachineItemId,
   AssemblingMachineRecipeId,
@@ -18,7 +36,7 @@ import type {
   SorterItemId,
   ToneId,
 } from "./catalog.js";
-import type { FactoryColumns } from "./engine/columns-view.js";
+import type { BuildingColumns } from "./engine/columns-view.js";
 import type { BuildingKind } from "./engine/factory-store.js";
 import type { CircularSector, CubicBezier3, OrientedRect, Pose, Vector3 } from "./math/vec3.js";
 
@@ -1598,16 +1616,34 @@ export type BuildingInitOptions =
   | HoloBeaconInitOptions;
 
 /** Rigid-body placement options for merging or diagnosing a `source` factory view onto a `target`. */
-export interface MergeOptions {
+export interface FactoryMergeOptions {
   readonly origin?: Vector3;
   readonly anchor?: Vector3;
   readonly yaw?: number;
 }
 
-/** Scoped mutable editing session passed to `editFactory`. */
-export interface FactoryDraft {
-  readonly buildings: readonly AnyBuildingDraft[];
-  getBuilding(id: number): AnyBuildingDraft | undefined;
+/** Structured result returned by {@link FactoryDraft.merge}. */
+export interface FactoryMergeResult {
+  readonly buildings: ReadonlyMap<number, AnyBuildingDraft>;
+}
+
+/** Read-only building domain collection exposed on {@link FactoryView}. */
+export interface BuildingCollection extends Iterable<AnyBuilding> {
+  readonly size: number;
+  get(id: number): AnyBuilding | undefined;
+  has(id: number): boolean;
+  [Symbol.iterator](): IterableIterator<AnyBuilding>;
+}
+
+/** Root-level read-only building domain collection exposed on {@link Factory}. */
+export interface FactoryBuildingCollection extends BuildingCollection {
+  readonly columns: BuildingColumns;
+}
+
+/** Scoped mutable building domain collection exposed on {@link FactoryDraft} inside `editFactory`. */
+export interface BuildingDraftCollection extends BuildingCollection {
+  get(id: number): AnyBuildingDraft | undefined;
+  [Symbol.iterator](): IterableIterator<AnyBuildingDraft>;
   add(options: ConveyorBeltInitOptions): ConveyorBeltDraft;
   add(options: SorterInitOptions): SorterDraft;
   add(options: SplitterInitOptions): SplitterDraft;
@@ -1682,18 +1718,22 @@ export interface FactoryDraft {
   stack(top: AutomaticPiler, bottom: AutomaticPiler): void;
   stack(top: LogisticsDistributor, bottom: DepotMkI | DepotMkII): void;
   unstack(building: CanStack): void;
-  merge(source: FactoryView, options?: MergeOptions): ReadonlyMap<number, AnyBuildingDraft>;
+}
+
+/** Scoped mutable editing session passed to `editFactory`. */
+export interface FactoryDraft {
+  readonly buildings: BuildingDraftCollection;
+  merge(source: FactoryView, options?: FactoryMergeOptions): FactoryMergeResult;
 }
 
 /** Read-only logical view over a full {@link Factory} or a zero-copy ROI subset created via `filterFactory`. */
 export interface FactoryView {
-  readonly buildings: readonly AnyBuilding[];
-  getBuilding(id: number): AnyBuilding | undefined;
+  readonly buildings: BuildingCollection;
 }
 
 /** Read-only factory container backed by dense Structure-of-Arrays (SoA) storage. */
 export interface Factory extends FactoryView {
-  readonly columns: FactoryColumns;
+  readonly buildings: FactoryBuildingCollection;
 }
 
 /** Derived centerline geometry and discrete cargo step layout for a single {@link ConveyorBelt} segment. */
@@ -1778,7 +1818,7 @@ export interface DiagnoseOptions {
 }
 
 /** Combined placement and latitude diagnostic options for `diagnoseMerge`. */
-export interface DiagnoseMergeOptions extends MergeOptions, DiagnoseOptions {}
+export interface DiagnoseMergeOptions extends FactoryMergeOptions, DiagnoseOptions {}
 
 /** Discriminated string literal union of all {@link DiagnosticCode} values. */
 export type DiagnosticCode = (typeof DiagnosticCode)[keyof typeof DiagnosticCode];

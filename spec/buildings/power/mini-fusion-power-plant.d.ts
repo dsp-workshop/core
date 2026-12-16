@@ -7,7 +7,7 @@ import type {
 } from "../building.js";
 import type { CanSupplyPower } from "./capabilities.js";
 
-/** Creation options for adding a {@link MiniFusionPowerPlant} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link MiniFusionPowerPlant} via {@link BuildingDraftCollection.add}. */
 export interface MiniFusionPowerPlantInitOptions extends UprightBuildingInitOptions {
   /** Fixed mini fusion power plant item identifier. */
   readonly itemId: typeof ItemId.MiniFusionPowerPlant;

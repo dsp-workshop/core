@@ -25,7 +25,7 @@ export declare const ConstructionDronePriority: {
 export type ConstructionDronePriority =
   (typeof ConstructionDronePriority)[keyof typeof ConstructionDronePriority];
 
-/** Creation options for adding a {@link BattlefieldAnalysisBase} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link BattlefieldAnalysisBase} via {@link BuildingDraftCollection.add}. */
 export interface BattlefieldAnalysisBaseInitOptions extends UprightBuildingInitOptions {
   /** Fixed Battlefield Analysis Base item identifier. */
   readonly itemId: typeof ItemId.BattlefieldAnalysisBase;

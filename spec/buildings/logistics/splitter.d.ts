@@ -22,7 +22,7 @@ export declare const SplitterLayout: {
 /** Union of valid {@link SplitterLayout} values. */
 export type SplitterLayout = (typeof SplitterLayout)[keyof typeof SplitterLayout];
 
-/** Creation options for adding a {@link Splitter} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link Splitter} via {@link BuildingDraftCollection.add}. */
 export interface SplitterInitOptions extends UprightBuildingInitOptions {
   /** Fixed splitter item identifier. */
   readonly itemId: typeof ItemId.Splitter;

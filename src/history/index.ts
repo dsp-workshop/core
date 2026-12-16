@@ -1,3 +1,22 @@
+/**
+ * Attached O(Δ) undo/redo history tracker (`FactoryHistory`) for a root `Factory`.
+ *
+ * Design & invariants:
+ * - Passive commit subscription (`subscribeCommit`): Records every non-empty committed edit
+ *   as an incremental inverse `FactoryPatch`. When a new edit commits while `cursor < entries.length`,
+ *   the stale redo tail is truncated immediately.
+ * - Symmetric patch swapping on undo/redo: Each history slot stores a single `FactoryPatch`.
+ *   Calling `undo()` applies `entries[cursor - 1].patch` and replaces it with the returned
+ *   symmetric redo patch; calling `redo()` swaps it back. This halves memory usage compared to
+ *   storing separate forward/reverse diffs.
+ * - Divergence detection (`outOfSync` + `expectedStateVersion`): If an external `replay`
+ *   (e.g., a second `FactoryHistory` instance bound to the same `Factory`) mutates the store
+ *   out of band, subsequent `undo()` / `redo()` fail loudly with `INVALID_STATE` instead of
+ *   silently corrupting the factory.
+ * - Bounded memory retention: Enforces optional `maxSteps` and `maxBytes` budgets by evicting
+ *   the oldest entries first (always retaining at least the newest single step when `maxBytes`
+ *   is smaller than one large transaction).
+ */
 import type { Factory, FactoryHistory, HistoryOptions, HistoryStep } from "../contracts.js";
 import { applyPatch, type FactoryPatch } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";

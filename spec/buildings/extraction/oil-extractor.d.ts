@@ -7,7 +7,7 @@ import type {
 } from "../building.js";
 import type { CanConsumePower } from "../power/capabilities.js";
 
-/** Creation options for adding an {@link OilExtractor} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link OilExtractor} via {@link BuildingDraftCollection.add}. */
 export interface OilExtractorInitOptions extends UprightBuildingInitOptions {
   /** Fixed oil extractor item identifier. */
   readonly itemId: typeof ItemId.OilExtractor;

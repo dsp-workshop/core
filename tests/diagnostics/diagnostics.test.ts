@@ -57,65 +57,65 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
 
     editFactory(factory, (d) => {
       // 1. NEED_GROUND: elevated assembling machine without support
-      elevatedAsmId = d.add({
+      elevatedAsmId = d.buildings.add({
         itemId: ItemId.AssemblingMachineMkI,
         position: { x: 0, y: 0, z: 3 },
       }).id;
 
       // 2. OUT_OF_HEIGHT: building above max build altitude
-      outOfHeightId = d.add({
+      outOfHeightId = d.buildings.add({
         itemId: ItemId.TeslaTower,
         position: { x: 10, y: 0, z: 60 },
       }).id;
 
       // 3. COLLIDE: two overlapping assembling machines
-      collideAsmA = d.add({
+      collideAsmA = d.buildings.add({
         itemId: ItemId.AssemblingMachineMkI,
         position: { x: 20, y: 0, z: 0 },
       }).id;
-      collideAsmB = d.add({
+      collideAsmB = d.buildings.add({
         itemId: ItemId.AssemblingMachineMkI,
         position: { x: 21, y: 0, z: 0 },
       }).id;
 
       // 4. BELT_OVERLAP: two near-parallel same-tier belts inside native deduplication bucket
-      d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 35, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 35.16, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 35, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 35.16, y: 0, z: 0 } });
 
       // 5. STACK_LIMIT: 9 StorageTanks stacked (> 8)
       const tankIds: number[] = [];
       for (let i = 0; i < 9; i += 1) {
-        const t = d.add({
+        const t = d.buildings.add({
           itemId: ItemId.StorageTank,
           position: { x: 50, y: 0, z: i * 3 },
         });
         tankIds.push(t.id);
         if (i > 0 && i < 8) {
-          const prev = d.getBuilding(tankIds[i - 1] ?? 0);
+          const prev = d.buildings.get(tankIds[i - 1] ?? 0);
           if (prev?.kind === BuildingKind.StorageTank) {
-            d.stack(t, prev);
+            d.buildings.stack(t, prev);
           }
         }
       }
       // Make 9th tank reference 8th stack depth via another factory or direct unstacked height check:
-      // Note: draft.stack enforces <= 8 on edit, so verify STACK_LIMIT via diagnoseMerge stacking onto an 8-high stack!
+      // Note: draft.buildings.stack enforces <= 8 on edit, so verify STACK_LIMIT via diagnoseMerge stacking onto an 8-high stack!
       overflowTankTopId = tankIds[7] ?? 0;
-      d.remove(tankIds[8] ?? 0);
+      d.buildings.remove(tankIds[8] ?? 0);
       stackTankIds = tankIds.slice(0, 8);
 
       // 6. Sorter geometry issues: SORTER_TOO_CLOSE, SORTER_TOO_FAR, SORTER_TOO_SKEW, SORTER_BELT_TOO_FAR
       const identity = { x: 0, y: 0, z: 0, w: 1 } as const;
-      closeSorterId = d.add({
+      closeSorterId = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 70, y: 0, z: 0 }, rotation: identity },
         output: { position: { x: 70.2, y: 0, z: 0 }, rotation: identity },
       }).id;
-      farSorterId = d.add({
+      farSorterId = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 80, y: 0, z: 0 }, rotation: identity },
         output: { position: { x: 88, y: 0, z: 0 }, rotation: identity },
       }).id;
-      skewSorterId = d.add({
+      skewSorterId = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 100, y: 0, z: 0 }, rotation: eulerYawPitchTiltToQuat(0, 0, 0) },
         output: { position: { x: 101, y: 0, z: 0 }, rotation: eulerYawPitchTiltToQuat(45, 0, 0) },
@@ -183,9 +183,9 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     // STACK_LIMIT & SLOT_OCCUPIED via diagnoseMerge
     const singleTankSource = createFactory();
     editFactory(singleTankSource, (d) => {
-      d.add({ itemId: ItemId.StorageTank, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.StorageTank, position: { x: 0, y: 0, z: 0 } });
     });
-    const overflowTankTop = factory.getBuilding(overflowTankTopId);
+    const overflowTankTop = factory.buildings.get(overflowTankTopId);
     const tankBaseZ =
       overflowTankTop?.kind === BuildingKind.StorageTank ? overflowTankTop.position.z : 21;
     const stackLimitDiags = diagnoseMerge(factory, singleTankSource, {
@@ -196,14 +196,17 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     // SORTER_BELT_TOO_FAR: belt-to-sorter valid at high latitude (y=140) exceeds equator belt radius once shifted
     const highLatSource = createFactory();
     editFactory(highLatSource, (d) => {
-      const b = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 140, z: 0 } });
+      const b = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 0, y: 140, z: 0 },
+      });
       const rotX = eulerYawPitchTiltToQuat(90, 0, 0);
-      const s = d.add({
+      const s = d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 2.5, y: 140, z: 0 }, rotation: rotX },
         output: { position: { x: 3.5, y: 140, z: 0 }, rotation: rotX },
       });
-      d.connect(b, s);
+      d.buildings.connect(b, s);
     });
     expect(diagnoseFactory(highLatSource)).toEqual([]);
     const shiftedSorterFactory = createFactory();
@@ -232,20 +235,26 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     let sourceBeltId = 0;
 
     editFactory(target, (d) => {
-      const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: asmPos });
-      const b = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: -3, z: 0 } });
-      const s = d.add({
+      const asm = d.buildings.add({ itemId: ItemId.AssemblingMachineMkI, position: asmPos });
+      const b = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: -3, z: 0 },
+      });
+      const s = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 0, y: -3, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: slot0Pos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
       });
-      d.connect(b, s);
+      d.buildings.connect(b, s);
       const slot0 = asm.slots[0];
       if (!slot0) throw new Error("Expected slot 0");
-      d.connect(s, slot0);
+      d.buildings.connect(s, slot0);
 
-      const depot = d.add({ itemId: ItemId.DepotMkI, position: { x: 10, y: 0, z: 0 } });
-      const belt = d.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 20, y: 0, z: 0 } });
+      const depot = d.buildings.add({ itemId: ItemId.DepotMkI, position: { x: 10, y: 0, z: 0 } });
+      const belt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkII,
+        position: { x: 20, y: 0, z: 0 },
+      });
 
       targetAsmId = asm.id;
       targetDepotBaseId = depot.id;
@@ -254,15 +263,18 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
 
     editFactory(source, (d) => {
       // Sorter targeting already-occupied slot 0 of target assembler -> SLOT_OCCUPIED
-      sourceSorterId = d.add({
+      sourceSorterId = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 0, y: -2, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: slot0Pos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
       }).id;
       // Elevated DepotMkI at (10, 0, 2) -> cleanly stacks onto target DepotMkI (no NEED_GROUND!)
-      sourceDepotId = d.add({ itemId: ItemId.DepotMkI, position: { x: 10, y: 0, z: 2 } }).id;
+      sourceDepotId = d.buildings.add({
+        itemId: ItemId.DepotMkI,
+        position: { x: 10, y: 0, z: 2 },
+      }).id;
       // Near-parallel belt at (20.16, 0, 0) -> cross-factory BELT_OVERLAP
-      sourceBeltId = d.add({
+      sourceBeltId = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkII,
         position: { x: 20.16, y: 0, z: 0 },
       }).id;
@@ -307,8 +319,8 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     // Internal self-conflict in source appears with empty target refs
     const collidingSource = createFactory();
     editFactory(collidingSource, (d) => {
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 0.2, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0.2, y: 0, z: 0 } });
     });
     const selfConflict = diagnoseMerge(target, collidingSource, {
       anchor: { x: 100, y: 100, z: 0 },
@@ -325,23 +337,27 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     const p0Pos = portWorldPos(ItemId.Splitter, spPos, 0, 0);
     const p2Pos = portWorldPos(ItemId.Splitter, spPos, 0, 2);
     editFactory(portTarget, (d) => {
-      const sp = d.add({ itemId: ItemId.Splitter, layout: SplitterLayout.A, position: spPos });
+      const sp = d.buildings.add({
+        itemId: ItemId.Splitter,
+        layout: SplitterLayout.A,
+        position: spPos,
+      });
       targetSpId = sp.id;
-      const bConnected = d.add({ itemId: ItemId.ConveyorBeltMkI, position: p0Pos });
-      d.connect(bConnected, sp.ports[0]!);
+      const bConnected = d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: p0Pos });
+      d.buildings.connect(bConnected, sp.ports[0]!);
     });
 
     const portSource = createFactory();
     let srcOccBeltId = 0;
     let srcConflictBeltId = 0;
     editFactory(portSource, (d) => {
-      srcOccBeltId = d.add({ itemId: ItemId.ConveyorBeltMkI, position: p0Pos }).id;
-      const cLead = d.add({ itemId: ItemId.ConveyorBeltMkI, position: p2Pos });
-      const cSide = d.add({
+      srcOccBeltId = d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: p0Pos }).id;
+      const cLead = d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: p2Pos });
+      const cSide = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
         position: { x: p2Pos.x + 1, y: p2Pos.y, z: p2Pos.z },
       });
-      d.connect(cLead, cSide);
+      d.buildings.connect(cLead, cSide);
       srcConflictBeltId = cLead.id;
     });
 
@@ -375,12 +391,15 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     let tesla2Id = 0;
 
     editFactory(factory, (d) => {
-      tesla1Id = d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } }).id;
+      tesla1Id = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } }).id;
     });
     expect(diagnoseFactory(factory)).toEqual([]);
 
     editFactory(factory, (d) => {
-      tesla2Id = d.add({ itemId: ItemId.TeslaTower, position: { x: 0.2, y: 0, z: 0 } }).id;
+      tesla2Id = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 0.2, y: 0, z: 0 },
+      }).id;
     });
     expect(diagnoseFactory(factory).map((d) => d.code)).toEqual([
       DiagnosticCode.COLLIDE,
@@ -411,27 +430,39 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     const parallelSorters = createFactory();
     const rotNorth = eulerYawPitchTiltToQuat(0, 0, 0);
     editFactory(parallelSorters, (d) => {
-      const b1 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 0, z: 0 } });
-      const b2 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 2, z: 0 } });
-      const b3 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 1, y: 0, z: 0 } });
-      const b4 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 1, y: 2, z: 0 } });
-      d.connect(b1, b3);
-      d.connect(b2, b4);
+      const b1 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      const b2 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 0, y: 2, z: 0 },
+      });
+      const b3 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 1, y: 0, z: 0 },
+      });
+      const b4 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 1, y: 2, z: 0 },
+      });
+      d.buildings.connect(b1, b3);
+      d.buildings.connect(b2, b4);
 
-      const s1 = d.add({
+      const s1 = d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 0, y: 0, z: 0 }, rotation: rotNorth },
         output: { position: { x: 0, y: 2, z: 0 }, rotation: rotNorth },
       });
-      const s2 = d.add({
+      const s2 = d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 0.5, y: 0, z: 0 }, rotation: rotNorth },
         output: { position: { x: 0.5, y: 2, z: 0 }, rotation: rotNorth },
       });
-      d.connect(b1, s1);
-      d.connect(s1, b2);
-      d.connect(b1, s2);
-      d.connect(s2, b2);
+      d.buildings.connect(b1, s1);
+      d.buildings.connect(s1, b2);
+      d.buildings.connect(b1, s2);
+      d.buildings.connect(s2, b2);
     });
 
     expect(diagnoseFactory(parallelSorters, { maxLatitude: 0 })).toEqual([]);
@@ -443,14 +474,14 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     const mergeTarget = createFactory();
     const mergeSource = createFactory();
     editFactory(mergeTarget, (d) => {
-      d.add({
+      d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 0, y: 0, z: 0 }, rotation: rotNorth },
         output: { position: { x: 0, y: 2, z: 0 }, rotation: rotNorth },
       });
     });
     editFactory(mergeSource, (d) => {
-      d.add({
+      d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 0.5, y: 0, z: 0 }, rotation: rotNorth },
         output: { position: { x: 0.5, y: 2, z: 0 }, rotation: rotNorth },
@@ -467,12 +498,12 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     const ewSorters = createFactory();
     const rotEast = eulerYawPitchTiltToQuat(90, 0, 0);
     editFactory(ewSorters, (d) => {
-      d.add({
+      d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 0, y: 0, z: 0 }, rotation: rotEast },
         output: { position: { x: 2, y: 0, z: 0 }, rotation: rotEast },
       });
-      d.add({
+      d.buildings.add({
         itemId: ItemId.SorterMkIII,
         input: { position: { x: 0, y: 0.5, z: 0 }, rotation: rotEast },
         output: { position: { x: 2, y: 0.5, z: 0 }, rotation: rotEast },
@@ -485,12 +516,18 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     let northTowerId = 0;
     let southTowerId = 0;
     editFactory(tallFactory, (d) => {
-      southTowerId = d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } }).id;
-      d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 6, z: 0 } });
-      northTowerId = d.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 12, z: 0 } }).id;
+      southTowerId = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 0, y: 0, z: 0 },
+      }).id;
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 6, z: 0 } });
+      northTowerId = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 0, y: 12, z: 0 },
+      }).id;
       // Splitter opposing port belts at y = 20 (northern side of overflowing tall factory) must NOT
       // collapse toward 90° pole and falsely emit BELT_OVERLAP at 82.8°.
-      const sp = d.add({
+      const sp = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
         position: { x: 10, y: 20, z: 0 },
@@ -498,10 +535,10 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
       });
       const p1 = portWorldPos(ItemId.Splitter, { x: 10, y: 20, z: 0 }, 0, 1);
       const p3 = portWorldPos(ItemId.Splitter, { x: 10, y: 20, z: 0 }, 0, 3);
-      const b1 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: p1 });
-      const b3 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: p3 });
-      d.connect(sp.ports[1]!, b1);
-      d.connect(b3, sp.ports[3]!);
+      const b1 = d.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: p1 });
+      const b3 = d.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: p3 });
+      d.buildings.connect(sp.ports[1]!, b1);
+      d.buildings.connect(b3, sp.ports[3]!);
     });
     const overflowDiags = diagnoseFactory(tallFactory, { maxLatitude: 82.8 });
     expect(overflowDiags.some((d) => d.code === DiagnosticCode.BELT_OVERLAP)).toBe(false);
@@ -517,24 +554,28 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     const fracTarget = createFactory();
     const fracPos = { x: 5, y: -26, z: 0 };
     editFactory(fracTarget, (d) => {
-      d.add({ itemId: ItemId.Fractionator, position: fracPos, yaw: 0 });
+      d.buildings.add({ itemId: ItemId.Fractionator, position: fracPos, yaw: 0 });
     });
     const fracBeltSource = createFactory();
     const fracPortPos = portWorldPos(ItemId.Fractionator, fracPos, 0, 2);
     editFactory(fracBeltSource, (d) => {
-      const b0 = d.add({ itemId: ItemId.ConveyorBeltMkIII, position: fracPortPos, yaw: 0 });
-      const b1 = d.add({
+      const b0 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: fracPortPos,
+        yaw: 0,
+      });
+      const b1 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: fracPortPos.x, y: Math.ceil(fracPortPos.y), z: 0 },
         yaw: 0,
       });
-      const b2 = d.add({
+      const b2 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: { x: fracPortPos.x + 1, y: Math.ceil(fracPortPos.y), z: 0 },
         yaw: 90,
       });
-      d.connect(b0, b1);
-      d.connect(b1, b2);
+      d.buildings.connect(b0, b1);
+      d.buildings.connect(b1, b2);
     });
     expect(
       diagnoseMerge(fracTarget, fracBeltSource).some(

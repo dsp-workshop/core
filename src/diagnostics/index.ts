@@ -1,3 +1,27 @@
+/**
+ * DSP blueprint-paste diagnostics engine (`diagnoseFactory` and `diagnoseMerge`).
+ *
+ * Architecture & performance design:
+ * - Two entry points, one rule set:
+ *   - `diagnoseFactory` validates a single `Factory` or `FactoryView` for height bounds,
+ *     ground/depot/stack limits, sorter reach/skew, 3D OBB/sphere collisions (via `FactoryBvh`),
+ *     pairwise minimum-spacing rules (stations, power nodes, wind, geothermal, ejectors,
+ *     plasma turrets, shields, battle bases), planet caps (80 shields, 256 holo beacons),
+ *     ejector firing-cone blockers, spherical `BELT_OVERLAP`, and latitude overflow.
+ *   - `diagnoseMerge` evaluates pasting a transformed `source` view onto `target` without
+ *     mutating either store, scaling with `O(|source| log |target|)` rather than `O(|target|)`.
+ * - Caching & zero-scan fast paths:
+ *   - `SOURCE_SELF_DIAG_CACHE` (`WeakMap` keyed by `stateVersion` + `maxLatitude`) reuses
+ *     rigid-invariant source self-diagnostics across repeated preview drags.
+ *   - `STORE_MERGE_AUX_CACHE` (`StoreMergeAuxIndex`, keyed by `geometryRevision`) caches
+ *     target Y-bounds, spacing-group slot lists, and HoloBeacon count so `diagnoseMerge`
+ *     never scans all `N` target buildings per drag frame.
+ *   - Spatial hash grids (`packSpacingCell`) pack integer cell coordinates into single JS
+ *     numbers to avoid string allocation in spacing and ejector-blocker lookups.
+ *   - Source-belt guard (`hasSourceBelt`): skips the `BELT_OVERLAP` pass completely when
+ *     `source` contains no conveyor belts, and otherwise localizes target candidates via a
+ *     1.5 m BVH query around each source belt plus its immediate upstream/downstream neighbors.
+ */
 import { addonPassesBeltPose, addonPassesBeltWorld } from "../analysis/addons.js";
 import { resolveMainInputSlot } from "../analysis/belt-inputs.js";
 import { getStackJointLocal } from "../buildings/stacking.js";
@@ -289,11 +313,93 @@ function createEjectorBlockerEntry(
   };
 }
 
+const SPACING_CELL_BIAS = 0x1000000;
+const SPACING_CELL_STRIDE = 0x2000000;
+const SPACING_CELL_MIN = -SPACING_CELL_BIAS;
+const SPACING_CELL_MAX = SPACING_CELL_BIAS - 1;
+
+type SpacingCellKey = number | string;
+
+/**
+ * Packs `(cx, cy)` spatial-hash cell indices into a single safe integer (`2^25` stride per axis)
+ * to avoid string-key allocation in spacing and ejector-blocker neighborhood queries.
+ */
+function packSpacingCell(cx: number, cy: number): SpacingCellKey {
+  if (
+    cx >= SPACING_CELL_MIN &&
+    cx <= SPACING_CELL_MAX &&
+    cy >= SPACING_CELL_MIN &&
+    cy <= SPACING_CELL_MAX
+  ) {
+    return (cx + SPACING_CELL_BIAS) * SPACING_CELL_STRIDE + (cy + SPACING_CELL_BIAS);
+  }
+  return `${cx},${cy}`;
+}
+
+interface StoreMergeAuxIndex {
+  readonly geometryRevision: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly spacingSlotsByGroup: readonly number[][];
+  readonly holoBeaconCount: number;
+}
+
+const STORE_MERGE_AUX_CACHE = new WeakMap<FactoryStore, StoreMergeAuxIndex>();
+
+/**
+ * Returns a revision-keyed summary of Y-bounds, spacing-rule slots, and HoloBeacon count for
+ * `store`, eliminating unconditional O(N) target scans inside `diagnoseMerge`.
+ */
+function getSyncedStoreMergeAuxIndex(store: FactoryStore): StoreMergeAuxIndex {
+  const cached = STORE_MERGE_AUX_CACHE.get(store);
+  if (cached !== undefined && cached.geometryRevision === store.geometryRevision) {
+    return cached;
+  }
+
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  const spacingSlotsByGroup: number[][] = SPACING_RULE_GROUPS.map(() => []);
+  let holoBeaconCount = 0;
+
+  for (let slot = 0; slot < store.count; slot += 1) {
+    const py = store.posY[slot] ?? 0;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+    const kindCode = store.kind[slot] ?? 0;
+    if (kindCode === KIND_CODE.Sorter) {
+      const ey = store.endPosY[slot] ?? 0;
+      if (ey < minY) minY = ey;
+      if (ey > maxY) maxY = ey;
+      continue;
+    }
+    if (kindCode === KIND_CODE.HoloBeacon) {
+      holoBeaconCount += 1;
+      continue;
+    }
+    const itemId = store.itemId[slot] ?? 0;
+    for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
+      if (SPACING_RULE_GROUPS[g]!.matches(kindCode, itemId)) {
+        spacingSlotsByGroup[g]!.push(slot);
+      }
+    }
+  }
+
+  const next: StoreMergeAuxIndex = {
+    geometryRevision: store.geometryRevision,
+    minY,
+    maxY,
+    spacingSlotsByGroup,
+    holoBeaconCount,
+  };
+  STORE_MERGE_AUX_CACHE.set(store, next);
+  return next;
+}
+
 function buildBlockerGrid(
   entries: readonly EjectorBlockerEntry[],
   cellGrids: number,
-): Map<string, number[]> {
-  const grid = new Map<string, number[]>();
+): Map<SpacingCellKey, number[]> {
+  const grid = new Map<SpacingCellKey, number[]>();
   for (let i = 0; i < entries.length; i += 1) {
     const e = entries[i]!;
     const key = packSpacingCell(Math.floor(e.x / cellGrids), Math.floor(e.y / cellGrids));
@@ -353,15 +459,11 @@ function runEjectorBlockedDiagnostics(
   }
 }
 
-function packSpacingCell(cx: number, cy: number): string {
-  return `${cx},${cy}`;
-}
-
 function buildSpacingGrid(
   entries: readonly SpacingEntry[],
   cellGrids: number,
-): Map<string, number[]> {
-  const grid = new Map<string, number[]>();
+): Map<SpacingCellKey, number[]> {
+  const grid = new Map<SpacingCellKey, number[]>();
   for (let i = 0; i < entries.length; i += 1) {
     const e = entries[i]!;
     const key = packSpacingCell(Math.floor(e.x / cellGrids), Math.floor(e.y / cellGrids));
@@ -1458,15 +1560,23 @@ export function diagnoseMerge(
   }
 
   // Combined Y-bounds for planetary latitude compression context (when maxLatitude > 0)
+  const targetAux = !targetBinding.isFiltered ? getSyncedStoreMergeAuxIndex(targetStore) : null;
   let latCtx: LatitudeEvaluationContext;
   if (maxLatitude !== undefined && maxLatitude > 0) {
     let minY = Number.POSITIVE_INFINITY;
     let maxY = Number.NEGATIVE_INFINITY;
-    const tSlots = targetBinding.collectSlots();
-    if (tSlots.length > 0) {
-      const tb = measureStoreYBounds(targetStore, tSlots);
-      minY = tb.minY;
-      maxY = tb.maxY;
+    if (targetAux !== null) {
+      if (targetStore.count > 0) {
+        minY = targetAux.minY;
+        maxY = targetAux.maxY;
+      }
+    } else {
+      const tSlots = targetBinding.collectSlots();
+      if (tSlots.length > 0) {
+        const tb = measureStoreYBounds(targetStore, tSlots);
+        minY = tb.minY;
+        maxY = tb.maxY;
+      }
     }
     for (let i = 0; i < srcItems.length; i += 1) {
       const si = srcItems[i]!;
@@ -1769,9 +1879,9 @@ export function diagnoseMerge(
         outSlot >= 0 &&
         (srcIncludes === undefined || srcIncludes(outSlot));
 
-      const endsToCheck: Vector3[] = [];
-      if (!inIsVisibleSlot) endsToCheck.push(item.pos);
-      if (!outIsVisibleSlot) endsToCheck.push(item.endPos);
+      const endsToCheck: { readonly pos: Vector3; readonly other: Vector3 }[] = [];
+      if (!inIsVisibleSlot) endsToCheck.push({ pos: item.pos, other: item.endPos });
+      if (!outIsVisibleSlot) endsToCheck.push({ pos: item.endPos, other: item.pos });
 
       if (endsToCheck.length > 0) {
         const endAabb: Aabb3 = {
@@ -1808,25 +1918,67 @@ export function diagnoseMerge(
           );
           const tId = targetStore.buildingId[tSlot] ?? 0;
           for (let ei = 0; ei < endsToCheck.length; ei += 1) {
-            const endGrid = endsToCheck[ei]!;
+            const endEntry = endsToCheck[ei]!;
+            const dirX = endEntry.other.x - endEntry.pos.x;
+            const dirY = endEntry.other.y - endEntry.pos.y;
+            const dirLen = Math.hypot(dirX, dirY);
+
+            // Disambiguate co-located corner slots (e.g. Smelter overlapping corner pairs) by
+            // picking the slot whose outward normal aligns best with the sorter's outward vector.
+            let matchedPose: (typeof tSlots)[number] | undefined;
+            let bestDot = Number.NEGATIVE_INFINITY;
+            let allMatchingOccupied = true;
+            let anyMatched = false;
+            let fallbackOccupiedPose: (typeof tSlots)[number] | undefined;
+
             for (let si = 0; si < tSlots.length; si += 1) {
               const sPose = tSlots[si]!;
-              if (vec3LengthSq(vec3Sub(endGrid, sPose.gridPos)) <= SORTER_SLOT_COINCIDE_SQ) {
+              if (vec3LengthSq(vec3Sub(endEntry.pos, sPose.gridPos)) <= SORTER_SLOT_COINCIDE_SQ) {
+                anyMatched = true;
                 const off = tFIdx * 12 + sPose.index;
                 const sSorter = slotPool.slotSorterSlots[off] ?? -1;
-                const occupied =
+                const slotOccupied =
                   (slotPool.slotDirs[off] ?? 0) !== SLOT_DIR.None &&
                   sSorter >= 0 &&
                   (targetIncludes === undefined || targetIncludes(sSorter));
-                if (occupied) {
-                  pushMergeDiag(
-                    out,
-                    DiagnosticCode.SLOT_OCCUPIED,
-                    [buildingRef(item.srcId)],
-                    [slotRef(tId, sPose.index)],
-                  );
+                if (!slotOccupied) allMatchingOccupied = false;
+                else fallbackOccupiedPose ??= sPose;
+
+                if (dirLen > 1e-4) {
+                  const dot =
+                    (sPose.outwardNormal.x * dirX + sPose.outwardNormal.y * dirY) / dirLen;
+                  if (dot > bestDot + 1e-4 || (Math.abs(dot - bestDot) <= 1e-4 && !slotOccupied)) {
+                    bestDot = dot;
+                    matchedPose = sPose;
+                  }
                 }
               }
+            }
+
+            if (!anyMatched) continue;
+
+            if (matchedPose) {
+              const off = tFIdx * 12 + matchedPose.index;
+              const sSorter = slotPool.slotSorterSlots[off] ?? -1;
+              const occupied =
+                (slotPool.slotDirs[off] ?? 0) !== SLOT_DIR.None &&
+                sSorter >= 0 &&
+                (targetIncludes === undefined || targetIncludes(sSorter));
+              if (occupied) {
+                pushMergeDiag(
+                  out,
+                  DiagnosticCode.SLOT_OCCUPIED,
+                  [buildingRef(item.srcId)],
+                  [slotRef(tId, matchedPose.index)],
+                );
+              }
+            } else if (allMatchingOccupied && fallbackOccupiedPose) {
+              pushMergeDiag(
+                out,
+                DiagnosticCode.SLOT_OCCUPIED,
+                [buildingRef(item.srcId)],
+                [slotRef(tId, fallbackOccupiedPose.index)],
+              );
             }
           }
         }
@@ -2017,10 +2169,53 @@ export function diagnoseMerge(
     }
   }
   const srcEjectors = srcSpacingBuckets[EJECTOR_SPACING_GROUP_INDEX]!;
-  const targetSlots = targetBinding.collectSlots();
   const tgtEjectors: SpacingEntry[] = [];
-  if (hasAnySrcSpacing || targetSlots.length > 0) {
-    const tgtSpacingBuckets: SpacingEntry[][] = SPACING_RULE_GROUPS.map(() => []);
+  let cachedFilteredTargetSlots: number[] | null = null;
+  const getFilteredTargetSlots = (): number[] => {
+    cachedFilteredTargetSlots ??= targetBinding.collectSlots();
+    return cachedFilteredTargetSlots;
+  };
+  const tgtSpacingBuckets: SpacingEntry[][] = SPACING_RULE_GROUPS.map(() => []);
+
+  if (targetAux !== null) {
+    // Fast path for unfiltered target factory: touch ONLY cached slots belonging to active spacing
+    // rule groups or EM Rail Ejectors instead of scanning all N target buildings.
+    const tgtEjectorSlots = targetAux.spacingSlotsByGroup[EJECTOR_SPACING_GROUP_INDEX]!;
+    for (let ti = 0; ti < tgtEjectorSlots.length; ti += 1) {
+      const tSlot = tgtEjectorSlots[ti]!;
+      const entry: SpacingEntry = {
+        id: targetStore.buildingId[tSlot] ?? 0,
+        kindCode: KIND_CODE.EMRailEjector,
+        x: targetStore.posX[tSlot] ?? 0,
+        y: targetStore.posY[tSlot] ?? 0,
+        z: targetStore.posZ[tSlot] ?? 0,
+        scaleX: getSlotScaleX(targetStore, tSlot, latCtx),
+      };
+      tgtEjectors.push(entry);
+      if (srcEjectors.length > 0) {
+        tgtSpacingBuckets[EJECTOR_SPACING_GROUP_INDEX]!.push(entry);
+      }
+    }
+    if (hasAnySrcSpacing) {
+      for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
+        if (g === EJECTOR_SPACING_GROUP_INDEX || srcSpacingBuckets[g]!.length === 0) continue;
+        const groupSlots = targetAux.spacingSlotsByGroup[g]!;
+        const bucket = tgtSpacingBuckets[g]!;
+        for (let ti = 0; ti < groupSlots.length; ti += 1) {
+          const tSlot = groupSlots[ti]!;
+          bucket.push({
+            id: targetStore.buildingId[tSlot] ?? 0,
+            kindCode: targetStore.kind[tSlot] ?? 0,
+            x: targetStore.posX[tSlot] ?? 0,
+            y: targetStore.posY[tSlot] ?? 0,
+            z: targetStore.posZ[tSlot] ?? 0,
+            scaleX: getSlotScaleX(targetStore, tSlot, latCtx),
+          });
+        }
+      }
+    }
+  } else {
+    const targetSlots = getFilteredTargetSlots();
     for (let ti = 0; ti < targetSlots.length; ti += 1) {
       const tSlot = targetSlots[ti]!;
       const tKind = targetStore.kind[tSlot] ?? 0;
@@ -2060,30 +2255,26 @@ export function diagnoseMerge(
         }
       }
     }
-    if (hasAnySrcSpacing) {
-      for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
-        runCrossSpacingDiagnostics(
-          SPACING_RULE_GROUPS[g]!,
-          srcSpacingBuckets[g]!,
-          tgtSpacingBuckets[g]!,
-          latCtx.active,
-          out,
-        );
-      }
+  }
 
-      const srcShields = srcSpacingBuckets[SHIELD_SPACING_GROUP_INDEX]!;
-      if (srcShields.length > 0) {
-        const tgtShieldCount = tgtSpacingBuckets[SHIELD_SPACING_GROUP_INDEX]!.length;
-        if (tgtShieldCount + srcShields.length > MAX_SHIELD_GENERATORS) {
-          const startIdx = Math.max(0, MAX_SHIELD_GENERATORS - tgtShieldCount);
-          for (let i = startIdx; i < srcShields.length; i += 1) {
-            pushMergeDiag(
-              out,
-              DiagnosticCode.EXCEEDED_MAXIMUM,
-              [buildingRef(srcShields[i]!.id)],
-              [],
-            );
-          }
+  if (hasAnySrcSpacing) {
+    for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
+      runCrossSpacingDiagnostics(
+        SPACING_RULE_GROUPS[g]!,
+        srcSpacingBuckets[g]!,
+        tgtSpacingBuckets[g]!,
+        latCtx.active,
+        out,
+      );
+    }
+
+    const srcShields = srcSpacingBuckets[SHIELD_SPACING_GROUP_INDEX]!;
+    if (srcShields.length > 0) {
+      const tgtShieldCount = tgtSpacingBuckets[SHIELD_SPACING_GROUP_INDEX]!.length;
+      if (tgtShieldCount + srcShields.length > MAX_SHIELD_GENERATORS) {
+        const startIdx = Math.max(0, MAX_SHIELD_GENERATORS - tgtShieldCount);
+        for (let i = startIdx; i < srcShields.length; i += 1) {
+          pushMergeDiag(out, DiagnosticCode.EXCEEDED_MAXIMUM, [buildingRef(srcShields[i]!.id)], []);
         }
       }
     }
@@ -2100,7 +2291,10 @@ export function diagnoseMerge(
     }
     if (srcBeaconIds.length > 0) {
       let tgtBeaconCount = 0;
-      if (targetStore.holoBeaconPool.count > 0) {
+      if (targetAux !== null) {
+        tgtBeaconCount = targetAux.holoBeaconCount;
+      } else if (targetStore.holoBeaconPool.count > 0) {
+        const targetSlots = getFilteredTargetSlots();
         for (let i = 0; i < targetSlots.length; i += 1) {
           const tSlot = targetSlots[i]!;
           if ((targetStore.kind[tSlot] ?? 0) === KIND_CODE.HoloBeacon) {
@@ -2168,23 +2362,43 @@ export function diagnoseMerge(
       );
     }
   }
-  if (srcEjectors.length > 0 && targetSlots.length > 0) {
+  if (srcEjectors.length > 0 && targetStore.count > 0) {
     const tgtBlockers: EjectorBlockerEntry[] = [];
-    for (let ti = 0; ti < targetSlots.length; ti += 1) {
-      const tSlot = targetSlots[ti]!;
-      const blocker = createEjectorBlockerEntry(
-        targetStore.buildingId[tSlot] ?? 0,
-        targetStore.itemId[tSlot] ?? 0,
-        targetStore.kind[tSlot] ?? 0,
-        targetStore.variant[tSlot] ?? 0,
-        targetStore.posX[tSlot] ?? 0,
-        targetStore.posY[tSlot] ?? 0,
-        targetStore.posZ[tSlot] ?? 0,
-        targetStore.yaw[tSlot] ?? 0,
-        latCtx,
-      );
-      if (blocker !== null) {
-        tgtBlockers.push(blocker);
+    if (targetAux !== null) {
+      for (let tSlot = 0; tSlot < targetStore.count; tSlot += 1) {
+        const blocker = createEjectorBlockerEntry(
+          targetStore.buildingId[tSlot] ?? 0,
+          targetStore.itemId[tSlot] ?? 0,
+          targetStore.kind[tSlot] ?? 0,
+          targetStore.variant[tSlot] ?? 0,
+          targetStore.posX[tSlot] ?? 0,
+          targetStore.posY[tSlot] ?? 0,
+          targetStore.posZ[tSlot] ?? 0,
+          targetStore.yaw[tSlot] ?? 0,
+          latCtx,
+        );
+        if (blocker !== null) {
+          tgtBlockers.push(blocker);
+        }
+      }
+    } else {
+      const targetSlots = getFilteredTargetSlots();
+      for (let ti = 0; ti < targetSlots.length; ti += 1) {
+        const tSlot = targetSlots[ti]!;
+        const blocker = createEjectorBlockerEntry(
+          targetStore.buildingId[tSlot] ?? 0,
+          targetStore.itemId[tSlot] ?? 0,
+          targetStore.kind[tSlot] ?? 0,
+          targetStore.variant[tSlot] ?? 0,
+          targetStore.posX[tSlot] ?? 0,
+          targetStore.posY[tSlot] ?? 0,
+          targetStore.posZ[tSlot] ?? 0,
+          targetStore.yaw[tSlot] ?? 0,
+          latCtx,
+        );
+        if (blocker !== null) {
+          tgtBlockers.push(blocker);
+        }
       }
     }
     runEjectorBlockedDiagnostics(
@@ -2203,7 +2417,6 @@ export function diagnoseMerge(
   }
 
   // 5. Unified BELT_OVERLAP (BVH-localized target candidates + transformed source, skipping target-target)
-  const sourceRecords = collectOverlapRecords(sourceBinding, "source", transform);
   let hasSourceBelt = false;
   const candidateTargetSlots = new Set<number>();
   for (let i = 0; i < srcItems.length; i += 1) {
@@ -2240,7 +2453,10 @@ export function diagnoseMerge(
       }
     }
   }
+  // Source-belt guard: if `source` has no conveyor belts, no cross-factory or source-internal
+  // BELT_OVERLAP can occur (target-target overlaps are skipped), so bypass record collection entirely.
   if (hasSourceBelt) {
+    const sourceRecords = collectOverlapRecords(sourceBinding, "source", transform);
     const targetRecords = collectOverlapRecordsForSlots(
       targetBinding,
       "target",

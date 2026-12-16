@@ -9,7 +9,7 @@ import type {
 import type { CanConsumePower } from "../power/capabilities.js";
 import type { CanProduce, CanProduceDraft } from "./capabilities.js";
 
-/** Creation options for adding a {@link ChemicalPlant} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link ChemicalPlant} via {@link BuildingDraftCollection.add}. */
 export interface ChemicalPlantInitOptions extends UprightBuildingInitOptions {
   /** Chemical plant tier item identifier. */
   readonly itemId: ChemicalPlantItemId;

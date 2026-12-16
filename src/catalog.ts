@@ -1,3 +1,17 @@
+/**
+ * Internal game-data facade adapting `@dspws/catalog` into flattened, frozen lookup tables
+ * tuned for `@dspws/core` hot paths.
+ *
+ * Design intent:
+ * - Single upstream dependency boundary: all prefab metadata, collider geometry, port/slot
+ *   local poses, recipe tables, and cargo constants flow through this module so internal
+ *   subsystems avoid repeated nested optional lookups on raw `PrefabDesc` objects.
+ * - Excludes `ItemId.AccumulatorFull` from `BuildingItemId` because placed blueprint entities
+ *   always instantiate the empty `Accumulator` building prefab (60 ground building items total,
+ *   grouped into 48 logical `BuildingKind` discriminants).
+ * - Precomputes frozen `ITEMS`, `RECIPES`, `BUILDING_SPECS`, and `SPLITTER_MODEL_PORTS` maps
+ *   at module load for O(1) indexed access during projection, validation, and collision checks.
+ */
 import {
   CARGO_TABLES as CATALOG_CARGO_TABLES,
   GAME_VERSION as CATALOG_GAME_VERSION,

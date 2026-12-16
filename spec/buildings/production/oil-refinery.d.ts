@@ -9,7 +9,7 @@ import type {
 import type { CanConsumePower } from "../power/capabilities.js";
 import type { CanProduce, CanProduceDraft } from "./capabilities.js";
 
-/** Creation options for adding an {@link OilRefinery} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link OilRefinery} via {@link BuildingDraftCollection.add}. */
 export interface OilRefineryInitOptions extends UprightBuildingInitOptions {
   /** Fixed oil refinery item identifier. */
   readonly itemId: typeof ItemId.OilRefinery;

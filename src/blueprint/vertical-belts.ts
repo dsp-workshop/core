@@ -1,3 +1,18 @@
+/**
+ * Lossless vertical conveyor belt micro-slope normalization and export restoration.
+ *
+ * Why this exists:
+ * - DSP's belt geometry solver cannot build a strictly zero-horizontal-offset vertical belt
+ *   without singular tangents, so in-game vertical belts carry a tiny horizontal taper along
+ *   `-yaw` proportional to `atan(1e-5 * |dz|) / GRID_RADIANS`.
+ * - On blueprint import (`normalizeVerticalBeltsOnImport`), maximal monotonic vertical runs
+ *   are detected (ordered downstream-before-upstream so direction-reversing runs anchor cleanly
+ *   on already-normalized sinks) and, if every node fits DSP's expected taper within float32
+ *   tolerance, snapped to crisp `(anchorX, anchorY)` coordinates inside `FactoryStore`.
+ * - On blueprint export (`applyVerticalBeltOffsetsOnExport`), purely vertical runs (`dx === 0
+ *   && dy === 0 && dz !== 0`) have DSP's exact micro-slope taper re-applied onto the exported
+ *   `BlueprintBuilding` records so the blueprint pastes without belt-tangent artifacts in-game.
+ */
 import type { BlueprintBuilding } from "@dspws/blueprint";
 import { type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
 

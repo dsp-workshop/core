@@ -1,3 +1,19 @@
+/**
+ * Power-grid connectivity, supply coverage, terminal, and plug-point analysis.
+ *
+ * Game-rule & caching design:
+ * - Planar Euclidean distance checks in factory grid XY (`withinPlanarDistance`):
+ *   - Two power nodes link when their horizontal distance is within `max(nodeA.connectDistance,
+ *     nodeB.connectDistance)`.
+ *   - A power supplier covers a consumer when its `powerCoverRadius > 0` covers the consumer's
+ *     effective plug point (`getConsumerPowerPoint`).
+ * - Multi-level Lab power inheritance: stacked `Lab` layers draw power through the lowest
+ *   visible layer in their stack (`stackBottomSlot` chain), matching DSP's stack-base plug rule.
+ * - Integer-packed 2D spatial hash (`POWER_CACHE_MAP` WeakMap, `packPowerCoords`): Buckets
+ *   nodes at `49`-grid cells (`NODE_CELL_GRIDS`, exceeding max substation link distance) and
+ *   consumers at `22`-grid cells (`CONSUMER_CELL_GRIDS`) so all neighborhood queries probe only
+ *   3x3 cells and invalidate automatically on `geometryRevision` or mid-edit op-count changes.
+ */
 import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { PowerConsumer, PowerNode, PowerSupplier } from "../contracts.js";
 import type { EditSession } from "../engine/edit-patch.js";

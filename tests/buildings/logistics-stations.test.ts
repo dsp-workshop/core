@@ -62,7 +62,7 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
     let ilsId = 0;
 
     editFactory(factory, (d) => {
-      const pls = d.add({
+      const pls = d.buildings.add({
         itemId: ItemId.PlanetaryLogisticsStation,
         position: { x: 0, y: 0, z: 0 },
       });
@@ -136,11 +136,11 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
       expectFactoryError(() => {
         pls.portBindings[1] = 0;
       }, FactoryErrorCode.INVALID_STATE);
-      const outBelt = d.add({
+      const outBelt = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.PlanetaryLogisticsStation, { x: 0, y: 0, z: 0 }, 0, 1),
       });
-      d.connect(mustAt(pls.ports, 1), outBelt);
+      d.buildings.connect(mustAt(pls.ports, 1), outBelt);
       pls.portBindings[1] = 0;
       expect(pls.portBindings[1]).toBe(0);
       // PLS cannot bind index 4 or 5 (only 0..3)
@@ -158,11 +158,11 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
       // Re-bind to empty slot 2, then verify disconnecting belt clears binding
       pls.portBindings[1] = 2;
       expect(pls.portBindings[1]).toBe(2);
-      d.disconnect(mustAt(pls.ports, 1));
+      d.buildings.disconnect(mustAt(pls.ports, 1));
       expect(pls.portBindings[1]).toBeUndefined();
 
       // ILS defaults and interstellar settings
-      const ils = d.add({
+      const ils = d.buildings.add({
         itemId: ItemId.InterstellarLogisticsStation,
         position: { x: 40, y: 0, z: 0 },
       });
@@ -195,11 +195,11 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
       ils.vesselAutoReplenish = true;
 
       // ILS port binding supports index 5 (dedicated Space Warper buffer)
-      const warperBelt = d.add({
+      const warperBelt = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.InterstellarLogisticsStation, { x: 40, y: 0, z: 0 }, 0, 11),
       });
-      d.connect(mustAt(ils.ports, 11), warperBelt);
+      d.buildings.connect(mustAt(ils.ports, 11), warperBelt);
       ils.portBindings[11] = 5;
       expect(ils.portBindings[11]).toBe(5);
       expectFactoryError(() => {
@@ -207,8 +207,8 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
       }, FactoryErrorCode.OUT_OF_RANGE);
     });
 
-    const pls = factory.getBuilding(plsId);
-    const ils = factory.getBuilding(ilsId);
+    const pls = factory.buildings.get(plsId);
+    const ils = factory.buildings.get(ilsId);
     if (pls?.kind !== BuildingKind.PlanetaryLogisticsStation) throw new Error("Expected PLS");
     if (ils?.kind !== BuildingKind.InterstellarLogisticsStation) throw new Error("Expected ILS");
     expect(pls.maxChargePower).toBe(48);
@@ -238,9 +238,9 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
     let plsId = 0;
 
     editFactory(factory, (d) => {
-      const depot = d.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 0, z: 0 } });
+      const depot = d.buildings.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 0, z: 0 } });
       depotId = depot.id;
-      const pls = d.add({
+      const pls = d.buildings.add({
         itemId: ItemId.PlanetaryLogisticsStation,
         position: { x: 20, y: 0, z: 0 },
       });
@@ -282,8 +282,8 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
     // Atomic rollback restores both FixedArrayDraft & StationStoreDraft mutations
     expect(() => {
       editFactory(factory, (d) => {
-        const depot = d.getBuilding(depotId);
-        const pls = d.getBuilding(plsId);
+        const depot = d.buildings.get(depotId);
+        const pls = d.buildings.get(plsId);
         if (depot?.kind !== BuildingKind.DepotMkI) throw new Error("Expected depot");
         if (pls?.kind !== BuildingKind.PlanetaryLogisticsStation) throw new Error("Expected PLS");
         depot.filterIds[0] = ItemId.Coal;
@@ -293,8 +293,8 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
       });
     }).toThrow("abort");
 
-    const depotAfter = factory.getBuilding(depotId);
-    const plsAfter = factory.getBuilding(plsId);
+    const depotAfter = factory.buildings.get(depotId);
+    const plsAfter = factory.buildings.get(plsId);
     if (depotAfter?.kind !== BuildingKind.DepotMkI) throw new Error("Expected depot");
     if (plsAfter?.kind !== BuildingKind.PlanetaryLogisticsStation) throw new Error("Expected PLS");
     expect(depotAfter.filterIds[0]).toBeUndefined();
@@ -309,17 +309,17 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
     let beltId = 0;
 
     editFactory(factory, (d) => {
-      const ils = d.add({
+      const ils = d.buildings.add({
         itemId: ItemId.InterstellarLogisticsStation,
         position: { x: 10, y: 10, z: 0 },
       });
       ilsId = ils.id;
-      const belt = d.add({
+      const belt = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.InterstellarLogisticsStation, { x: 10, y: 10, z: 0 }, 0, 2),
       });
       beltId = belt.id;
-      d.connect(mustAt(ils.ports, 2), belt);
+      d.buildings.connect(mustAt(ils.ports, 2), belt);
       mustAt(ils.storage, 0).itemId = ItemId.Graphene;
       mustAt(ils.storage, 0).maxCount = 15000;
       mustAt(ils.storage, 0).sandboxMode = StationStoreSandboxMode.KeepHalf;
@@ -334,14 +334,14 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
 
     // Disconnect output belt -> clears portBindings[2]; undo must restore both edge AND portBindings[2]
     editFactory(factory, (d) => {
-      const ils = d.getBuilding(ilsId);
+      const ils = d.buildings.get(ilsId);
       if (ils?.kind !== BuildingKind.InterstellarLogisticsStation) throw new Error("Expected ILS");
-      d.disconnect(mustAt(ils.ports, 2));
+      d.buildings.disconnect(mustAt(ils.ports, 2));
       expect(ils.portBindings[2]).toBeUndefined();
     });
     expect(history.undo()).toBe(true);
     {
-      const ils = factory.getBuilding(ilsId);
+      const ils = factory.buildings.get(ilsId);
       if (ils?.kind !== BuildingKind.InterstellarLogisticsStation) throw new Error("Expected ILS");
       expect(ils.ports[2]?.outputBelt?.id).toBe(beltId);
       expect(ils.portBindings[2]).toBe(0);
@@ -349,13 +349,13 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
 
     // Filtered clone excluding the belt drops the dangling portBinding; full clone preserves it
     const fullClone = cloneFactory(factory);
-    const fullIls = fullClone.getBuilding(ilsId);
+    const fullIls = fullClone.buildings.get(ilsId);
     if (fullIls?.kind !== BuildingKind.InterstellarLogisticsStation)
       throw new Error("Expected ILS");
     expect(fullIls.portBindings[2]).toBe(0);
 
     const stationOnly = cloneFactory(filterFactory(factory, [ilsId]));
-    const filteredIls = stationOnly.getBuilding(ilsId);
+    const filteredIls = stationOnly.buildings.get(ilsId);
     if (filteredIls?.kind !== BuildingKind.InterstellarLogisticsStation)
       throw new Error("Expected ILS");
     expect(filteredIls.ports[2]?.outputBelt).toBeUndefined();
@@ -365,10 +365,10 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
     const mergedTarget = createFactory();
     let mergedIlsId = 0;
     editFactory(mergedTarget, (d) => {
-      const idMap = d.merge(factory, { anchor: { x: 50, y: 0, z: 0 } });
+      const { buildings: idMap } = d.merge(factory, { anchor: { x: 50, y: 0, z: 0 } });
       mergedIlsId = idMap.get(ilsId)?.id ?? 0;
     });
-    const mergedIls = mergedTarget.getBuilding(mergedIlsId);
+    const mergedIls = mergedTarget.buildings.get(mergedIlsId);
     if (mergedIls?.kind !== BuildingKind.InterstellarLogisticsStation)
       throw new Error("Expected ILS");
     expect(mergedIls.portBindings[2]).toBe(0);
@@ -377,7 +377,7 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
 
     // Binary snapshot round-trip
     const snapshotRt = decodeFactory(encodeFactory(factory));
-    const snapIls = snapshotRt.getBuilding(ilsId);
+    const snapIls = snapshotRt.buildings.get(ilsId);
     if (snapIls?.kind !== BuildingKind.InterstellarLogisticsStation)
       throw new Error("Expected ILS");
     expect(snapIls.portBindings[2]).toBe(0);
@@ -413,31 +413,55 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
 
     // PLS-PLS < 15.0m -> STATION_TOO_CLOSE
     editFactory(f1, (d) => {
-      d.add({ itemId: ItemId.PlanetaryLogisticsStation, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.PlanetaryLogisticsStation, position: { x: grid149, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.PlanetaryLogisticsStation,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      d.buildings.add({
+        itemId: ItemId.PlanetaryLogisticsStation,
+        position: { x: grid149, y: 0, z: 0 },
+      });
     });
     expect(diagnoseFactory(f1).some((d) => d.code === DiagnosticCode.STATION_TOO_CLOSE)).toBe(true);
 
     // PLS-PLS > 15.0m -> OK
     const f2 = createFactory();
     editFactory(f2, (d) => {
-      d.add({ itemId: ItemId.PlanetaryLogisticsStation, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.PlanetaryLogisticsStation, position: { x: grid151, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.PlanetaryLogisticsStation,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      d.buildings.add({
+        itemId: ItemId.PlanetaryLogisticsStation,
+        position: { x: grid151, y: 0, z: 0 },
+      });
     });
     expect(diagnoseFactory(f2)).toEqual([]);
 
     // ILS-PLS < 29.0m -> STATION_TOO_CLOSE; > 29.0m -> OK
     const f3 = createFactory();
     editFactory(f3, (d) => {
-      d.add({ itemId: ItemId.InterstellarLogisticsStation, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.PlanetaryLogisticsStation, position: { x: grid289, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.InterstellarLogisticsStation,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      d.buildings.add({
+        itemId: ItemId.PlanetaryLogisticsStation,
+        position: { x: grid289, y: 0, z: 0 },
+      });
     });
     expect(diagnoseFactory(f3).some((d) => d.code === DiagnosticCode.STATION_TOO_CLOSE)).toBe(true);
 
     const f4 = createFactory();
     editFactory(f4, (d) => {
-      d.add({ itemId: ItemId.InterstellarLogisticsStation, position: { x: 0, y: 0, z: 0 } });
-      d.add({ itemId: ItemId.InterstellarLogisticsStation, position: { x: grid291, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.InterstellarLogisticsStation,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      d.buildings.add({
+        itemId: ItemId.InterstellarLogisticsStation,
+        position: { x: grid291, y: 0, z: 0 },
+      });
     });
     expect(diagnoseFactory(f4)).toEqual([]);
 
@@ -445,10 +469,16 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
     const target = createFactory();
     const source = createFactory();
     editFactory(target, (d) => {
-      d.add({ itemId: ItemId.InterstellarLogisticsStation, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.InterstellarLogisticsStation,
+        position: { x: 0, y: 0, z: 0 },
+      });
     });
     editFactory(source, (d) => {
-      d.add({ itemId: ItemId.PlanetaryLogisticsStation, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({
+        itemId: ItemId.PlanetaryLogisticsStation,
+        position: { x: 0, y: 0, z: 0 },
+      });
     });
     const mergeTooClose = diagnoseMerge(target, source, { anchor: { x: grid289, y: 0, z: 0 } });
     expect(mergeTooClose.some((d) => d.code === DiagnosticCode.STATION_TOO_CLOSE)).toBe(true);
@@ -460,14 +490,17 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
     let plsId = 0;
     let teslaId = 0;
     editFactory(fGround, (d) => {
-      plsId = d.add({
+      plsId = d.buildings.add({
         itemId: ItemId.PlanetaryLogisticsStation,
         position: { x: 0, y: 0, z: 1 },
       }).id;
-      teslaId = d.add({ itemId: ItemId.TeslaTower, position: { x: 5, y: 0, z: 0 } }).id;
+      teslaId = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 5, y: 0, z: 0 },
+      }).id;
     });
     expect(diagnoseFactory(fGround).some((d) => d.code === DiagnosticCode.NEED_GROUND)).toBe(true);
-    const pls = fGround.getBuilding(plsId);
+    const pls = fGround.buildings.get(plsId);
     if (pls?.kind !== BuildingKind.PlanetaryLogisticsStation) throw new Error("Expected PLS");
     expect(pls.resolvePowerSuppliers().map((n) => n.id)).toEqual([teslaId]);
   });

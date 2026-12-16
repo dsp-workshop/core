@@ -1,4 +1,6 @@
 import {
+  type BuildingCollection,
+  type BuildingDraftCollection,
   BuildingKind,
   blueprintToFactory,
   type ConveyorBelt,
@@ -50,46 +52,75 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
     let t2Id = 0;
 
     editFactory(factory, (d) => {
-      const b1 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
-      const b2 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 1, z: 0 } });
-      const b3 = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 2, z: 0 } });
-      const bSide = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: -1, y: 1, z: 0 } });
-      d.connect(b1, b2);
-      d.connect(bSide, b2);
-      d.connect(b2, b3);
+      const b1 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      const b2 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: 1, z: 0 },
+      });
+      const b3 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 0, y: 2, z: 0 },
+      });
+      const bSide = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: -1, y: 1, z: 0 },
+      });
+      d.buildings.connect(b1, b2);
+      d.buildings.connect(bSide, b2);
+      d.buildings.connect(b2, b3);
 
-      const mon = d.add({ itemId: ItemId.TrafficMonitor, position: { x: 0, y: 1, z: 0 } });
-      const coater = d.add({ itemId: ItemId.SprayCoater, position: { x: 0, y: 2, z: 0 } });
+      const mon = d.buildings.add({
+        itemId: ItemId.TrafficMonitor,
+        position: { x: 0, y: 1, z: 0 },
+      });
+      const coater = d.buildings.add({
+        itemId: ItemId.SprayCoater,
+        position: { x: 0, y: 2, z: 0 },
+      });
 
-      const spBase = d.add({
+      const spBase = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
         position: { x: 20, y: 0, z: 0 },
       });
-      const spTop = d.add({
+      const spTop = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
         position: { x: 20, y: 0, z: 2 },
       });
-      d.stack(spTop, spBase);
-      const spOut = d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 20, y: 1, z: 0 } });
+      d.buildings.stack(spTop, spBase);
+      const spOut = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 20, y: 1, z: 0 },
+      });
       const spP0 = spBase.ports[0];
       if (!spP0) throw new Error("Expected splitter port 0");
-      d.connect(spP0, spOut);
+      d.buildings.connect(spP0, spOut);
 
-      const asm = d.add({ itemId: ItemId.AssemblingMachineMkI, position: asmPos });
-      const sorter = d.add({
+      const asm = d.buildings.add({ itemId: ItemId.AssemblingMachineMkI, position: asmPos });
+      const sorter = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: { position: { x: 0, y: 2, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         output: { position: slot0Pos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
       });
-      d.connect(b3, sorter);
+      d.buildings.connect(b3, sorter);
       const asmSlot0 = asm.slots[0];
       if (!asmSlot0) throw new Error("Expected asm slot 0");
-      d.connect(sorter, asmSlot0);
+      d.buildings.connect(sorter, asmSlot0);
 
-      const t1 = d.add({ itemId: ItemId.TeslaTower, position: { x: 9, y: 0, z: 0 } });
-      const t2 = d.add({ itemId: ItemId.TeslaTower, position: { x: 18, y: 0, z: 0 } });
+      const t1 = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 9, y: 0, z: 0 } });
+      const t2 = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 18, y: 0, z: 0 } });
+
+      // BuildingDraftCollection is assignable to BuildingCollection and supports has(id)
+      const draftAsReadOnly: BuildingCollection = d.buildings;
+      const draftTyped: BuildingDraftCollection = d.buildings;
+      expect(draftAsReadOnly.size).toBe(13);
+      expect(draftTyped.has(b1.id)).toBe(true);
+      expect(draftTyped.has(99999)).toBe(false);
+      expect(draftAsReadOnly.has(t2.id)).toBe(true);
 
       b1Id = b1.id;
       b2Id = b2.id;
@@ -107,24 +138,39 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
     });
 
     // 1. Array of Building handles & numeric IDs + Set + predicate + chaining
-    const b2Handle = factory.getBuilding(b2Id)!;
+    expect(factory.buildings.has(b1Id)).toBe(true);
+    expect(factory.buildings.has(b2Id)).toBe(true);
+    expect(factory.buildings.has(99999)).toBe(false);
+    const b2Handle = factory.buildings.get(b2Id)!;
     const arrayView = filterFactory(factory, [b2Handle, b3Id, spTopId, asmId, monId, t1Id]);
-    expect(arrayView.buildings.map((b) => b.id)).toEqual([b2Id, b3Id, monId, spTopId, asmId, t1Id]);
-    expect(arrayView.getBuilding(b1Id)).toBeUndefined();
-    expect(arrayView.getBuilding(b2Id)?.id).toBe(b2Id);
+    expect(arrayView.buildings.size).toBe(6);
+    expect(arrayView.buildings.has(b1Id)).toBe(false);
+    expect(arrayView.buildings.has(b2Id)).toBe(true);
+    expect([...arrayView.buildings].map((b) => b.id)).toEqual([
+      b2Id,
+      b3Id,
+      monId,
+      spTopId,
+      asmId,
+      t1Id,
+    ]);
+    expect(arrayView.buildings.get(b1Id)).toBeUndefined();
+    expect(arrayView.buildings.get(b2Id)?.id).toBe(b2Id);
 
     // Chained filter intersects predicates
     const chainedView = filterFactory(arrayView, new Set([b2Id, b3Id, asmId, bSideId, t1Id]));
-    expect(chainedView.buildings.map((b) => b.id)).toEqual([b2Id, b3Id, asmId, t1Id]);
+    expect(chainedView.buildings.has(monId)).toBe(false);
+    expect(chainedView.buildings.has(asmId)).toBe(true);
+    expect([...chainedView.buildings].map((b) => b.id)).toEqual([b2Id, b3Id, asmId, t1Id]);
 
     const predView = filterFactory(factory, (id) => id === b2Id || id === monId || id === t1Id);
-    expect(predView.buildings.map((b) => b.id)).toEqual([b2Id, monId, t1Id]);
+    expect([...predView.buildings].map((b) => b.id)).toEqual([b2Id, monId, t1Id]);
 
     // 2. ROI link masking across navigation getters
-    const vB2 = arrayView.getBuilding(b2Id) as ConveyorBelt;
-    const vB3 = arrayView.getBuilding(b3Id) as ConveyorBelt;
-    const vSpTop = arrayView.getBuilding(spTopId);
-    const vAsm = arrayView.getBuilding(asmId);
+    const vB2 = arrayView.buildings.get(b2Id) as ConveyorBelt;
+    const vB3 = arrayView.buildings.get(b3Id) as ConveyorBelt;
+    const vSpTop = arrayView.buildings.get(spTopId);
+    const vAsm = arrayView.buildings.get(asmId);
     expect(vB2.inputBelts).toEqual([]); // b1 & bSide excluded
     expect(vB2.outputBelt?.id).toBe(b3Id); // b3 included
     expect(vB3.inputBelts.map((b) => b.id)).toEqual([b2Id]);
@@ -136,14 +182,14 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
 
     // Sorter-only view masks belt & slot links too
     const sorterOnly = filterFactory(factory, [sorterId]);
-    const vSorter = sorterOnly.getBuilding(sorterId);
+    const vSorter = sorterOnly.buildings.get(sorterId);
     if (vSorter?.kind !== BuildingKind.Sorter) throw new Error("Expected sorter");
     expect(vSorter.input.belt).toBeUndefined();
     expect(vSorter.output.slot).toBeUndefined();
 
     // Port masking when spOut excluded
     const spOnly = filterFactory(factory, [spBaseId, spTopId]);
-    const vSpBase = spOnly.getBuilding(spBaseId);
+    const vSpBase = spOnly.buildings.get(spBaseId);
     if (vSpBase?.kind !== BuildingKind.Splitter) throw new Error("Expected splitter");
     expect(vSpBase.stackTop?.id).toBe(spTopId);
     expect(vSpBase.ports[0]?.outputBelt).toBeUndefined();
@@ -151,9 +197,9 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
 
     // 3. ROI respected by analysis resolvers
     const beltMonOnly = filterFactory(factory, [b3Id, monId, coaterId]);
-    const roMon = beltMonOnly.getBuilding(monId)!;
-    const roCoater = beltMonOnly.getBuilding(coaterId)!;
-    const roB3 = beltMonOnly.getBuilding(b3Id)!;
+    const roMon = beltMonOnly.buildings.get(monId)!;
+    const roCoater = beltMonOnly.buildings.get(coaterId)!;
+    const roB3 = beltMonOnly.buildings.get(b3Id)!;
     if (
       roMon.kind !== BuildingKind.TrafficMonitor ||
       roCoater.kind !== BuildingKind.SprayCoater ||
@@ -167,8 +213,8 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
     expect(vB2.resolveMainInputBelt()).toBeUndefined(); // b1 & bSide outside
 
     const powerSub = filterFactory(factory, [t1Id, asmId]);
-    const roT1 = powerSub.getBuilding(t1Id);
-    const roAsm = powerSub.getBuilding(asmId);
+    const roT1 = powerSub.buildings.get(t1Id);
+    const roAsm = powerSub.buildings.get(asmId);
     if (roT1?.kind !== BuildingKind.TeslaTower) throw new Error("Expected TeslaTower");
     if (roAsm?.kind !== BuildingKind.AssemblingMachine) {
       throw new Error("Expected AssemblingMachine");
@@ -180,15 +226,15 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
 
     // 4. ROI respected by cloneFactory, encodeFactory/decodeFactory, and factoryToBlueprint
     const clonedSub = cloneFactory(chainedView);
-    expect(clonedSub.buildings.map((b) => b.id)).toEqual([b2Id, b3Id, asmId, t1Id]);
-    expect((clonedSub.getBuilding(b2Id) as ConveyorBelt).inputBelts).toEqual([]);
-    expect((clonedSub.getBuilding(b2Id) as ConveyorBelt).outputBelt?.id).toBe(b3Id);
+    expect([...clonedSub.buildings].map((b) => b.id)).toEqual([b2Id, b3Id, asmId, t1Id]);
+    expect((clonedSub.buildings.get(b2Id) as ConveyorBelt).inputBelts).toEqual([]);
+    expect((clonedSub.buildings.get(b2Id) as ConveyorBelt).outputBelt?.id).toBe(b3Id);
 
     const encodedSub = decodeFactory(encodeFactory(chainedView));
-    expect(encodedSub.buildings.map((b) => b.id)).toEqual([b2Id, b3Id, asmId, t1Id]);
+    expect([...encodedSub.buildings].map((b) => b.id)).toEqual([b2Id, b3Id, asmId, t1Id]);
 
     const bpSub = blueprintToFactory(factoryToBlueprint(chainedView));
-    expect(bpSub.buildings).toHaveLength(4);
+    expect(bpSub.buildings.size).toBe(4);
     expect(vB3.resolveAttachedTrafficMonitors()).toEqual([]);
   });
 
@@ -200,31 +246,31 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
     let sDepot = 0;
 
     editFactory(source, (d) => {
-      const b1 = d.add({
+      const b1 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
         position: { x: 1, y: 0, z: 0 },
         yaw: 0,
       });
-      const b2 = d.add({
+      const b2 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkII,
         position: { x: 2, y: 0, z: 0 },
         yaw: 90,
       });
-      d.connect(b1, b2);
+      d.buildings.connect(b1, b2);
 
-      const sp = d.add({
+      const sp = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
         position: { x: 3, y: 0, z: 0 },
         yaw: 0,
       });
-      const depot = d.add({
+      const depot = d.buildings.add({
         itemId: ItemId.DepotMkI,
         position: { x: 3, y: 0, z: 2 },
         yaw: 0,
       });
-      d.stack(depot, sp);
-      d.connect(b2, sp.ports[3]!);
+      d.buildings.stack(depot, sp);
+      d.buildings.connect(b2, sp.ports[3]!);
 
       sBelt1 = b1.id;
       sBelt2 = b2.id;
@@ -236,7 +282,7 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
     for (const yaw of [0, 90, 180, 270] as const) {
       const anchor = { x: yaw, y: 10, z: 0 };
       const origin = { x: 1, y: 0, z: 0 };
-      const mapped = editFactory(target, (d) => {
+      const { buildings: mapped } = editFactory(target, (d) => {
         return d.merge(source, { origin, anchor, yaw });
       });
       expect(mapped.size).toBe(4);
@@ -265,23 +311,26 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
     }
 
     // Self-merge snapshots source before mutating target so it never infinite-loops!
-    const countBeforeSelfMerge = target.buildings.length;
-    const selfMap = editFactory(target, (d) => d.merge(target, { anchor: { x: 500, y: 0, z: 0 } }));
+    const countBeforeSelfMerge = target.buildings.size;
+    const { buildings: selfMap } = editFactory(target, (d) =>
+      d.merge(target, { anchor: { x: 500, y: 0, z: 0 } }),
+    );
     expect(selfMap.size).toBe(countBeforeSelfMerge);
-    expect(target.buildings).toHaveLength(countBeforeSelfMerge * 2);
+    expect(target.buildings.size).toBe(countBeforeSelfMerge * 2);
 
     // Full rollback when throwing after draft.merge in the same editFactory call
-    const beforeCount = target.buildings.length;
+    const beforeCount = target.buildings.size;
     let rolledBackHandleId = 0;
     expect(() =>
       editFactory(target, (d) => {
         const res = d.merge(source, { anchor: { x: 800, y: 0, z: 0 } });
-        rolledBackHandleId = res.get(sBelt1)?.id ?? 0;
+        rolledBackHandleId = res.buildings.get(sBelt1)?.id ?? 0;
         throw new Error("abort-merge");
       }),
     ).toThrow("abort-merge");
-    expect(target.buildings).toHaveLength(beforeCount);
-    expect(target.getBuilding(rolledBackHandleId)).toBeUndefined();
+    expect(target.buildings.size).toBe(beforeCount);
+    expect(target.buildings.get(rolledBackHandleId)).toBeUndefined();
+    expect(target.buildings.has(rolledBackHandleId)).toBe(false);
 
     // Non-finite yaw rejected with INVALID_ARGUMENT
     expect(() =>
@@ -296,5 +345,79 @@ describe("Zero-copy FactoryView (filterFactory) and Draft.merge", () => {
     } catch (err) {
       expect((err as FactoryError).code).toBe(FactoryErrorCode.INVALID_ARGUMENT);
     }
+  });
+
+  it("disambiguates co-located smelter corner slots by outward direction during diagnoseMerge", async () => {
+    const { BUILDING_SPECS } = await import("../src/catalog.js");
+    const { GRID_METRES, LAYER_METRES } = await import("../src/catalog.js");
+    const { DiagnosticCode, diagnoseMerge, filterFactory } = await import("../src/index.js");
+
+    const poses = BUILDING_SPECS[ItemId.ArcSmelter].slotPoses;
+    const p5 = poses[5]!.position;
+    const p6 = poses[6]!.position;
+    const g5 = {
+      x: Math.fround(p5.x / GRID_METRES),
+      y: Math.fround(p5.z / GRID_METRES),
+      z: Math.fround(p5.y / LAYER_METRES),
+    };
+    const g6 = {
+      x: Math.fround(p6.x / GRID_METRES),
+      y: Math.fround(p6.z / GRID_METRES),
+      z: Math.fround(p6.y / LAYER_METRES),
+    };
+
+    const target = createFactory();
+    editFactory(target, (d) => {
+      const sm = d.buildings.add({
+        itemId: ItemId.ArcSmelter,
+        position: { x: 0, y: 0, z: 0 },
+        yaw: 0,
+      });
+      const southBelt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: g6.x, y: g6.y - 1.5, z: 0 },
+        yaw: 0,
+      });
+      const existingSouth = d.buildings.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: g6, rotation: poses[6]!.rotation },
+        output: { position: southBelt.position, rotation: poses[6]!.rotation },
+      });
+      d.buildings.connect(sm.slots[6]!, existingSouth);
+      d.buildings.connect(existingSouth, southBelt);
+    });
+
+    // Adding a perpendicular East sorter on co-located corner slot 5 must NOT trigger SLOT_OCCUPIED.
+    const eastFactory = createFactory();
+    let eastId = 0;
+    editFactory(eastFactory, (d) => {
+      const eastBelt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: g5.x + 1.5, y: g5.y, z: 0 },
+        yaw: 90,
+      });
+      const eastSorter = d.buildings.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: g5, rotation: poses[5]!.rotation },
+        output: { position: eastBelt.position, rotation: poses[5]!.rotation },
+      });
+      eastId = eastSorter.id;
+    });
+    const eastDiags = diagnoseMerge(target, filterFactory(eastFactory, new Set([eastId])));
+    expect(eastDiags.some((d) => d.code === DiagnosticCode.SLOT_OCCUPIED)).toBe(false);
+
+    // Targeting the already-occupied South direction (slot 6) STILL reports SLOT_OCCUPIED.
+    const dupSouthFactory = createFactory();
+    let dupSouthId = 0;
+    editFactory(dupSouthFactory, (d) => {
+      const dupSouth = d.buildings.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: g6, rotation: poses[6]!.rotation },
+        output: { position: { x: g6.x, y: g6.y - 1.5, z: 0 }, rotation: poses[6]!.rotation },
+      });
+      dupSouthId = dupSouth.id;
+    });
+    const southDiags = diagnoseMerge(target, filterFactory(dupSouthFactory, new Set([dupSouthId])));
+    expect(southDiags.some((d) => d.code === DiagnosticCode.SLOT_OCCUPIED)).toBe(true);
   });
 });

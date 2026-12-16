@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ItemId, RecipeId } from "../../src/catalog.js";
 import { cloneFactoryStore, cloneFactoryStoreView } from "../../src/engine/clone.js";
-import { createFactoryColumns } from "../../src/engine/columns-view.js";
+import { createBuildingColumns } from "../../src/engine/columns-view.js";
 import { applyPatch, runEdit } from "../../src/engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../../src/engine/error.js";
 import {
@@ -21,7 +21,7 @@ function cloneSelection(store: FactoryStore, ids: readonly number[]): FactorySto
 describe("Atomic EditSession and FactoryPatch undo/redo", () => {
   it("returns undefined for no-op edits without bumping revisions", () => {
     const store = createFactoryStore();
-    const cols = createFactoryColumns(store);
+    const cols = createBuildingColumns(store);
 
     runEdit(store, (d) => {
       d.add({ itemId: ItemId.AssemblingMachineMkI, position: { x: 0, y: 0, z: 0 } });
@@ -91,7 +91,7 @@ describe("Atomic EditSession and FactoryPatch undo/redo", () => {
 
   it("performs exact LIFO rollback on exception, restoring swap-removes, nextId, and invalidating new handles", () => {
     const store = createFactoryStore();
-    const cols = createFactoryColumns(store);
+    const cols = createBuildingColumns(store);
 
     let belt1 = 0;
     let belt2 = 0;
@@ -176,7 +176,7 @@ describe("Atomic EditSession and FactoryPatch undo/redo", () => {
   it("supports arbitrary O(delta) undo/redo involutions and rejects foreign/stale patches", () => {
     const storeA = createFactoryStore();
     const storeB = createFactoryStore();
-    const colsA = createFactoryColumns(storeA);
+    const colsA = createBuildingColumns(storeA);
 
     let b1 = 0;
     let b2 = 0;

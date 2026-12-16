@@ -7,7 +7,7 @@ import type {
 } from "../building.js";
 import type { CanConsumePower } from "../power/capabilities.js";
 
-/** Creation options for adding an {@link EMRailEjector} via {@link FactoryDraft.add}. */
+/** Creation options for adding an {@link EMRailEjector} via {@link BuildingDraftCollection.add}. */
 export interface EMRailEjectorInitOptions extends UprightBuildingInitOptions {
   /** Fixed EM-Rail Ejector item identifier. */
   readonly itemId: typeof ItemId.EMRailEjector;

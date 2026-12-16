@@ -2,7 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "../building.js";
 import type { CanSupplyPower } from "./capabilities.js";
 
-/** Creation options for adding a {@link WindTurbine} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link WindTurbine} via {@link BuildingDraftCollection.add}. */
 export interface WindTurbineInitOptions extends UprightBuildingInitOptions {
   /** Fixed wind turbine item identifier. */
   readonly itemId: typeof ItemId.WindTurbine;

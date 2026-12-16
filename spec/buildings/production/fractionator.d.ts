@@ -7,7 +7,7 @@ import type {
 } from "../building.js";
 import type { CanConsumePower } from "../power/capabilities.js";
 
-/** Creation options for adding a {@link Fractionator} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link Fractionator} via {@link BuildingDraftCollection.add}. */
 export interface FractionatorInitOptions extends UprightBuildingInitOptions {
   /** Fixed fractionator item identifier. */
   readonly itemId: typeof ItemId.Fractionator;

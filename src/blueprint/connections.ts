@@ -1,3 +1,21 @@
+/**
+ * Native DSP blueprint connection and vertical stacking projection (`import` / `export`).
+ *
+ * Game-protocol alignment:
+ * - Native blueprints may serialize the same link on either or both endpoints (`outputObjIndex`
+ *   on the upstream record and/or `inputObjIndex` on the downstream record). `importConnectionsAndStacks`
+ *   deduplicates all links via a canonical key before applying stacks first, then cargo edges.
+ * - Stacking slot conventions match DSP's `BuildTool_BlueprintPaste`: standard multi-level
+ *   buildings link via `15 -> 14` (upper `inputObjIndex = lower`, `inputFromSlot = 15`,
+ *   `inputToSlot = 14`), whereas `LogisticsDistributor` mounts on a depot via `13 -> 0`.
+ * - Geometry validation on import: enforces DSP's squared-metre distance caps for belt-to-belt
+ *   (`5.3`), belt-to-port (`16`, or `28` for OilExtractor), sorter-to-belt (`5`), and strict
+ *   joint/yaw alignment for stacked buildings (including the mandatory 90-degree yaw offset of
+ *   `DepotMkII` stacked onto `BattlefieldAnalysisBase`).
+ * - Sorter slot snapping: when importing `SlotToSorter` or `SorterToSlot`, snaps the sorter
+ *   endpoint onto the exact computed world-grid slot pose so round-tripped blueprints stay
+ *   within DSP's slot-coincidence tolerance.
+ */
 import type { BlueprintBuilding } from "@dspws/blueprint";
 import { computeSlotWorldGridPosition } from "../buildings/connections.js";
 import { getStackJointLocal } from "../buildings/stacking.js";

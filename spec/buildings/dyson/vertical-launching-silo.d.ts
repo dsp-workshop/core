@@ -7,7 +7,7 @@ import type {
 } from "../building.js";
 import type { CanConsumePower } from "../power/capabilities.js";
 
-/** Creation options for adding a {@link VerticalLaunchingSilo} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link VerticalLaunchingSilo} via {@link BuildingDraftCollection.add}. */
 export interface VerticalLaunchingSiloInitOptions extends UprightBuildingInitOptions {
   /** Fixed vertical launching silo item identifier. */
   readonly itemId: typeof ItemId.VerticalLaunchingSilo;

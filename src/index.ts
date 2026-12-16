@@ -1,3 +1,16 @@
+/**
+ * Public entry point for `@dspws/core`.
+ *
+ * Exposes the read-only factory handle model (`Factory`, `FactoryView`, `AnyBuilding`),
+ * scoped atomic editing (`editFactory`), zero-copy ROI filtering (`filterFactory`),
+ * deep cloning (`cloneFactory`), binary snapshot codec (`encodeFactory` / `decodeFactory`),
+ * lossless DSP blueprint projection (`blueprintToFactory` / `factoryToBlueprint`),
+ * undo/redo history (`createHistory`), DSP placement diagnostics (`diagnoseFactory` /
+ * `diagnoseMerge`), and SoA column accessors (`BuildingColumns`).
+ *
+ * Internal SoA stores, mutation sessions, and spatial indices remain encapsulated behind
+ * `WeakMap`-backed handles so callers cannot bypass invariants or mutate outside transactions.
+ */
 export type { BlueprintExportOptions } from "./blueprint/projection.js";
 export {
   type AssemblingMachineItemId,
@@ -40,6 +53,8 @@ export {
   type BattlefieldAnalysisBaseDraft,
   type BattlefieldAnalysisBaseInitOptions,
   type Building,
+  type BuildingCollection,
+  type BuildingDraftCollection,
   type BuildingInitOptions,
   type CanCharge,
   type CanChargeDraft,
@@ -97,8 +112,11 @@ export {
   type EnergyExchangerInitOptions,
   EnergyExchangerMode,
   type Factory,
+  type FactoryBuildingCollection,
   type FactoryDraft,
   type FactoryHistory,
+  type FactoryMergeOptions,
+  type FactoryMergeResult,
   type FactoryView,
   type FixedArrayDraft,
   type Fractionator,
@@ -136,7 +154,6 @@ export {
   type LogisticsDistributorDraft,
   type LogisticsDistributorInitOptions,
   type MergeDiagnostic,
-  type MergeOptions,
   type MiniatureParticleCollider,
   type MiniatureParticleColliderDraft,
   type MiniatureParticleColliderInitOptions,
@@ -228,11 +245,11 @@ export {
 } from "./contracts.js";
 export { diagnoseFactory, diagnoseMerge } from "./diagnostics/index.js";
 export type {
-  FactoryColumns,
-  FactoryFloat32Column,
-  FactoryInt32Column,
-  FactoryUint8Column,
-  FactoryUint16Column,
+  BuildingColumns,
+  BuildingFloat32Column,
+  BuildingInt32Column,
+  BuildingUint8Column,
+  BuildingUint16Column,
 } from "./engine/columns-view.js";
 export { FactoryError, FactoryErrorCode } from "./engine/error.js";
 export { BuildingKind } from "./engine/factory-store.js";

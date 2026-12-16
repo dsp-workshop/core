@@ -27,7 +27,7 @@ export declare const HoloBeaconDetailLevel: {
 export type HoloBeaconDetailLevel =
   (typeof HoloBeaconDetailLevel)[keyof typeof HoloBeaconDetailLevel];
 
-/** Creation options for adding a {@link HoloBeacon} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link HoloBeacon} via {@link BuildingDraftCollection.add}. */
 export interface HoloBeaconInitOptions extends UprightBuildingInitOptions {
   /** Fixed holo beacon item identifier. */
   readonly itemId: typeof ItemId.HoloBeacon;

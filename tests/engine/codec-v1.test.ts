@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ItemId, RecipeId, SignalIconId, ToneId } from "../../src/catalog.js";
-import { createFactoryColumns } from "../../src/engine/columns-view.js";
+import { createBuildingColumns } from "../../src/engine/columns-view.js";
 import { runEdit } from "../../src/engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../../src/engine/error.js";
 import {
@@ -146,8 +146,8 @@ describe("DSPW v1 binary codec", () => {
     const sliced = padded.subarray(3, 3 + encoded.length);
 
     const decoded = decodeFactoryStoreV1(sliced);
-    const srcCols = createFactoryColumns(store);
-    const dstCols = createFactoryColumns(decoded);
+    const srcCols = createBuildingColumns(store);
+    const dstCols = createBuildingColumns(decoded);
 
     expect(dstCols.count).toBe(srcCols.count);
     expect(decoded.nextId).toBe(store.nextId);

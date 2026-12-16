@@ -1,3 +1,27 @@
+/**
+ * Dense Structure-of-Arrays (SoA) storage engine for `@dspws/core`.
+ *
+ * Memory & layout invariants:
+ * - Primary columns (`0..count - 1`) are always densely packed with zero holes. Deleting a
+ *   building performs O(1) swap-remove (`removeBuildingSlotDirect`) moving `count - 1` into
+ *   the freed slot and updating all cross-references (`idToSlot`, sparse pool `ownerSlot`,
+ *   edges, belt/port/slot back-pointers, and stack links).
+ * - Generational liveness: Every slot carries a monotonic `slotGen[slot]` bumped on allocation
+ *   so public handles detect stale or recycled slots in O(1).
+ * - Hybrid ID lookup: `idToSlot` is a dense `Int32Array` up to `MAX_DENSE_ID_CAPACITY` (2M)
+ *   for O(1) array indexing, spilling transparently to `overflowIdToSlot` (`Map`) only when
+ *   sparse/huge explicit IDs exceed the dense heuristic.
+ * - Sparse per-category pools (`beltPool`, `sorterPool`, `splitterPool`, `labPool`,
+ *   `monitorPool`, `sprayCoaterPool`, `depotPool`, `tankPool`, `port4Pool`, `productionPool`,
+ *   `fractionatorPool`, `stationPool`, `holoBeaconPool`): Linked from primary slots via
+ *   `sparseIndex[slot]` and back-linked via `pool.ownerSlot[poolIdx]`. Unconnected, unsignaled
+ *   conveyor belts defer `beltPool` allocation lazily until a signal or edge is attached.
+ * - Bit-packed `flags` column: Single-uint32 bitfields encode settings for turrets, logistics
+ *   distributors, battlefield analysis bases, ray receivers, energy exchangers, ejectors, and
+ *   tanks without extra sparse pool overhead.
+ * - Three monotonic dirty counters (`revision`, `geometryRevision`, `topologyRevision`) allow
+ *   renderers and diagnostic caches to invalidate only the subsystems affected by an edit.
+ */
 import {
   BUILDING_SPECS,
   type BuildingItemId,
@@ -179,6 +203,12 @@ export const CODE_TO_KIND: readonly BuildingKind[] = Object.freeze([
 
 export const KIND_TO_CODE: Readonly<Record<BuildingKind, KindCode>> = KIND_CODE;
 
+/**
+ * Per-building bit-packed flag layout stored in the primary `flags: Uint32Array` column.
+ *
+ * Bits are disjoint per `BuildingKind` family (production/tank/power flags vs. distributor
+ * vs. turret vs. battlefield analysis base) so common scalar settings avoid sparse pools.
+ */
 export const BUILDING_FLAGS = Object.freeze({
   FORCE_ACCELERATION: 1 << 0,
   RESEARCH_MODE: 1 << 1,
@@ -300,6 +330,14 @@ export function defaultTurretFlagsForKind(kindCode: number): number {
   }
 }
 
+/**
+ * Flat edge table kind discriminants.
+ *
+ * All explicit cargo links live in the store's dense edge arrays (`edgeKind`, `edgeFromSlot`,
+ * `edgeToSlot`, `edgeFromIndex`, `edgeToIndex`, `edgeOffset`) and are mirrored in O(1)
+ * adjacency fields on `beltPool`, `sorterPool`, `PortPool`, and `SlotPool` for fast traversal
+ * and O(1) swap-remove relocation.
+ */
 export const EDGE_KIND = Object.freeze({
   BeltToBelt: 0,
   BeltToSorter: 1,
@@ -3066,6 +3104,10 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
 
 /**
  * Restores a removed building snapshot back into `targetSlot` (inverting swap-remove if `targetSlot < count`).
+ *
+ * Used by undo/rollback (`edit-patch.ts`) and view cloning/merging to reconstruct exact dense
+ * slot positions and original `slotGen` values so previously captured read handles remain valid
+ * after undo/redo cycles.
  */
 export function restoreBuildingSnapshotAtSlot(
   store: FactoryStore,

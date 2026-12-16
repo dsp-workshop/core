@@ -7,7 +7,7 @@ import type {
   UprightBuildingInitOptions,
 } from "../building.js";
 
-/** Creation options for adding a {@link StorageTank} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link StorageTank} via {@link BuildingDraftCollection.add}. */
 export interface StorageTankInitOptions extends UprightBuildingInitOptions {
   /** Fixed fluid storage tank item identifier. */
   readonly itemId: typeof ItemId.StorageTank;

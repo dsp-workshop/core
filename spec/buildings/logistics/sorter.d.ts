@@ -32,7 +32,7 @@ export interface SorterEndpoint extends Pose {
   readonly slot: Slot | undefined;
 }
 
-/** Creation options for adding a {@link Sorter} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link Sorter} via {@link BuildingDraftCollection.add}. */
 export interface SorterInitOptions {
   /** Sorter tier item identifier. */
   readonly itemId: SorterItemId;

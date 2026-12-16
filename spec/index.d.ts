@@ -18,6 +18,17 @@ export {
   type UprightBuilding,
   type UprightBuildingInitOptions,
 } from "./buildings/building.js";
+export type {
+  BuildingCollection,
+  BuildingDraftCollection,
+} from "./buildings/collection.js";
+export type {
+  BuildingColumns,
+  BuildingFloat32Column,
+  BuildingInt32Column,
+  BuildingUint8Column,
+  BuildingUint16Column,
+} from "./buildings/columns.js";
 export {
   type BattlefieldAnalysisBase,
   type BattlefieldAnalysisBaseDraft,
@@ -291,13 +302,6 @@ export {
   ToneId,
 } from "./catalog/index.js";
 export { decodeFactory, encodeFactory } from "./codec.js";
-export type {
-  FactoryColumns,
-  FactoryFloat32Column,
-  FactoryInt32Column,
-  FactoryUint8Column,
-  FactoryUint16Column,
-} from "./columns.js";
 export {
   type DiagnoseMergeOptions,
   type DiagnoseOptions,
@@ -314,10 +318,12 @@ export {
   createFactory,
   editFactory,
   type Factory,
+  type FactoryBuildingCollection,
   type FactoryDraft,
+  type FactoryMergeOptions,
+  type FactoryMergeResult,
   type FactoryView,
   filterFactory,
-  type MergeOptions,
 } from "./factory.js";
 export type {
   CircularSector,

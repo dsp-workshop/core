@@ -288,7 +288,7 @@ export interface HasSlots {
   readonly slots: readonly Slot[];
 }
 
-/** Capability for buildings that support vertical stacking via {@link FactoryDraft.stack}. */
+/** Capability for buildings that support vertical stacking via {@link BuildingDraftCollection.stack}. */
 export interface CanStack {
   /** Immediately underlying stacked building, or `undefined` if unstacked. */
   readonly stackBottom: (AnyBuilding & CanStack) | undefined;

@@ -18,7 +18,7 @@ export declare const RayReceiverMode: {
 /** Union of valid {@link RayReceiverMode} values. */
 export type RayReceiverMode = (typeof RayReceiverMode)[keyof typeof RayReceiverMode];
 
-/** Creation options for adding a {@link RayReceiver} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link RayReceiver} via {@link BuildingDraftCollection.add}. */
 export interface RayReceiverInitOptions extends UprightBuildingInitOptions {
   /** Fixed ray receiver item identifier. */
   readonly itemId: typeof ItemId.RayReceiver;

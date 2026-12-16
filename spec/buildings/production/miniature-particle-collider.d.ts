@@ -9,7 +9,7 @@ import type {
 import type { CanConsumePower } from "../power/capabilities.js";
 import type { CanProduce, CanProduceDraft } from "./capabilities.js";
 
-/** Creation options for adding a {@link MiniatureParticleCollider} via {@link FactoryDraft.add}. */
+/** Creation options for adding a {@link MiniatureParticleCollider} via {@link BuildingDraftCollection.add}. */
 export interface MiniatureParticleColliderInitOptions extends UprightBuildingInitOptions {
   /** Fixed miniature particle collider item identifier. */
   readonly itemId: typeof ItemId.MiniatureParticleCollider;

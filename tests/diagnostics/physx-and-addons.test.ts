@@ -88,8 +88,9 @@ describe("diagnostics calibration parity", () => {
         `${c.id} accepted=${c.accepted}, diags=${JSON.stringify(diags)}`,
       ).toBe(c.accepted);
 
-      const monitor = factory.buildings.find((b) => b.kind === BuildingKind.TrafficMonitor);
-      const coater = factory.buildings.find((b) => b.kind === BuildingKind.SprayCoater);
+      const buildings = [...factory.buildings];
+      const monitor = buildings.find((b) => b.kind === BuildingKind.TrafficMonitor);
+      const coater = buildings.find((b) => b.kind === BuildingKind.SprayCoater);
       let isLinked = false;
       if (monitor !== undefined && monitor.kind === BuildingKind.TrafficMonitor) {
         isLinked = monitor.resolveMonitoredBelt() !== undefined;
