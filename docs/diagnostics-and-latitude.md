@@ -1,0 +1,62 @@
+# Placement Diagnostics & Planetary Latitude Checks
+
+English | [简体中文](./diagnostics-and-latitude.zh-CN.md)
+
+`@dspws/core` provides two pure-TypeScript, non-mutating diagnostic entry points aligned with native *Dyson Sphere Program* blueprint-paste validation rules:
+
+- `diagnoseFactory(factory: FactoryView, options?: DiagnoseOptions): readonly Diagnostic[]`
+- `diagnoseMerge(target: FactoryView, source: FactoryView, options?: DiagnoseMergeOptions): readonly MergeDiagnostic[]`
+
+## Usage
+
+```ts
+import { diagnoseFactory, diagnoseMerge, filterFactory } from "@dspws/core";
+
+// 1. Validate an entire factory at up to 45° target planetary latitude
+const issues = diagnoseFactory(factory, { maxLatitude: 45 });
+
+// 2. Preview pasting a module at (anchor, yaw) while excluding reused seam belts
+const incomingView = filterFactory(moduleFactory, (id) => !reusedSeamIds.has(id));
+const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
+  origin: { x: 0, y: 0, z: 0 },
+  anchor: { x: 24, y: 0, z: 0 },
+  yaw: 90,
+  maxLatitude: 30,
+});
+```
+
+`diagnoseMerge` checks both `source`-against-`target` and internal `source`-against-`source` conflicts, returning two-sided `MergeDiagnostic` objects (`{ code, source: DiagnosticRef[], target: DiagnosticRef[] }`). Target auxiliary indices (`StoreMergeAuxIndex`) and source self-diagnostics (`SOURCE_SELF_DIAG_CACHE`) are cached by revision so dragging large paste ghosts across huge factories stays fast.
+
+## All `25` Diagnostic Codes (`DiagnosticCode`)
+
+| Category | Code | Native Rule Checked |
+| --- | --- | --- |
+| **Collision & Overlap** | `COLLIDE` | 3D SAT OBB–OBB and sphere–OBB build collider overlap via dynamic BVH (with latitude-compressed longitudinal scale). |
+| | `BELT_OVERLAP` | Same-tier conveyor belt nodes falling into the same `0.2 m` spherical blueprint deduplication bucket. |
+| **Support & Bounds** | `NEED_GROUND` | Elevated building lacks ground or valid stacked support beneath it. |
+| | `NEED_DEPOT` | `LogisticsDistributor` lacks a valid top-layer `DepotMkI`/`DepotMkII` directly underneath with matching yaw. |
+| | `STACK_LIMIT` | Vertical stack exceeds family limit (`8` layers, or `15` for `Lab`). |
+| | `OUT_OF_HEIGHT` | Building elevation lies outside the supported planetary height range. |
+| | `OUT_OF_LATITUDE_BOUNDS` | North–south span exceeds the selected `maxLatitude` planetary zone capacity. |
+| **Ports, Slots & Sorters** | `PORT_OCCUPIED` | Incoming belt targets a building port already occupied by another belt. |
+| | `PORT_CONFLICT` | Belt endpoint conflicts with an adjacent building port mouth or approach corridor. |
+| | `SLOT_OCCUPIED` | Incoming sorter targets a facility slot already occupied by another sorter. |
+| | `SORTER_TOO_CLOSE` | Sorter span is shorter than the minimum allowed span. |
+| | `SORTER_TOO_FAR` | Sorter span exceeds the maximum allowed span. |
+| | `SORTER_TOO_SKEW` | Sorter endpoint orientation exceeds maximum skew tolerance. |
+| | `SORTER_BELT_TOO_FAR` | Sorter endpoint lies too far from its attached conveyor belt centerline. |
+| **Facility Spacing & Caps** | `STATION_TOO_CLOSE` | PLS–PLS `< 15 m` or any pair involving ILS `< 29 m`. |
+| | `ADVANCED_MINER_TOO_CLOSE` | Advanced Mining Machine `< 25 m` from PLS or `< 29 m` from ILS. |
+| | `EJECTOR_TOO_CLOSE` | Two EM-Rail Ejectors closer than `10.6 m`. |
+| | `EJECTOR_BLOCKED` | Building with top height `> 4.9 m` intrudes into an EM-Rail Ejector firing clearance zone (`7.2 m + radius`, or `14.6 m` for Advanced Miner). |
+| | `POWER_TOO_CLOSE` | Two non-accumulator power nodes closer than `3.5 m`. |
+| | `WIND_TOO_CLOSE` | Two Wind Turbines closer than `10.5 m`. |
+| | `GEOTHERMAL_TOO_CLOSE` | Two Geothermal Power Stations closer than `12 m`. |
+| | `PLASMA_TOO_CLOSE` | Short-range Plasma Turret closer than `10.5 m` to another plasma turret. |
+| | `SHIELD_TOO_CLOSE` | Two Planetary Shield Generators closer than `36 m`. |
+| | `BATTLE_BASE_TOO_CLOSE` | Two Battlefield Analysis Bases closer than `10 m`. |
+| | `EXCEEDED_MAXIMUM` | Per-planet limit exceeded (`80` Planetary Shield Generators or `256` Holo Beacons). |
+
+## Planetary Max-Latitude Option
+
+Pass `{ maxLatitude }` (`0` to `88.2` degrees) to evaluate placement against DSP's 11 planetary latitude bands (equatorial `200`-segment zone through polar bands). When `maxLatitude > 0`, both per-row horizontal grid compression (`scaleXAtY`) and band row-capacity overflow (`OUT_OF_LATITUDE_BOUNDS`) are evaluated.

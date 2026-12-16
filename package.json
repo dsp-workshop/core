@@ -1,10 +1,32 @@
 {
   "name": "@dspws/core",
   "version": "0.1.0",
-  "description": "Core DSP factory data model, catalog contracts, and blueprint projection.",
+  "description": "Dyson Sphere Program factory topology engine, native collision and placement diagnostics, binary snapshots, and lossless blueprint projection.",
+  "license": "MIT",
   "type": "module",
   "private": false,
   "sideEffects": false,
+  "homepage": "https://github.com/dsp-workshop/core#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dsp-workshop/core.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dsp-workshop/core/issues"
+  },
+  "keywords": [
+    "dyson-sphere-program",
+    "dsp",
+    "factory",
+    "blueprint",
+    "collision",
+    "diagnostics",
+    "soa",
+    "typescript"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.0.0"
   },
@@ -18,7 +40,12 @@
   "files": [
     "dist",
     "spec",
-    "README.md"
+    "docs",
+    "skills",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "dependencies": {
     "@dspws/blueprint": "workspace:*",
@@ -31,7 +58,8 @@
     "format": "biome format --write .",
     "check:spec": "node ./scripts/check-spec.mjs",
     "test": "vitest run",
-    "check": "pnpm typecheck && pnpm lint && pnpm check:spec && pnpm test"
+    "check": "pnpm typecheck && pnpm lint && pnpm check:spec && pnpm test",
+    "prepublishOnly": "pnpm check && pnpm build"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

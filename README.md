@@ -1,50 +1,44 @@
 # `@dspws/core`
 
-Pure ES2024 TypeScript factory micro-kernel, catalog contracts, binary snapshot codec, standalone analysis & undo/redo history, pure-TS blueprint-paste diagnostics, and native Dyson Sphere Program (DSP) blueprint projection built on a dense Structure-of-Arrays (SoA) memory layout.
+English | [简体中文](./README.zh-CN.md)
+
+Pure ES2024 TypeScript factory micro-kernel, native *Dyson Sphere Program* (DSP) placement and collision diagnostics, binary snapshot codec, incremental undo/redo history, and lossless DSP blueprint projection built on a dense Structure-of-Arrays (SoA) memory layout.
+
+Part of the [DSP Workshop](https://dspws.net) open-source ecosystem ([`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) · [`@dspws/catalog`](https://github.com/dsp-workshop/catalog) · [`@dspws/core`](https://github.com/dsp-workshop/core)).
 
 ## Features
 
 - **Zero-Node / zero-DOM runtime**: Compiled with `"types": []` and pure ES2024 built-ins, running identically in browsers, Web Workers, and Node.js (`>=22`).
-- **Single workspace dependency**: Depends solely on [`@dspws/blueprint`](../blueprint/README.md) via its public package contract (`import { ... } from "@dspws/blueprint"`).
-- **Dense SoA columnar core (`55` bytes/building dense primary slice)**: Contiguous typed arrays (`Float32Array`, `Int32Array`, `Uint16Array`, `Uint8Array`) with swap-remove compaction and O(1) ID lookup via `factory.columns` for zero-allocation downstream scans.
-- **Strict read/write micro-kernel**: Read-only handles on `Factory` and `FactoryView` cannot mutate state directly; mutations occur inside atomic `editFactory(factory, draft => ...)` transactions with full LIFO rollback on throw and multi-factory placement via `draft.merge(source, options)`.
-- **Zero-copy ROI views & independent cloning**: `filterFactory(source, selector)` creates composable zero-copy region-of-interest views (`FactoryView`) that mask out-of-view connections and stacks across reads, analysis, diagnostics, snapshots, blueprint exports, cloning (`cloneFactory(view)`), and merging (`draft.merge(view)`).
-- **Standalone incremental history**: `createHistory(factory, options)` records committed `editFactory` sessions automatically in O(Δ) memory, supporting `undo()`, `redo()`, `clear()`, `dispose()`, `maxSteps`, and soft `maxBytes` budgets.
-- **Standalone spatial & topology analysis**: `resolveBeltPath`, addon resolvers (`resolveTargetBelt`, `resolveTrafficMonitors`, `resolveCargoBelt`, `resolveProliferatorBelt`, `resolveCargoSprayCoaters`, `resolveProliferatorSprayCoaters`), and power-grid resolvers (`resolveConnectedPowerNodes`, `resolvePoweredBuildings`, `resolvePowerNodes`) compute derived links lazily over any `FactoryView` with revision-scoped caching.
-- **Pure-TS blueprint-paste diagnostics**: `diagnoseFactory(view)` and `diagnoseMerge(target, source, options)` check native DSP placement rules (SAT OBB-OBB & sphere-OBB collision via an incremental dynamic BVH, native `BELT_OVERLAP` deduplication buckets, ground/stack support, elevation bounds, port conflicts, occupied slots, and sorter geometry).
-- **Self-contained v1 binary codec**: `encodeFactory` / `decodeFactory` serialize complete factories or filtered views into uncompressed `"DSPW"` binary snapshots protected by CRC-32.
-- **Lossless native DSP blueprint projection**: `blueprintToFactory` and `factoryToBlueprint` convert cleanly across single-area DSP `Blueprint` objects, preserving all 18 building kinds (`30` item IDs), vertical belt micro-slope fitting, dual-endpoint sorter Euler orientations, port priorities, recipe/acceleration modes, 128-int monitor parameters, storage cell filters/bans, tank flow switches, stacks, and negative coordinate area rebasing.
+- **Clean upstream contracts**: Depends solely on [`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) and [`@dspws/catalog`](https://github.com/dsp-workshop/catalog) via their public package exports.
+- **Full planetary facility coverage**: Supports all **48 concrete `BuildingKind` types** across **60 buildable planetary DSP items** (logistics, production, power, extraction, Dyson launching, combat/defense, and utility Holo Beacons).
+- **Dense SoA columnar core**: Contiguous typed arrays (`Float32Array`, `Int32Array`, `Uint16Array`, `Uint8Array`) with swap-remove compaction and `O(1)` ID lookup via `factory.buildings.columns` (`BuildingColumns`), alongside `O(1)` `.get(id)` / `.has(id)` / `.size` access on `factory.buildings`.
+- **Strict read/write micro-kernel**: Read-only handles on `Factory` and `FactoryView` cannot mutate state directly; building mutations occur on `draft.buildings` (`add`, `remove`, `connect`, `disconnect`, `stack`, `unstack`) inside atomic `editFactory(factory, draft => ...)` transactions with full LIFO rollback on throw and rigid-body placement via `draft.merge(source, options)` returning `{ buildings }`.
+- **Zero-copy ROI views & fast sparse cloning**: `filterFactory(source, selector)` creates composable zero-copy region-of-interest views (`FactoryView`) that mask out-of-view connections and stacks across reads, resolvers, diagnostics, snapshots, blueprint exports, `O(k)` sparse cloning (`cloneFactory(view)`), and merging (`draft.merge(view)`).
+- **Standalone incremental history**: `createHistory(factory, options)` records committed `editFactory` sessions automatically in `O(Δ)` memory, supporting `undo()`, `redo()`, `clear()`, `dispose()`, `maxSteps`, and soft `maxBytes` budgets.
+- **Lazy handle-bound topology & spatial resolvers**: Building handles expose revision-cached methods (`belt.resolvePath()`, `belt.resolveMainInputBelt()`, `belt.resolveAttachedTrafficMonitors()`, `belt.resolveAttachedSprayCoaters()`, `belt.resolveAttachedTurrets()`, `powerNode.resolveConnectedPowerNodes()`, `powerSupplier.resolvePoweredBuildings()`, `powerConsumer.resolvePowerSuppliers()`, `miner.resolveMiningArea()`, `pump.resolveWaterIntakes()`, etc.).
+- **Pure-TS blueprint-paste diagnostics (`25` codes)**: `diagnoseFactory(view, options)` and `diagnoseMerge(target, source, options)` validate native DSP placement rules — SAT OBB-OBB & sphere-OBB collision via an in-place quickselect BVH, revision-cached merge auxiliary indices, native `BELT_OVERLAP` deduplication buckets, ground/stack/depot support, elevation and planetary latitude-zone capacity, port/slot conflicts, sorter geometry, facility minimum spacing, EM-Rail Ejector muzzle clearance, and per-planet limits.
+- **Self-contained v1 binary snapshot codec**: `encodeFactory` / `decodeFactory` serialize complete factories or filtered views into uncompressed `"DSPW"` binary snapshots protected by CRC-32.
+- **Lossless native DSP blueprint projection**: `blueprintToFactory` and `factoryToBlueprint` convert cleanly across single-area DSP `Blueprint` objects, preserving all 48 building kinds, vertical belt micro-slope fitting, dual-endpoint sorter Euler orientations, station/distributor/turret/battle-base/holo-beacon/monitor parameters, stacks, and negative coordinate area rebasing.
 
 ## Installation
 
 ```bash
-pnpm add @dspws/core @dspws/blueprint
+pnpm add @dspws/core @dspws/blueprint @dspws/catalog
 ```
 
-## Architecture & Supported Building Kinds
+> **Note for standalone publishing**: Inside the local multi-repo workspace, `core/package.json` references `@dspws/blueprint` and `@dspws/catalog` via `workspace:*`. Before publishing `@dspws/core` to npm, publish `@dspws/blueprint` and `@dspws/catalog` first and update those two entries to semver ranges (for example, `"^0.1.0"`).
 
-Every building in a `Factory` uses one of the `18` `BuildingKind` tags covering `30` v1 catalog `ItemId`s:
+## Supported Building Kinds (`48` Kinds / `60` Items)
 
-| `BuildingKind` | `ItemId` Variants | Capabilities & Limits |
-| --- | --- | --- |
-| `ConveyorBelt` | `ConveyorBeltMkI` (`2001`), `MkII` (`2002`), `MkIII` (`2003`) | Up to 3 input belts, 8 sorter attachments, explicit `yaw`/`tilt`, icon/count belt signal, `resolveBeltPath` Bezier solver |
-| `Sorter` | `SorterMkI` (`2011`), `MkII` (`2012`), `MkIII` (`2013`), `PileSorter` (`2014`) | Dual 3D `Pose` endpoints, signed `int8` belt offset (`-128..127`), item filter, native span (`1..4`) |
-| `Splitter` | `Splitter` (`2020`, layouts `A`/`B`/`C`, models `38..40`) | `4` ports, input/output priority + filter, stackable up to `8` layers |
-| `TrafficMonitor` | `TrafficMonitor` (`2030`) | Cargo threshold/period/comparison, triggers, palette colors, `ToneId` speaker, falloff; linked lazily via `resolveTargetBelt` |
-| `SprayCoater` | `SprayCoater` (`2313`) | Dual belt pass-through resolved lazily via `resolveCargoBelt` and `resolveProliferatorBelt` |
-| `Fractionator` | `Fractionator` (`2314`) | `3` physical belt ports (`ports[0..2]`) with belt-owned link projection |
-| `AssemblingMachine` | `AssemblingMachineMkI` (`2303`), `MkII` (`2304`), `MkIII` (`2305`), `ReComposingAssembler` (`2318`) | `CanProduce` (`RecipeType.Assemble`, `forceAcceleration`), `HasSlots` (`12` slots) |
-| `Smelter` | `ArcSmelter` (`2302`), `PlaneSmelter` (`2315`), `NegentropySmelter` (`2319`) | `CanProduce` (`RecipeType.Smelt`, `forceAcceleration`), `HasSlots` (`12` slots) |
-| `ChemicalPlant` | `ChemicalPlant` (`2309`), `QuantumChemicalPlant` (`2317`) | `CanProduce` (`RecipeType.Chemical`, `forceAcceleration`), `HasSlots` (`12` slots) |
-| `OilRefinery` | `OilRefinery` (`2308`) | `CanProduce` (`RecipeType.Refine`, `forceAcceleration`), `HasSlots` (`9` slots) |
-| `MiniatureParticleCollider` | `MiniatureParticleCollider` (`2310`) | `CanProduce` (`RecipeType.Particle`, `forceAcceleration`), `HasSlots` (`9` slots) |
-| `Lab` | `MatrixLab` (`2901`), `SelfEvolutionLab` (`2902`) | Research mode or `RecipeType.Research` synchronized stack-wide; stackable up to `15` layers; bottom-layer slots |
-| `TeslaTower` | `TeslaTower` (`2201`) | `PowerNode` (`22m` link / `14m` cover via `resolveConnectedPowerNodes`, `resolvePoweredBuildings`, `resolvePowerNodes`) |
-| `WirelessPowerTower` | `WirelessPowerTower` (`2202`) | `PowerNode` long-range node links (`88m` link / `14m` cover) |
-| `SatelliteSubstation` | `SatelliteSubstation` (`2212`) | `PowerNode` wide-area power distribution and coverage (`52m` cover) |
-| `DepotMkI` | `DepotMkI` (`2101`) | `CanStore` (`30` cells, `bannedCount`, `filterIds`), `HasSlots`, stackable up to `8` layers (including on `Splitter`) |
-| `DepotMkII` | `DepotMkII` (`2102`) | `CanStore` (`60` cells, `bannedCount`, `filterIds`), `HasSlots`, stackable up to `8` layers |
-| `StorageTank` | `StorageTank` (`2106`) | `4` fluid belt ports per layer, `inputEnabled` / `outputEnabled` switches, stackable up to `8` layers |
+| Category | `BuildingKind` Values |
+| --- | --- |
+| **Logistics & Transport** | `ConveyorBelt` (Mk.I–III), `Sorter` (Mk.I–III, Pile), `Splitter` (Layouts A/B/C), `AutomaticPiler`, `TrafficMonitor`, `SprayCoater`, `DepotMkI`, `DepotMkII`, `StorageTank`, `LogisticsDistributor`, `PlanetaryLogisticsStation`, `InterstellarLogisticsStation` |
+| **Production** | `AssemblingMachine` (Mk.I–III, Re-composing), `Smelter` (Arc, Plane, Negentropy), `ChemicalPlant` (Standard, Quantum), `OilRefinery`, `MiniatureParticleCollider`, `Fractionator`, `Lab` (Matrix, Self-evolution) |
+| **Power & Energy** | `TeslaTower`, `WirelessPowerTower`, `SatelliteSubstation`, `WindTurbine`, `ThermalPowerPlant`, `SolarPanel`, `Accumulator`, `RayReceiver`, `EnergyExchanger`, `MiniFusionPowerPlant`, `GeothermalPowerStation`, `ArtificialStar` |
+| **Extraction** | `MiningMachine`, `AdvancedMiningMachine`, `WaterPump`, `OilExtractor` |
+| **Dyson Sphere** | `EMRailEjector`, `VerticalLaunchingSilo` |
+| **Combat & Defense** | `GaussTurret`, `LaserTurret`, `ImplosionCannon`, `PlasmaTurret`, `SRPlasmaTurret`, `MissileTurret`, `JammerTower`, `SignalTower`, `PlanetaryShieldGenerator`, `BattlefieldAnalysisBase` |
+| **Utility** | `HoloBeacon` |
 
 ## Quick Start
 
@@ -61,45 +55,52 @@ import {
 } from "@dspws/core";
 
 const factory = createFactory();
-const history = createHistory(factory, { maxSteps: 100 });
+const history = createHistory(factory, { maxSteps: 200, maxBytes: 64 * 1024 * 1024 });
 
 editFactory(factory, (draft) => {
-  const b0 = draft.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
-  const b1 = draft.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 0, y: 1, z: 0 } });
+  const b0 = draft.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
+  const b1 = draft.buildings.add({ itemId: ItemId.ConveyorBeltMkII, position: { x: 0, y: 1, z: 0 } });
   b0.signal = { iconId: SignalIconId.IronIngot, number: 60 };
-  draft.connect(b0, b1);
+  draft.buildings.connect(b0, b1);
 
-  const smelter = draft.add({ itemId: ItemId.ArcSmelter, position: { x: 4, y: 0, z: 0 } });
+  const smelter = draft.buildings.add({ itemId: ItemId.ArcSmelter, position: { x: 4, y: 0, z: 0 } });
   smelter.recipeId = RecipeId.IronIngot;
   smelter.forceAcceleration = true;
 });
 
+console.log(factory.buildings.size); // 3
 history.undo(); // reverts in O(delta)
 history.redo(); // replays cleanly
 ```
 
-### Zero-Copy ROI Views (`filterFactory`) & Cloning
+### Zero-Copy ROI Views (`filterFactory`), Cloning, and Merging
 
 ```ts
-import { cloneFactory, filterFactory } from "@dspws/core";
+import { cloneFactory, editFactory, filterFactory } from "@dspws/core";
 
 const fullCopy = cloneFactory(factory);
-const roiView = filterFactory(factory, factory.buildings.slice(0, 2));
+const roiView = filterFactory(factory, [...factory.buildings].slice(0, 2));
 const partialCopy = cloneFactory(roiView);
+
+editFactory(fullCopy, (draft) => {
+  const { buildings: merged } = draft.merge(partialCopy, {
+    anchor: { x: 20, y: 0, z: 0 },
+    yaw: 90,
+  });
+  void merged.size;
+});
 ```
 
-### Lazy Analysis & Placement Diagnostics
+### Lazy Resolvers & Placement Diagnostics
 
 ```ts
 import {
   BuildingKind,
   diagnoseFactory,
   diagnoseMerge,
-  resolveBeltPath,
-  resolveConnectedPowerNodes,
 } from "@dspws/core";
 
-const issues = diagnoseFactory(factory);
+const issues = diagnoseFactory(factory, { maxLatitude: 45 });
 const mergeIssues = diagnoseMerge(factory, fullCopy, {
   anchor: { x: 20, y: 0, z: 0 },
   yaw: 90,
@@ -107,20 +108,21 @@ const mergeIssues = diagnoseMerge(factory, fullCopy, {
 
 for (const b of factory.buildings) {
   if (b.kind === BuildingKind.ConveyorBelt) {
-    const path = resolveBeltPath(b);
+    const path = b.resolvePath();
     void path.curves;
   } else if (b.kind === BuildingKind.TeslaTower) {
-    const neighbors = resolveConnectedPowerNodes(b);
-    void neighbors;
+    const neighbors = b.resolveConnectedPowerNodes();
+    const covered = b.resolvePoweredBuildings();
+    void neighbors, covered;
   }
 }
 void issues, mergeIssues;
 ```
 
-### Zero-Copy Linear Scan via `factory.columns`
+### Zero-Copy Linear Scan via `factory.buildings.columns`
 
 ```ts
-const cols = factory.columns;
+const cols = factory.buildings.columns;
 for (let slot = 0; slot < cols.count; slot += 1) {
   const id = cols.buildingId[slot];
   const item = cols.itemId[slot];
@@ -149,60 +151,45 @@ import {
 const bytes = encodeFactory(factory);
 const restoredFromBytes = decodeFactory(bytes);
 
-const decodedBp = decodeBlueprint(encodeBlueprint(factoryToBlueprint(restoredFromBytes, {
-  layout: BlueprintLayout.OneIcon,
-  icon0: SignalIconId.Gear,
-  shortDesc: "Smelting Array",
-})));
+const decodedBp = decodeBlueprint(
+  encodeBlueprint(
+    factoryToBlueprint(restoredFromBytes, {
+      layout: BlueprintLayout.OneIcon,
+      icon0: SignalIconId.Gear,
+      shortDesc: "Smelting Array",
+    }),
+  ),
+);
 const restoredFromBlueprint = blueprintToFactory(decodedBp);
 void restoredFromBlueprint;
 ```
 
 ## Diagnostics (`DiagnosticCode`)
 
-`diagnoseFactory` and `diagnoseMerge` emit structured `Diagnostic` / `MergeDiagnostic` entries with machine-readable `DiagnosticCode` tags:
+`diagnoseFactory` and `diagnoseMerge` emit structured `Diagnostic` / `MergeDiagnostic` entries across `25` native DSP rules:
 
-| Code | Meaning |
+| Group | Codes |
 | --- | --- |
-| `COLLIDE` | Building build volume overlaps another building under native DSP collider bounds. |
-| `BELT_OVERLAP` | Same-tier conveyor belt nodes fall into the same native blueprint deduplication bucket. |
-| `NEED_GROUND` | Elevated building lacks valid ground or stacked support beneath it. |
-| `STACK_LIMIT` | Vertical stack exceeds the family maximum (`8` layers, or `15` for labs). |
-| `OUT_OF_HEIGHT` | Building elevation lies outside the supported planetary height range. |
-| `PORT_OCCUPIED` | Target building port aligned with an incoming belt is already occupied. |
-| `PORT_CONFLICT` | Conveyor belt intersects an adjacent building port corridor at a conflicting direction. |
-| `SLOT_OCCUPIED` | Target facility sorter slot aligned with an incoming sorter endpoint is already occupied. |
-| `SORTER_TOO_CLOSE` | Sorter endpoints are closer than the minimum allowed span. |
-| `SORTER_TOO_FAR` | Sorter endpoints exceed the maximum allowed span. |
-| `SORTER_TOO_SKEW` | Sorter endpoint orientation exceeds the maximum allowed skew angle. |
-| `SORTER_BELT_TOO_FAR` | Sorter endpoint lies too far from its attached conveyor belt centerline. |
+| **Collision & Overlap** | `COLLIDE`, `BELT_OVERLAP` |
+| **Support & Bounds** | `NEED_GROUND`, `NEED_DEPOT`, `STACK_LIMIT`, `OUT_OF_HEIGHT`, `OUT_OF_LATITUDE_BOUNDS` |
+| **Ports, Slots & Sorters** | `PORT_OCCUPIED`, `PORT_CONFLICT`, `SLOT_OCCUPIED`, `SORTER_TOO_CLOSE`, `SORTER_TOO_FAR`, `SORTER_TOO_SKEW`, `SORTER_BELT_TOO_FAR` |
+| **Facility Spacing & Limits** | `STATION_TOO_CLOSE`, `ADVANCED_MINER_TOO_CLOSE`, `EJECTOR_TOO_CLOSE`, `EJECTOR_BLOCKED`, `POWER_TOO_CLOSE`, `WIND_TOO_CLOSE`, `GEOTHERMAL_TOO_CLOSE`, `PLASMA_TOO_CLOSE`, `SHIELD_TOO_CLOSE`, `BATTLE_BASE_TOO_CLOSE`, `EXCEEDED_MAXIMUM` |
 
 ## Error Handling (`FactoryErrorCode`)
 
-All validation, domain constraint, history, snapshot codec, and blueprint projection failures throw `FactoryError`, exposing a machine-readable `code: FactoryErrorCode`:
+All validation, domain constraint, history, snapshot codec, and blueprint projection failures throw `FactoryError` with `code: FactoryErrorCode`:
 
-| Error Code | Cause |
-| --- | --- |
-| `BUILDING_REMOVED` | Accessed a building handle whose entity was removed or whose creation transaction rolled back. |
-| `INVALID_ARGUMENT` | Supplied invalid types, malformed `Vector3`/`Quaternion`, wrong upgrade tier family, unknown item/recipe/tone/icon IDs, invalid history options, or incompatible stack kinds. |
-| `INVALID_STATE` | Attempted self-connections, already-occupied endpoints/slots/ports, disconnecting/removing connected buildings improperly, priority filter without output priority, upper-`Lab` slot attachment, or operating on a disposed/out-of-sync `FactoryHistory`. |
-| `OUT_OF_RANGE` | Exceeded distance caps (belt, port, sorter), height stack caps (`8` layers / `15` for labs), joint tolerance, signed offset bounds, cell/slot/port index bounds, or monitor numeric limits. |
-| `UNSUPPORTED_BUILDING` | Encountered an item ID outside the 30 supported v1 items or an unexpected `modelIndex` during creation or blueprint import. |
-| `INVALID_BLUEPRINT` | Rejected multi-area blueprints, duplicate/non-contiguous indices, invalid blueprint parameters/recipes/filters, invalid Fractionator/Tank/Depot/Monitor settings, or shifted geometry failing placement limits. |
-| `INVALID_BYTES` | Rejected malformed `"DSPW"` snapshot magic, unsupported snapshot version, truncated payload, corrupted indices/pools, or CRC-32 checksum mismatch. |
-| `EDIT_ACTIVE` | Attempted a re-entrant `editFactory()`, `history.undo()`/`redo()`, or snapshot/read mutation while an edit session was already open. |
-| `DRAFT_CLOSED` | Read or mutated a `FactoryDraft` or `*Draft` handle after its `editFactory()` session finished or rolled back. |
+`BUILDING_REMOVED` · `INVALID_ARGUMENT` · `INVALID_STATE` · `OUT_OF_RANGE` · `UNSUPPORTED_BUILDING` · `INVALID_BLUEPRINT` · `INVALID_BYTES` · `EDIT_ACTIVE` · `DRAFT_CLOSED`
 
-## Performance Baseline
+## Documentation & Agent Skill
 
-Measured across deterministic 18-building-kind synthetic factories (`tests/bench/benchmark.test.ts` on Node.js, synchronous single-threaded execution):
-
-| Scale | SoA Footprint | Linear Scan | `encodeFactory` / `decodeFactory` | `editFactory` (150 edits) | `undo` / `redo` | Full Clone / 1k ROI Clone | `diagnoseFactory` / `diagnoseMerge` (8 bldgs) | Blueprint Export / Import |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `10,000` | `550 KB` (`55.0 B/bldg`) | `0.43 ms` | `5.4 ms` / `21.1 ms` (`0.71 MB`) | `0.75 ms` (`3,744 B`) | `0.66 ms` / `0.16 ms` | `1.7 ms` / `3.22 ms` | `63.73 ms` / `3.26 ms` | `15.3 ms` / `22.3 ms` |
-| `50,000` | `2.75 MB` (`55.0 B/bldg`) | `0.20 ms` | `31.0 ms` / `44.1 ms` (`3.54 MB`) | `0.24 ms` (`3,744 B`) | `0.11 ms` / `0.04 ms` | `3.7 ms` / `2.24 ms` | `360.37 ms` / `1.22 ms` | — |
-| `100,000` | `5.50 MB` (`55.0 B/bldg`) | `11.67 ms` | `54.1 ms` / `129.9 ms` (`7.09 MB`) | `0.35 ms` (`3,744 B`) | `0.04 ms` / `0.03 ms` | `10.8 ms` / `8.72 ms` | `644.42 ms` / `0.58 ms` | `69.3 ms` / `136.2 ms` |
-| `500,000` | `27.50 MB` (`55.0 B/bldg`) | `4.79 ms` | `78.0 ms` / `346.3 ms` (`35.43 MB`) | `0.48 ms` (`3,744 B`) | `0.12 ms` / `0.07 ms` | `26.2 ms` / `13.56 ms` | — | — |
+- [Editing, Views, Cloning & Merging](./docs/editing-and-views.md) — `editFactory`, `draft.buildings.*`, `draft.merge` (`FactoryMergeOptions` / `FactoryMergeResult`), `filterFactory`, and `cloneFactory`.
+- [Incremental Undo / Redo History](./docs/history.md) — `createHistory`, `O(Δ)` patches, `maxSteps` / `maxBytes` eviction, and lifecycle guards.
+- [Buildings, Capabilities & Lazy Resolvers](./docs/buildings-and-resolvers.md) — 48 `BuildingKind` capability mixins, stacking/port/slot rules, and handle-bound resolvers.
+- [Placement Diagnostics & Latitude Checks](./docs/diagnostics-and-latitude.md) — `diagnoseFactory`, `diagnoseMerge`, all 25 `DiagnosticCode` checks, and planetary max-latitude evaluation.
+- [SoA Columns, Snapshots & Blueprint Projection](./docs/soa-and-serialization.md) — `factory.buildings.columns`, `"DSPW"` v1 binary snapshots, and lossless DSP blueprint conversion.
+- [Error Handling (`FactoryError`)](./docs/errors.md) — All 9 `FactoryErrorCode` values and rollback guarantees.
+- [Agent Skill (`SKILL.md`)](./skills/dspws-core/SKILL.md) — Concise reference for AI coding agents working with `@dspws/core`.
 
 ## Development
 
@@ -213,3 +200,9 @@ pnpm check
 ```
 
 `pnpm check` runs TypeScript type checking (`src` compiled under `"types": []` and `tests`), Biome lint and formatting checks, the bidirectional API specification gate (`check:spec` against [spec/index.d.ts](./spec/index.d.ts)), and the Vitest suite.
+
+## License & Disclaimer
+
+Licensed under the [MIT License](./LICENSE) (`Copyright (c) 2026 dsp-workshop`).
+
+This is an independent third-party library. *Dyson Sphere Program* and its underlying gameplay mechanics and building specifications belong to Youthcat Studio.

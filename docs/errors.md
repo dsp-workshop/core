@@ -1,0 +1,44 @@
+# Error Handling (`FactoryError`)
+
+English | [简体中文](./errors.zh-CN.md)
+
+All validation, domain constraint, transaction lifecycle, history, snapshot codec, and blueprint projection failures in `@dspws/core` throw `FactoryError` with a machine-readable `code: FactoryErrorCode`.
+
+## Catching & Inspecting Errors
+
+```ts
+import { editFactory, FactoryError, FactoryErrorCode } from "@dspws/core";
+
+try {
+  editFactory(factory, (draft) => {
+    // ...
+  });
+} catch (err) {
+  if (err instanceof FactoryError) {
+    if (err.code === FactoryErrorCode.OUT_OF_RANGE) {
+      // Handle geometric / capacity bound error
+    }
+    console.error(`[${err.code}]`, err.message);
+  } else {
+    throw err;
+  }
+}
+```
+
+## Error Code Reference (`9` Codes)
+
+| Code | Typical Causes |
+| --- | --- |
+| `BUILDING_REMOVED` | Accessed a property or resolver on a building handle whose entity was removed or whose creation transaction rolled back (`handle.isRemoved`, `handle.id`, and `handle.kind` remain safe to read). |
+| `INVALID_ARGUMENT` | Invalid value type, non-finite `Vector3`/`Quaternion`, wrong upgrade-tier item family, unknown item/recipe/tone/icon ID, invalid `HistoryOptions`, cross-factory handle passed to `draft.buildings.*`, or incompatible building kind pair. |
+| `INVALID_STATE` | Self-connection, connecting into an already-occupied port/slot/sorter end, removing a building that still has explicit connections or stack links (call `disconnectAll` / `unstack` first), setting Splitter filter without an output priority port, attaching a sorter to an upper `Lab` layer, or calling `undo()`/`redo()` on a disposed or out-of-sync `FactoryHistory`. |
+| `OUT_OF_RANGE` | Exceeded native connection distance caps (belt, port, sorter), vertical stack height limits (`8` layers, `15` for `Lab`), stacking joint tolerance, signed `int8` belt offset (`-128..127`), cell/slot/port index bounds, or monitor/station numeric ranges. |
+| `UNSUPPORTED_BUILDING` | Passed an `itemId` outside the 60 supported buildable planetary items or an unexpected `modelIndex` during `draft.buildings.add()` or `blueprintToFactory()`. |
+| `INVALID_BLUEPRINT` | Passed a multi-area blueprint, duplicate/non-contiguous area or building indices, invalid parameters/recipes/filters, invalid building settings, or rebased geometry failing native placement limits in `blueprintToFactory()`. |
+| `INVALID_BYTES` | Passed malformed `"DSPW"` snapshot magic, unsupported snapshot version, truncated buffer, corrupted pool indices, or CRC-32 mismatch to `decodeFactory()`. |
+| `EDIT_ACTIVE` | Attempted a re-entrant `editFactory()`, `history.undo()`/`redo()`, `diagnoseFactory()`, `encodeFactory()`, or `cloneFactory()` while an `editFactory` session is still open on the same `Factory`. |
+| `DRAFT_CLOSED` | Mutated a `FactoryDraft`, `BuildingDraftCollection`, `*Draft` building handle, or `FixedArrayDraft` after its `editFactory()` callback returned or threw. |
+
+## Transaction Safety Note
+
+If a `FactoryError` (or any other exception) is thrown inside `editFactory(factory, draft => ...)`, all prior edits in that callback are rolled back cleanly before the error propagates out — the `Factory` is never left half-mutated.

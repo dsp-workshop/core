@@ -1,0 +1,25 @@
+name: Bug Report
+description: Report a factory model, diagnostic, snapshot, or blueprint projection issue in @dspws/core
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Describe the discrepancy or unexpected behavior compared to native DSP rules.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Package & Runtime Version
+      placeholder: "@dspws/core 0.1.0 / Node 22.x or Browser"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Reproduction
+      description: Include minimal TypeScript code or a sample blueprint string.
+    validations:
+      required: true

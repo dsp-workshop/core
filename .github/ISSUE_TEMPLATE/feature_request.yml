@@ -1,0 +1,18 @@
+name: Feature Request
+description: Propose a new capability, resolver, or diagnostic rule for @dspws/core
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use Case / Motivation
+      description: What workflow or game mechanic should @dspws/core support?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API & Behavior
+      description: Outline the expected contract and edge cases.
+    validations:
+      required: true
