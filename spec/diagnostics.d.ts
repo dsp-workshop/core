@@ -16,6 +16,8 @@ export declare const DiagnosticCode: {
   readonly OUT_OF_HEIGHT: "OUT_OF_HEIGHT";
   /** Building north-south position lies outside the selected target planetary latitude zone safe strip. */
   readonly OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS";
+  /** Factory east-west span exceeds the target planetary latitude band's longitude grid circumference (`1000` at equator down to `40` at `88.2°`). */
+  readonly OUT_OF_LONGITUDE_BOUNDS: "OUT_OF_LONGITUDE_BOUNDS";
   /** Target building conveyor port aligned with a candidate belt is already occupied. */
   readonly PORT_OCCUPIED: "PORT_OCCUPIED";
   /** Conveyor belt endpoint conflicts with an adjacent building port mouth or approach corridor. */
@@ -97,21 +99,20 @@ export interface MergeDiagnostic {
 /** East-West planetary latitude compression strategy for {@link DiagnoseOptions}. */
 export declare const DiagnosticLatitudeMode: {
   /**
-   * Maps each building's north-south grid `y` relative to `latitudeCenterY` onto its true row
-   * inside the selected target latitude zone (East-West `scaleX` clamped to `<= 1`).
+   * Maps each building's north-south grid `y` onto its true row inside the target latitude zone
+   * centered at `y = 0` (East-West `scaleX` clamped to `<= 1`).
    *
-   * Matches the native DSP spherical build layout: `y = latitudeCenterY` sits at the equator
-   * (`0°`) for equatorial zones (`<= 28.8°`, symmetric north/south), or at the midpoint of the
-   * selected non-equatorial band (`> 28.8°`, south = equator-ward edge, north = pole-ward edge).
-   * Buildings outside `[latitudeCenterY - capacityRows/2, latitudeCenterY + capacityRows/2]` emit
-   * `OUT_OF_LATITUDE_BOUNDS` and fall back to the cumulative narrowest `scaleX` across
-   * `[0°, maxLatitude]`.
+   * Matches the native DSP spherical build layout: `y = 0` sits at the equator (`0°`) for
+   * equatorial zones (`<= 28.8°`, symmetric north/south), or at the midpoint of the selected
+   * non-equatorial band (`> 28.8°`, south = equator-ward edge, north = pole-ward edge).
+   * Buildings outside `[-capacityRows/2, +capacityRows/2]` emit `OUT_OF_LATITUDE_BOUNDS` and
+   * fall back to the cumulative narrowest `scaleX` across `[0°, maxLatitude]`.
    */
   readonly Dynamic: "dynamic";
   /**
    * Evaluates every building uniformly using the tightest East-West compression ratio across
    * `[0°, maxLatitude]` while enforcing the target zone's north-south capacity strip
-   * `[latitudeCenterY - capacityRows/2, latitudeCenterY + capacityRows/2]`.
+   * `[-capacityRows/2, +capacityRows/2]` centered at `y = 0`.
    *
    * Designed for universal blueprints that must paste cleanly at any latitude up to `maxLatitude`.
    */
@@ -128,10 +129,14 @@ export interface DiagnoseOptions {
    * Maximum target planetary latitude in degrees (`0` to `90`, clamped internally to the planet's
    * pole-most buildable grid row at `88.2°`).
    *
-   * - `0` or omitted: pure `0°` equatorial baseline — unlimited north-south capacity, `scaleX = 1`
-   *   everywhere, and diagnostics are invariant to latitude (no `OUT_OF_LATITUDE_BOUNDS`).
-   * - `> 0`: evaluates continuously against DSP's native 11 planetary latitude bands (`0.36°/row`)
-   *   with north-south capacity centered at {@link latitudeCenterY}.
+   * - `0` or omitted: pure `0°` equatorial baseline — unlimited north-south and east-west capacity,
+   *   `scaleX = 1` everywhere, and diagnostics are invariant to latitude (neither
+   *   `OUT_OF_LATITUDE_BOUNDS` nor `OUT_OF_LONGITUDE_BOUNDS` is emitted).
+   * - `> 0`: evaluates continuously against DSP's native 11 planetary latitude bands (`0.36°/row`).
+   *   The target latitude zone is centered directly on grid `y = 0`
+   *   (`[-capacityRows/2, +capacityRows/2]`, emitting `OUT_OF_LATITUDE_BOUNDS` outside), and
+   *   factory east-west span is validated against the band's longitude circumference
+   *   (`OUT_OF_LONGITUDE_BOUNDS`, invariant to X translation).
    */
   readonly maxLatitude?: number;
   /**
@@ -139,14 +144,6 @@ export interface DiagnoseOptions {
    * (defaults to {@link DiagnosticLatitudeMode.Dynamic}). Ignored when `maxLatitude` is `0` or omitted.
    */
   readonly latitudeMode?: DiagnosticLatitudeMode;
-  /**
-   * Fixed north-south grid `y` coordinate used as the center of the target latitude zone safe
-   * strip `[latitudeCenterY - capacityRows/2, latitudeCenterY + capacityRows/2]`.
-   *
-   * When omitted, falls back to the evaluated factory's bounding-box midpoint `(minY + maxY) / 2`
-   * (or `0` when empty). Ignored when `maxLatitude` is `0` or omitted.
-   */
-  readonly latitudeCenterY?: number;
 }
 
 /** Combined placement and latitude diagnostic options for {@link diagnoseMerge}. */

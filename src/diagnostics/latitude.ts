@@ -197,7 +197,7 @@ export function resolveLatitudeZone(maxLatitudeDeg: number | undefined): Resolve
   };
 }
 
-/** Evaluated north-south latitude context for a factory under target latitude options. */
+/** Evaluated planetary latitude & longitude context for a factory under target latitude options. */
 export interface LatitudeEvaluationContext {
   readonly zone: ResolvedLatitudeZone;
   readonly mode: DiagnosticLatitudeMode;
@@ -205,15 +205,20 @@ export interface LatitudeEvaluationContext {
   readonly centerY: number;
   readonly safeMinY: number;
   readonly safeMaxY: number;
+  readonly safeMinX: number;
+  readonly safeMaxX: number;
+  readonly isLongitudeOverflow: boolean;
   /** Tightest East-West compression factor anywhere in `[0°, maxLatitudeDeg]` (`<= 1`). */
   readonly rangeMinScaleX: number;
   /** Returns true when a building at grid `y` lies outside the fixed target zone safe strip. */
   isOutOfBoundsY(y: number): boolean;
+  /** Returns true when the factory overflows East-West circumference and `x` lies outside `[safeMinX, safeMaxX]`. */
+  isOutOfBoundsX(x: number): boolean;
   /**
    * Computes the East-West compression factor `scaleX <= 1` for a building at grid `y`.
    * - `Narrowest`: uniformly returns `rangeMinScaleX`.
-   * - `Dynamic`: maps `y` relative to `centerY` onto its meridional row (clamped `<= 1`), falling
-   *   back to `rangeMinScaleX` outside the safe strip.
+   * - `Dynamic`: maps `y` relative to `centerY` (`0` for public calls) onto its meridional row
+   *   (clamped `<= 1`), falling back to `rangeMinScaleX` outside the safe strip.
    */
   scaleXAtY(y: number): number;
   /**
@@ -226,13 +231,19 @@ export interface LatitudeEvaluationContext {
 const BOUNDS_EPS = 1e-4;
 const EQUATOR_BELT_POSE: LatitudeBeltPose = Object.freeze({ row: 0, longitudeGrids: 1000 });
 
-/** Creates a planetary latitude-zone evaluation context for diagnostics. */
+/**
+ * Creates a planetary latitude & longitude zone evaluation context for diagnostics.
+ *
+ * The north-south safe strip is always centered at `internalCenterY` (`0` for all public calls;
+ * shifted internally by `diagnoseMerge` when checking translated `source` self-collisions).
+ * East-West longitude overflow is strictly translation-invariant (`maxX - minX > longitudeGrids`).
+ */
 export function createLatitudeEvaluationContext(
-  minY: number,
-  maxY: number,
   maxLatitudeDeg: number | undefined,
   latitudeMode?: DiagnosticLatitudeMode,
-  latitudeCenterY?: number,
+  minX?: number,
+  maxX?: number,
+  internalCenterY = 0,
 ): LatitudeEvaluationContext {
   const zone = resolveLatitudeZone(maxLatitudeDeg);
   const mode =
@@ -248,22 +259,31 @@ export function createLatitudeEvaluationContext(
       centerY: 0,
       safeMinY: Number.NEGATIVE_INFINITY,
       safeMaxY: Number.POSITIVE_INFINITY,
+      safeMinX: Number.NEGATIVE_INFINITY,
+      safeMaxX: Number.POSITIVE_INFINITY,
+      isLongitudeOverflow: false,
       rangeMinScaleX: 1,
       isOutOfBoundsY: () => false,
+      isOutOfBoundsX: () => false,
       scaleXAtY: () => 1,
       beltPoseAtY: () => EQUATOR_BELT_POSE,
     };
   }
 
-  const centerY =
-    latitudeCenterY !== undefined && Number.isFinite(latitudeCenterY)
-      ? latitudeCenterY
-      : Number.isFinite(minY) && Number.isFinite(maxY)
-        ? (minY + maxY) * 0.5
-        : 0;
+  const centerY = Number.isFinite(internalCenterY) ? internalCenterY : 0;
   const cap = zone.capacityRows;
   const safeMinY = centerY - cap * 0.5;
   const safeMaxY = centerY + cap * 0.5;
+
+  const hasFiniteX =
+    minX !== undefined && maxX !== undefined && Number.isFinite(minX) && Number.isFinite(maxX);
+  const spanX = hasFiniteX ? Math.max(0, maxX - minX) : 0;
+  const lonCap = zone.longitudeGrids;
+  const isLongitudeOverflow = spanX > lonCap + BOUNDS_EPS;
+  const midX = hasFiniteX ? (minX + maxX) * 0.5 : 0;
+  const safeMinX = midX - lonCap * 0.5;
+  const safeMaxX = midX + lonCap * 0.5;
+
   const rangeMinScaleX = zone.minScaleX;
   const midRow = (zone.firstRow + zone.lastRow) * 0.5;
   const worstBeltPose: LatitudeBeltPose = Object.freeze({
@@ -273,6 +293,8 @@ export function createLatitudeEvaluationContext(
 
   const isOutOfBoundsY = (y: number): boolean =>
     y < safeMinY - BOUNDS_EPS || y > safeMaxY + BOUNDS_EPS;
+  const isOutOfBoundsX = (x: number): boolean =>
+    isLongitudeOverflow && (x < safeMinX - BOUNDS_EPS || x > safeMaxX + BOUNDS_EPS);
 
   if (mode === DiagnosticLatitudeMode.Narrowest) {
     return {
@@ -282,8 +304,12 @@ export function createLatitudeEvaluationContext(
       centerY,
       safeMinY,
       safeMaxY,
+      safeMinX,
+      safeMaxX,
+      isLongitudeOverflow,
       rangeMinScaleX,
       isOutOfBoundsY,
+      isOutOfBoundsX,
       scaleXAtY: () => rangeMinScaleX,
       beltPoseAtY: () => worstBeltPose,
     };
@@ -322,8 +348,12 @@ export function createLatitudeEvaluationContext(
     centerY,
     safeMinY,
     safeMaxY,
+    safeMinX,
+    safeMaxX,
+    isLongitudeOverflow,
     rangeMinScaleX,
     isOutOfBoundsY,
+    isOutOfBoundsX,
     scaleXAtY,
     beltPoseAtY,
   };

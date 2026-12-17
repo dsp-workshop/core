@@ -755,24 +755,24 @@ function expandAabbXForScale(box: Aabb3, scaleX: number, maxOtherHalfX: number):
   };
 }
 
-function measureStoreYBounds(
+function measureStoreXBounds(
   store: FactoryStore,
   slots: readonly number[],
-): { readonly minY: number; readonly maxY: number } {
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
+): { readonly minX: number; readonly maxX: number } {
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < slots.length; i += 1) {
     const slot = slots[i]!;
-    const y = store.posY[slot] ?? 0;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
+    const x = store.posX[slot] ?? 0;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
     if ((store.kind[slot] ?? 0) === KIND_CODE.Sorter) {
-      const ey = store.endPosY[slot] ?? 0;
-      if (ey < minY) minY = ey;
-      if (ey > maxY) maxY = ey;
+      const ex = store.endPosX[slot] ?? 0;
+      if (ex < minX) minX = ex;
+      if (ex > maxX) maxX = ex;
     }
   }
-  return { minY, maxY };
+  return { minX, maxX };
 }
 
 function getSlotScaleX(
@@ -803,7 +803,7 @@ function runSingleViewDiagnostics(
   binding: FactoryViewBinding,
   maxLatitude?: number,
   latitudeMode?: DiagnosticLatitudeMode,
-  latitudeCenterY?: number,
+  internalCenterY = 0,
 ): readonly Diagnostic[] {
   const store = binding.store;
   const maxLatKey = maxLatitude === undefined || !Number.isFinite(maxLatitude) ? -1 : maxLatitude;
@@ -811,10 +811,7 @@ function runSingleViewDiagnostics(
     latitudeMode === DiagnosticLatitudeMode.Narrowest
       ? DiagnosticLatitudeMode.Narrowest
       : DiagnosticLatitudeMode.Dynamic;
-  const centerYKey =
-    latitudeCenterY !== undefined && Number.isFinite(latitudeCenterY)
-      ? latitudeCenterY
-      : Number.NaN;
+  const centerYKey = Number.isFinite(internalCenterY) ? internalCenterY : 0;
   const cached = !binding.isFiltered ? SOURCE_SELF_DIAG_CACHE.get(store) : undefined;
   if (
     cached !== undefined &&
@@ -841,20 +838,17 @@ function runSingleViewDiagnostics(
     return empty;
   }
 
-  const needsBoundsY =
-    maxLatitude !== undefined &&
-    Number.isFinite(maxLatitude) &&
-    maxLatitude > 0 &&
-    Number.isNaN(centerYKey);
-  const boundsY = needsBoundsY ? measureStoreYBounds(store, slots) : { minY: 0, maxY: 0 };
+  const latActive = maxLatitude !== undefined && Number.isFinite(maxLatitude) && maxLatitude > 0;
+  const boundsX = latActive ? measureStoreXBounds(store, slots) : undefined;
   const latCtx = createLatitudeEvaluationContext(
-    boundsY.minY,
-    boundsY.maxY,
     maxLatitude,
     modeKey,
-    Number.isNaN(centerYKey) ? undefined : centerYKey,
+    boundsX?.minX,
+    boundsX?.maxX,
+    centerYKey,
   );
   const outOfLatRefs: DiagnosticRef[] = [];
+  const outOfLonRefs: DiagnosticRef[] = [];
 
   const includesFn = binding.isFiltered ? (s: number) => binding.includesSlot(s) : undefined;
   const diagnostics: Diagnostic[] = [];
@@ -892,6 +886,15 @@ function runSingleViewDiagnostics(
         (kindCode === KIND_CODE.Sorter && latCtx.isOutOfBoundsY(store.endPosY[slot] ?? 0));
       if (outY) {
         outOfLatRefs.push(buildingRef(id));
+      }
+      if (latCtx.isLongitudeOverflow) {
+        const posX = store.posX[slot] ?? 0;
+        const outX =
+          latCtx.isOutOfBoundsX(posX) ||
+          (kindCode === KIND_CODE.Sorter && latCtx.isOutOfBoundsX(store.endPosX[slot] ?? 0));
+        if (outX) {
+          outOfLonRefs.push(buildingRef(id));
+        }
       }
     }
 
@@ -1272,9 +1275,12 @@ function runSingleViewDiagnostics(
     ]);
   }
 
-  // 7. OUT_OF_LATITUDE_BOUNDS (non-blocking capacity warning)
+  // 7. OUT_OF_LATITUDE_BOUNDS & OUT_OF_LONGITUDE_BOUNDS (non-blocking capacity warnings)
   if (outOfLatRefs.length > 0) {
     pushDiag(diagnostics, DiagnosticCode.OUT_OF_LATITUDE_BOUNDS, outOfLatRefs);
+  }
+  if (outOfLonRefs.length > 0) {
+    pushDiag(diagnostics, DiagnosticCode.OUT_OF_LONGITUDE_BOUNDS, outOfLonRefs);
   }
 
   const frozen = Object.freeze(diagnostics);
@@ -1298,12 +1304,7 @@ export function diagnoseFactory(
   options?: DiagnoseOptions,
 ): readonly Diagnostic[] {
   const binding = requireFactoryViewBinding(factory, "factory");
-  return runSingleViewDiagnostics(
-    binding,
-    options?.maxLatitude,
-    options?.latitudeMode,
-    options?.latitudeCenterY,
-  );
+  return runSingleViewDiagnostics(binding, options?.maxLatitude, options?.latitudeMode, 0);
 }
 
 interface TransformedSourceItem {
@@ -1546,10 +1547,6 @@ export function diagnoseMerge(
   const transform = resolveMergeTransform(options);
   const maxLatitude = options?.maxLatitude;
   const latitudeMode = options?.latitudeMode;
-  const explicitCenterY =
-    options?.latitudeCenterY !== undefined && Number.isFinite(options.latitudeCenterY)
-      ? options.latitudeCenterY
-      : undefined;
 
   const targetStore = targetBinding.store;
   const sourceStore = sourceBinding.store;
@@ -1568,49 +1565,16 @@ export function diagnoseMerge(
     return Object.freeze([]);
   }
 
-  // 2. Combined Y-bounds & planetary latitude evaluation context (when maxLatitude > 0)
+  // 2. Planetary latitude evaluation context centered at y = 0
   const targetAux = !targetBinding.isFiltered ? getSyncedStoreMergeAuxIndex(targetStore) : null;
-  let latCtx: LatitudeEvaluationContext;
-  if (maxLatitude !== undefined && Number.isFinite(maxLatitude) && maxLatitude > 0) {
-    if (explicitCenterY !== undefined) {
-      latCtx = createLatitudeEvaluationContext(0, 0, maxLatitude, latitudeMode, explicitCenterY);
-    } else {
-      let minY = Number.POSITIVE_INFINITY;
-      let maxY = Number.NEGATIVE_INFINITY;
-      if (targetAux !== null) {
-        if (targetStore.count > 0) {
-          minY = targetAux.minY;
-          maxY = targetAux.maxY;
-        }
-      } else {
-        const tSlots = targetBinding.collectSlots();
-        if (tSlots.length > 0) {
-          const tb = measureStoreYBounds(targetStore, tSlots);
-          minY = tb.minY;
-          maxY = tb.maxY;
-        }
-      }
-      for (let i = 0; i < srcItems.length; i += 1) {
-        const si = srcItems[i]!;
-        if (si.pos.y < minY) minY = si.pos.y;
-        if (si.pos.y > maxY) maxY = si.pos.y;
-        if (si.kindCode === KIND_CODE.Sorter) {
-          if (si.endPos.y < minY) minY = si.endPos.y;
-          if (si.endPos.y > maxY) maxY = si.endPos.y;
-        }
-      }
-      latCtx = createLatitudeEvaluationContext(minY, maxY, maxLatitude, latitudeMode, undefined);
-    }
-  } else {
-    latCtx = createLatitudeEvaluationContext(0, 0, undefined, latitudeMode, undefined);
-  }
+  const latCtx = createLatitudeEvaluationContext(maxLatitude, latitudeMode);
 
   // 3. Source self-diagnostics (reuse rigid-invariant cached diagnostics when invariant to translation)
   const zShift = Math.fround(transform.anchor.z - transform.origin.z);
   const selfCenterY =
     latCtx.active && latCtx.mode === DiagnosticLatitudeMode.Dynamic && transform.yaw === 0
-      ? latCtx.centerY - (transform.anchor.y - transform.origin.y)
-      : undefined;
+      ? -(transform.anchor.y - transform.origin.y)
+      : 0;
   const selfDiags = runSingleViewDiagnostics(sourceBinding, maxLatitude, latitudeMode, selfCenterY);
   for (let i = 0; i < selfDiags.length; i += 1) {
     const d = selfDiags[i]!;
@@ -1620,6 +1584,7 @@ export function diagnoseMerge(
       d.code === DiagnosticCode.NEED_GROUND ||
       d.code === DiagnosticCode.NEED_DEPOT ||
       d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS ||
+      d.code === DiagnosticCode.OUT_OF_LONGITUDE_BOUNDS ||
       d.code === DiagnosticCode.EXCEEDED_MAXIMUM ||
       (zShift !== 0 && d.code === DiagnosticCode.EJECTOR_BLOCKED)
     ) {

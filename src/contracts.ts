@@ -1792,6 +1792,7 @@ export const DiagnosticCode = Object.freeze({
   STACK_LIMIT: "STACK_LIMIT",
   OUT_OF_HEIGHT: "OUT_OF_HEIGHT",
   OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS",
+  OUT_OF_LONGITUDE_BOUNDS: "OUT_OF_LONGITUDE_BOUNDS",
   PORT_OCCUPIED: "PORT_OCCUPIED",
   PORT_CONFLICT: "PORT_CONFLICT",
   SLOT_OCCUPIED: "SLOT_OCCUPIED",
@@ -1828,8 +1829,6 @@ export interface DiagnoseOptions {
   readonly maxLatitude?: number;
   /** East-West latitude compression strategy when `maxLatitude > 0` (defaults to `Dynamic`). */
   readonly latitudeMode?: DiagnosticLatitudeMode;
-  /** Fixed north-south grid `y` center for the target latitude safe strip. */
-  readonly latitudeCenterY?: number;
 }
 
 /** Combined placement and latitude diagnostic options for `diagnoseMerge`. */
