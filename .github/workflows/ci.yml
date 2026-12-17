@@ -14,25 +14,50 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout core
         uses: actions/checkout@v4
+        with:
+          path: core
+
+      - name: Checkout upstream blueprint
+        uses: actions/checkout@v4
+        with:
+          repository: dsp-workshop/blueprint
+          path: blueprint
+
+      - name: Checkout upstream catalog
+        uses: actions/checkout@v4
+        with:
+          repository: dsp-workshop/catalog
+          path: catalog
+
+      - name: Synthesize pnpm workspace
+        run: |
+          cat <<'EOF' > pnpm-workspace.yaml
+          packages:
+            - "blueprint"
+            - "catalog"
+            - "core"
+          EOF
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
           version: 10
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
+      - name: Install workspace dependencies
+        run: pnpm install --no-frozen-lockfile
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Build upstream packages
+        run: pnpm --dir blueprint build && pnpm --dir catalog build
 
       - name: Run checks (typecheck, lint, spec, tests)
-        run: pnpm check
+        run: pnpm --dir core check
 
       - name: Build package
-        run: pnpm build
+        run: pnpm --dir core build
