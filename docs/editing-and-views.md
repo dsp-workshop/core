@@ -38,7 +38,10 @@ const smelterId = editFactory(factory, (draft) => {
 });
 ```
 
-- **Atomic LIFO rollback**: If the callback throws at any point, every addition, removal, connection, stack, setting edit, and ID allocation is undone in reverse order, and any draft handles created during the aborted transaction are invalidated.
+- **In-place cargo reversal (`draft.buildings.reverse`)**: Reverses cargo flow without changing stable `buildingId`s or world positions:
+  - `draft.buildings.reverse(belt)`: reverses the entire owning main belt chain in place (preserving signals, attached sorters with cargo tick offsets, spatial addons, closed loops, and side-branch T-merges), recomputing horizontal `yaw`, negating bank `tilt`, flipping compatible endpoint facility ports, and detaching external downstream merges on side branches.
+  - `draft.buildings.reverse(sorter)`: swaps `input <-> output` in place (rotating both endpoint quaternions 180° around local up to preserve pitch, `±90°` roll tilt, and skew invariants) while keeping `itemId`, `filterId`, and swapped belt/slot bindings with offsets.
+- **Atomic LIFO rollback**: If the callback throws at any point, every addition, removal, connection, reversal, stack, setting edit, and ID allocation is undone in reverse order, and any draft handles created during the aborted transaction are invalidated.
 - **`BuildingDraftCollection extends BuildingCollection`**: Read-only helpers typed against `BuildingCollection` accept `factory.buildings`, `view.buildings`, and `draft.buildings` interchangeably.
 - **Session guards**:
   - Calling `editFactory`, `encodeFactory`, `diagnoseFactory`, or `history.undo()`/`redo()` re-entrantly on a factory with an open draft throws `FactoryError("EDIT_ACTIVE")`.

@@ -12,7 +12,7 @@
 - **单向上游契约**：仅通过公开包契约依赖 [`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) 与 [`@dspws/catalog`](https://github.com/dsp-workshop/catalog)。
 - **全量行星可建造设施覆盖**：覆盖全部 **48 种 `BuildingKind` / 60 种可建造物品**（物流运输、制造生产、电力能源、资源采集、戴森球发射、防御作战与全息信标）。
 - **紧凑 SoA 列式存储**：采用连续 TypedArray 列（`Float32Array`、`Int32Array`、`Uint16Array`、`Uint8Array`）与 swap-remove 紧缩布局，通过 `factory.buildings.columns` 与 `slotOf(id)` 支持零分配线性扫描与 `O(1)` 索引，并在 `factory.buildings` 上提供 `O(1)` 的 `.get(id)` / `.has(id)` / `.size` 访问。
-- **读写分离原子事务微内核**：`Factory` / `FactoryView` 仅暴露只读句柄；建筑增删改连堆叠在 `editFactory(factory, draft => ...)` 的 `draft.buildings` 上执行，异常自动按 LIFO 完整回滚，并支持通过 `draft.merge(source, options)`（返回 `{ buildings }`）刚体合入蓝图模块。
+- **读写分离原子事务微内核**：`Factory` / `FactoryView` 仅暴露只读句柄；建筑增删、连线、原地反转传送带链与分拣器方向（`reverse`）、堆叠等操作均在 `editFactory(factory, draft => ...)` 的 `draft.buildings` 上执行，异常自动按 LIFO 完整回滚，并支持通过 `draft.merge(source, options)`（返回 `{ buildings }`）刚体合入蓝图模块。
 - **零拷贝 ROI 视图与 `O(k)` 稀疏克隆**：`filterFactory(source, selector)` 可零拷贝构建局部视图（`FactoryView`），自动屏蔽视口外连接与堆叠关系，并直接用于分析解析、规则诊断、快照序列化、蓝图导出、`O(k)` 稀疏克隆与合并。
 - **独立增量历史记录**：`createHistory(factory, options)` 自动以 `O(Δ)` 增量补丁记录每次已提交的 `editFactory` 事务，支持 `undo()`、`redo()`、`clear()`、`dispose()` 以及 `maxSteps` / `maxBytes` 上限控制。
 - **按需缓存的拓扑与空间解析**：句柄自带基于版本号缓存的解析方法（传送带贝塞尔中心线 `resolvePath()`、主输入带 `resolveMainInputBelt()`、带挂附属建筑 `resolveAttachedTrafficMonitors()` / `resolveAttachedSprayCoaters()` / `resolveAttachedTurrets()`、电网互联与供电覆盖 `resolveConnectedPowerNodes()` / `resolvePoweredBuildings()` / `resolvePowerSuppliers()`、采矿/抽水作业范围等）。

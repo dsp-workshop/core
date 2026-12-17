@@ -1710,6 +1710,7 @@ export interface BuildingDraftCollection extends BuildingCollection {
   disconnect(from: Slot, to: Sorter): void;
   disconnect(from: Sorter, to: Slot): void;
   disconnectAll(building: Building | number): void;
+  reverse(target: ConveyorBelt | Sorter): void;
   stack(top: Splitter, bottom: Splitter): void;
   stack(top: Lab, bottom: Lab): void;
   stack(top: DepotMkI, bottom: DepotMkI | Splitter): void;

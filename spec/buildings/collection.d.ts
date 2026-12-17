@@ -312,6 +312,24 @@ export interface BuildingDraftCollection extends BuildingCollection {
    */
   disconnectAll(building: Building | number): void;
 
+  /**
+   * Reverses cargo flow direction in place while preserving stable `buildingId`s and world positions:
+   * - {@link ConveyorBelt}: reverses the entire main belt chain containing `target` (preserving
+   *   positions, tiers, signals, attached sorters with cargo tick offsets, spatial addons, closed
+   *   loops, and side-branch T-merges), recomputes horizontal `yaw` & negates non-zero bank `tilt`
+   *   (`|tilt| < 179.99°`), flips endpoint facility port directions when allowed by native port
+   *   rules (leaving fixed-direction ports cleanly disconnected), and detaches any external
+   *   downstream merge when reversing a side branch.
+   * - {@link Sorter}: swaps `input <-> output` endpoints in place, rotates both endpoint
+   *   quaternions 180° around their local up axis (preserving 3D pitch, `±90°` roll tilt, and
+   *   `dot(input.rotation, output.rotation)` skew invariants), and swaps connected belt/slot
+   *   bindings while preserving tier, item filter, and belt cargo tick offsets.
+   *
+   * @param target - Active {@link ConveyorBelt} or {@link Sorter} handle in this factory.
+   * @throws {@link FactoryError} (`BUILDING_REMOVED` | `INVALID_ARGUMENT` | `DRAFT_CLOSED`) if `target` is invalid or belongs to another factory.
+   */
+  reverse(target: ConveyorBelt | Sorter): void;
+
   /** Stacks `top` splitter directly on top of `bottom` splitter (maximum height `8` layers). */
   stack(top: Splitter, bottom: Splitter): void;
   /** Stacks `top` matrix lab layer directly on top of `bottom` lab layer (maximum height `15` layers). */

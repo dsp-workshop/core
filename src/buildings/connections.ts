@@ -15,6 +15,7 @@
  * - Idempotency & transactionality: connecting an already-identical edge is a no-op, whereas
  *   conflicting endpoints throw `INVALID_STATE` or `OUT_OF_RANGE` before mutating `EditSession`.
  */
+import { resolveMainInputSlot } from "../analysis/belt-inputs.js";
 import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
@@ -35,6 +36,9 @@ import {
   slotOf,
 } from "../engine/factory-store.js";
 import {
+  exchangeRotation,
+  type Quaternion,
+  quatMultiply,
   toGrid,
   toWorld,
   transformVec3ByQuat,
@@ -937,4 +941,288 @@ export function setSplitterPriorityFilterId(
     priorityPresets: sp.priorityPresets[sIdx] ?? 0,
     priorityFilterPresetId: sp.priorityFilterPresetId[sIdx] ?? 0,
   });
+}
+
+function flipSorterEndpointRotation(q: Quaternion): Quaternion {
+  const unity = exchangeRotation(q);
+  return exchangeRotation(quatMultiply(unity, { x: 0, y: 1, z: 0, w: 0 }));
+}
+
+/**
+ * Reverses cargo flow direction in place along the entire main conveyor belt chain containing
+ * `startBeltId`, preserving stable building IDs, positions, tiers, signals, attached sorters
+ * (with cargo tick offsets), spatial addons, closed loops, and side-branch T-merges.
+ */
+export function reverseBeltChain(session: EditSession, startBeltId: number): void {
+  session.assertOpen();
+  const store = session.store;
+  const startSlot = requireSlot(store, startBeltId);
+  if ((store.kind[startSlot] ?? 0) !== KIND_CODE.ConveyorBelt) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a conveyor belt.");
+  }
+
+  // 1. Collect ordered main belt chain slots (`head -> ... -> tail`) following main inputs only.
+  const visited = new Set<number>([startSlot]);
+  const upstream: number[] = [];
+  let isLoop = false;
+
+  let up = startSlot;
+  while (true) {
+    const mainIn = resolveMainInputSlot(store, up);
+    if (mainIn < 0) break;
+    if (visited.has(mainIn)) {
+      if (mainIn === startSlot) isLoop = true;
+      break;
+    }
+    visited.add(mainIn);
+    upstream.push(mainIn);
+    up = mainIn;
+  }
+
+  const downstream: number[] = [];
+  let down = startSlot;
+  while (true) {
+    const outSlot = store.beltOutSlot[down] ?? -1;
+    if (outSlot < 0) break;
+    if (resolveMainInputSlot(store, outSlot) !== down) break;
+    if (visited.has(outSlot)) {
+      const headSlot =
+        upstream.length > 0 ? (upstream[upstream.length - 1] ?? startSlot) : startSlot;
+      if (outSlot === headSlot) isLoop = true;
+      break;
+    }
+    visited.add(outSlot);
+    downstream.push(outSlot);
+    down = outSlot;
+  }
+
+  upstream.reverse();
+  const orderedSlots = [...upstream, startSlot, ...downstream];
+  const n = orderedSlots.length;
+  const orderedIds: number[] = [];
+  const chainIdSet = new Set<number>();
+  for (let i = 0; i < n; i += 1) {
+    const id = store.buildingId[orderedSlots[i] ?? -1] ?? 0;
+    orderedIds.push(id);
+    chainIdSet.add(id);
+  }
+
+  const headSlot = orderedSlots[0] ?? startSlot;
+  const tailSlot = orderedSlots[n - 1] ?? startSlot;
+  const headId = orderedIds[0] ?? startBeltId;
+  const tailId = orderedIds[n - 1] ?? startBeltId;
+
+  // Capture endpoint facility ports and any external downstream merge BEFORE disconnecting.
+  const headBIdx = store.sparseIndex[headSlot] ?? -1;
+  const tailBIdx = store.sparseIndex[tailSlot] ?? -1;
+  const oldHeadPortHostSlot =
+    !isLoop && headBIdx >= 0 ? (store.beltPool.inPortBuildingSlot[headBIdx] ?? -1) : -1;
+  const oldHeadPort =
+    oldHeadPortHostSlot >= 0
+      ? {
+          hostId: store.buildingId[oldHeadPortHostSlot] ?? 0,
+          portIndex: store.beltPool.inPortIndex[headBIdx] ?? -1,
+        }
+      : null;
+  const oldTailPortHostSlot =
+    !isLoop && tailBIdx >= 0 ? (store.beltPool.outPortBuildingSlot[tailBIdx] ?? -1) : -1;
+  const oldTailPort =
+    oldTailPortHostSlot >= 0
+      ? {
+          hostId: store.buildingId[oldTailPortHostSlot] ?? 0,
+          portIndex: store.beltPool.outPortIndex[tailBIdx] ?? -1,
+        }
+      : null;
+
+  const rawTailOutSlot = !isLoop ? (store.beltOutSlot[tailSlot] ?? -1) : -1;
+  const extDownstreamId =
+    rawTailOutSlot >= 0 && !visited.has(rawTailOutSlot)
+      ? (store.buildingId[rawTailOutSlot] ?? 0)
+      : 0;
+
+  // 2. Targeted disconnects ONLY on this chain's internal links, endpoint ports, and external tail merge.
+  for (let i = 0; i < n - 1; i += 1) {
+    const aId = orderedIds[i];
+    const bId = orderedIds[i + 1];
+    if (aId !== undefined && bId !== undefined) {
+      disconnectBeltToBelt(session, aId, bId);
+    }
+  }
+  if (isLoop && n >= 2) {
+    disconnectBeltToBelt(session, tailId, headId);
+  }
+  if (extDownstreamId > 0) {
+    disconnectBeltToBelt(session, tailId, extDownstreamId);
+  }
+  if (oldHeadPort && oldHeadPort.hostId > 0 && oldHeadPort.portIndex >= 0) {
+    disconnectPortToBelt(session, oldHeadPort.hostId, oldHeadPort.portIndex, headId);
+  }
+  if (oldTailPort && oldTailPort.hostId > 0 && oldTailPort.portIndex >= 0) {
+    disconnectBeltToPort(session, tailId, oldTailPort.hostId, oldTailPort.portIndex);
+  }
+
+  // 3. Reconnect internal chain links in reverse order (`tailId -> ... -> headId`).
+  const reversedIds = [...orderedIds].reverse();
+  for (let i = 0; i < n - 1; i += 1) {
+    const aId = reversedIds[i];
+    const bId = reversedIds[i + 1];
+    if (aId !== undefined && bId !== undefined) {
+      connectBeltToBelt(session, aId, bId);
+    }
+  }
+  if (isLoop && n >= 2) {
+    connectBeltToBelt(session, headId, tailId);
+  }
+
+  // 4. Reconnect flipped endpoint facility ports when allowed by native port rules.
+  if (oldTailPort && oldTailPort.hostId > 0 && oldTailPort.portIndex >= 0) {
+    try {
+      connectPortToBelt(session, oldTailPort.hostId, oldTailPort.portIndex, tailId);
+    } catch {
+      // Fixed input-only port or side-branch junction conflict: leave cleanly disconnected.
+    }
+  }
+  if (oldHeadPort && oldHeadPort.hostId > 0 && oldHeadPort.portIndex >= 0) {
+    try {
+      connectBeltToPort(session, headId, oldHeadPort.hostId, oldHeadPort.portIndex);
+    } catch {
+      // Fixed output-only port: leave cleanly disconnected.
+    }
+  }
+
+  // 5. Recompute horizontal `yaw` along reversed flow and negate non-zero bank `tilt` in place.
+  const reversedPos: {
+    readonly x: number;
+    readonly y: number;
+    readonly yaw: number;
+    readonly tilt: number;
+  }[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const id = reversedIds[i] ?? 0;
+    const slot = requireSlot(store, id);
+    reversedPos.push({
+      x: store.posX[slot] ?? 0,
+      y: store.posY[slot] ?? 0,
+      yaw: store.yaw[slot] ?? 0,
+      tilt: store.tilt[slot] ?? 0,
+    });
+  }
+
+  for (let i = 0; i < n; i += 1) {
+    const id = reversedIds[i];
+    const cur = reversedPos[i];
+    if (id === undefined || !cur) continue;
+    const prev = i > 0 ? reversedPos[i - 1] : isLoop ? reversedPos[n - 1] : undefined;
+    const next = i < n - 1 ? reversedPos[i + 1] : isLoop ? reversedPos[0] : undefined;
+
+    let newYaw = (((cur.yaw + 180) % 360) + 360) % 360;
+    if (n > 1) {
+      if (next && Math.hypot(next.x - cur.x, next.y - cur.y) > 1e-4) {
+        newYaw =
+          ((Math.round((Math.atan2(next.x - cur.x, next.y - cur.y) * 180) / Math.PI) % 360) + 360) %
+          360;
+      } else if (prev && Math.hypot(cur.x - prev.x, cur.y - prev.y) > 1e-4) {
+        newYaw =
+          ((Math.round((Math.atan2(cur.x - prev.x, cur.y - prev.y) * 180) / Math.PI) % 360) + 360) %
+          360;
+      }
+    }
+
+    const newTilt = Math.abs(cur.tilt) > 1e-4 && Math.abs(cur.tilt) < 179.99 ? -cur.tilt : cur.tilt;
+
+    session.setDenseField(id, "yaw", newYaw, true);
+    session.setDenseField(id, "tilt", newTilt, true);
+  }
+}
+
+/**
+ * Reverses cargo transfer direction (`input <-> output`) of `sorterId` in place while preserving
+ * its stable building ID, tier, item filter, and swapped belt/slot connections.
+ */
+export function reverseSorter(session: EditSession, sorterId: number): void {
+  session.assertOpen();
+  const store = session.store;
+  const slot = requireSlot(store, sorterId);
+  if ((store.kind[slot] ?? 0) !== KIND_CODE.Sorter) {
+    throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a sorter.");
+  }
+  const sIdx = store.sparseIndex[slot] ?? -1;
+  if (sIdx < 0) return;
+
+  const sp = store.sorterPool;
+  const oldInPosX = store.posX[slot] ?? 0;
+  const oldInPosY = store.posY[slot] ?? 0;
+  const oldInPosZ = store.posZ[slot] ?? 0;
+  const oldOutPosX = store.endPosX[slot] ?? 0;
+  const oldOutPosY = store.endPosY[slot] ?? 0;
+  const oldOutPosZ = store.endPosZ[slot] ?? 0;
+
+  const oldInRot: Quaternion = {
+    x: sp.inRotX[sIdx] ?? 0,
+    y: sp.inRotY[sIdx] ?? 0,
+    z: sp.inRotZ[sIdx] ?? 0,
+    w: sp.inRotW[sIdx] ?? 1,
+  };
+  const oldOutRot: Quaternion = {
+    x: sp.outRotX[sIdx] ?? 0,
+    y: sp.outRotY[sIdx] ?? 0,
+    z: sp.outRotZ[sIdx] ?? 0,
+    w: sp.outRotW[sIdx] ?? 1,
+  };
+
+  const oldInKind = sp.inTargetKind[sIdx] ?? SORTER_TARGET_KIND.None;
+  const oldInTargetSlot = sp.inTargetSlot[sIdx] ?? -1;
+  const oldInTargetId = oldInTargetSlot >= 0 ? (store.buildingId[oldInTargetSlot] ?? 0) : 0;
+  const oldInSubIdx = sp.inTargetSubIndex[sIdx] ?? 0;
+  const oldInOffset = sp.inOffset[sIdx] ?? 0;
+  const oldInEdgeId = sp.inEdgeId[sIdx] ?? -1;
+
+  const oldOutKind = sp.outTargetKind[sIdx] ?? SORTER_TARGET_KIND.None;
+  const oldOutTargetSlot = sp.outTargetSlot[sIdx] ?? -1;
+  const oldOutTargetId = oldOutTargetSlot >= 0 ? (store.buildingId[oldOutTargetSlot] ?? 0) : 0;
+  const oldOutSubIdx = sp.outTargetSubIndex[sIdx] ?? 0;
+  const oldOutOffset = sp.outOffset[sIdx] ?? 0;
+  const oldOutEdgeId = sp.outEdgeId[sIdx] ?? -1;
+
+  // 1. Disconnect existing endpoint edges before swapping poses and reattaching (re-reading
+  //    live edge IDs in case swap-pop shifted the second edge).
+  if (oldInEdgeId >= 0) {
+    disconnectSorterEndpoint(session, sorterId, "in");
+  }
+  if (oldOutEdgeId >= 0) {
+    disconnectSorterEndpoint(session, sorterId, "out");
+  }
+
+  // 2. Swap endpoint positions and flip both endpoint rotations 180° around local up.
+  const nextInRot = flipSorterEndpointRotation(oldOutRot);
+  const nextOutRot = flipSorterEndpointRotation(oldInRot);
+  session.setSorterPoses(sorterId, {
+    inPosX: oldOutPosX,
+    inPosY: oldOutPosY,
+    inPosZ: oldOutPosZ,
+    inRotX: nextInRot.x,
+    inRotY: nextInRot.y,
+    inRotZ: nextInRot.z,
+    inRotW: nextInRot.w,
+    outPosX: oldInPosX,
+    outPosY: oldInPosY,
+    outPosZ: oldInPosZ,
+    outRotX: nextOutRot.x,
+    outRotY: nextOutRot.y,
+    outRotZ: nextOutRot.z,
+    outRotW: nextOutRot.w,
+  });
+
+  // 3. Reattach swapped endpoints: old output becomes new input, old input becomes new output.
+  if (oldOutKind === SORTER_TARGET_KIND.Belt && oldOutTargetId > 0) {
+    connectBeltToSorter(session, oldOutTargetId, sorterId, oldOutOffset);
+  } else if (oldOutKind === SORTER_TARGET_KIND.Slot && oldOutTargetId > 0) {
+    connectSlotToSorter(session, oldOutTargetId, oldOutSubIdx, sorterId);
+  }
+
+  if (oldInKind === SORTER_TARGET_KIND.Belt && oldInTargetId > 0) {
+    connectSorterToBelt(session, sorterId, oldInTargetId, oldInOffset);
+  } else if (oldInKind === SORTER_TARGET_KIND.Slot && oldInTargetId > 0) {
+    connectSorterToSlot(session, sorterId, oldInTargetId, oldInSubIdx);
+  }
 }

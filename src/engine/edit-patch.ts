@@ -50,7 +50,14 @@ export interface FactoryPatch {
   readonly byteLength: number;
 }
 
-export type DenseNumberField = "itemId" | "variant" | "flags" | "recipeId" | "filterId";
+export type DenseNumberField =
+  | "itemId"
+  | "variant"
+  | "flags"
+  | "recipeId"
+  | "filterId"
+  | "yaw"
+  | "tilt";
 
 export type MonitorNumericField =
   | "offset"
@@ -115,6 +122,24 @@ type PatchOp =
       readonly buildingId: number;
       readonly field: DenseNumberField;
       readonly value: number;
+    }
+  | {
+      readonly op: "setSorterPoses";
+      readonly buildingId: number;
+      readonly inPosX: number;
+      readonly inPosY: number;
+      readonly inPosZ: number;
+      readonly inRotX: number;
+      readonly inRotY: number;
+      readonly inRotZ: number;
+      readonly inRotW: number;
+      readonly outPosX: number;
+      readonly outPosY: number;
+      readonly outPosZ: number;
+      readonly outRotX: number;
+      readonly outRotY: number;
+      readonly outRotZ: number;
+      readonly outRotW: number;
     }
   | {
       readonly op: "setBeltSignal";
@@ -272,6 +297,8 @@ function estimateOpBytes(op: PatchOp): number {
     case "connectEdge":
     case "disconnectEdge":
       return 64;
+    case "setSorterPoses":
+      return 80;
     case "setHoloBeaconText":
       return 32 + op.value.length * 2;
     case "setHoloBeaconTags":
@@ -308,6 +335,10 @@ function readDenseField(store: FactoryStore, slot: number, field: DenseNumberFie
       return store.recipeId[slot] ?? 0;
     case "filterId":
       return store.filterId[slot] ?? 0;
+    case "yaw":
+      return store.yaw[slot] ?? 0;
+    case "tilt":
+      return store.tilt[slot] ?? 0;
   }
 }
 
@@ -332,6 +363,12 @@ function writeDenseField(
       return;
     case "filterId":
       store.filterId[slot] = value;
+      return;
+    case "yaw":
+      store.yaw[slot] = Math.fround(value);
+      return;
+    case "tilt":
+      store.tilt[slot] = Math.fround(value);
       return;
   }
 }
@@ -742,6 +779,49 @@ function applyOp(
         });
       }
       writeDenseField(store, slot, op.field, op.value);
+      deltaOut?.onUpdate(op.buildingId);
+      return;
+    }
+
+    case "setSorterPoses": {
+      const slot = requireSlot(store, op.buildingId);
+      const sIdx = store.sparseIndex[slot] ?? -1;
+      if (sIdx < 0) return;
+      const sp = store.sorterPool;
+      if (inverseOut !== null) {
+        inverseOut.push({
+          op: "setSorterPoses",
+          buildingId: op.buildingId,
+          inPosX: store.posX[slot] ?? 0,
+          inPosY: store.posY[slot] ?? 0,
+          inPosZ: store.posZ[slot] ?? 0,
+          inRotX: sp.inRotX[sIdx] ?? 0,
+          inRotY: sp.inRotY[sIdx] ?? 0,
+          inRotZ: sp.inRotZ[sIdx] ?? 0,
+          inRotW: sp.inRotW[sIdx] ?? 1,
+          outPosX: store.endPosX[slot] ?? 0,
+          outPosY: store.endPosY[slot] ?? 0,
+          outPosZ: store.endPosZ[slot] ?? 0,
+          outRotX: sp.outRotX[sIdx] ?? 0,
+          outRotY: sp.outRotY[sIdx] ?? 0,
+          outRotZ: sp.outRotZ[sIdx] ?? 0,
+          outRotW: sp.outRotW[sIdx] ?? 1,
+        });
+      }
+      store.posX[slot] = Math.fround(op.inPosX);
+      store.posY[slot] = Math.fround(op.inPosY);
+      store.posZ[slot] = Math.fround(op.inPosZ);
+      store.endPosX[slot] = Math.fround(op.outPosX);
+      store.endPosY[slot] = Math.fround(op.outPosY);
+      store.endPosZ[slot] = Math.fround(op.outPosZ);
+      sp.inRotX[sIdx] = Math.fround(op.inRotX);
+      sp.inRotY[sIdx] = Math.fround(op.inRotY);
+      sp.inRotZ[sIdx] = Math.fround(op.inRotZ);
+      sp.inRotW[sIdx] = Math.fround(op.inRotW);
+      sp.outRotX[sIdx] = Math.fround(op.outRotX);
+      sp.outRotY[sIdx] = Math.fround(op.outRotY);
+      sp.outRotZ[sIdx] = Math.fround(op.outRotZ);
+      sp.outRotW[sIdx] = Math.fround(op.outRotW);
       deltaOut?.onUpdate(op.buildingId);
       return;
     }
@@ -1213,6 +1293,69 @@ export class EditSession {
     if (markGeometry) {
       this.dirtyGeometry = true;
     }
+  }
+
+  setSorterPoses(
+    buildingId: number,
+    next: {
+      readonly inPosX: number;
+      readonly inPosY: number;
+      readonly inPosZ: number;
+      readonly inRotX: number;
+      readonly inRotY: number;
+      readonly inRotZ: number;
+      readonly inRotW: number;
+      readonly outPosX: number;
+      readonly outPosY: number;
+      readonly outPosZ: number;
+      readonly outRotX: number;
+      readonly outRotY: number;
+      readonly outRotZ: number;
+      readonly outRotW: number;
+    },
+  ): void {
+    this.assertOpen();
+    const slot = requireSlot(this.store, buildingId);
+    if ((this.store.kind[slot] ?? 0) !== KIND_CODE.Sorter) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a sorter.");
+    }
+    const sIdx = this.store.sparseIndex[slot] ?? -1;
+    if (sIdx < 0) return;
+    const sp = this.store.sorterPool;
+    this.undoOps.push({
+      op: "setSorterPoses",
+      buildingId,
+      inPosX: this.store.posX[slot] ?? 0,
+      inPosY: this.store.posY[slot] ?? 0,
+      inPosZ: this.store.posZ[slot] ?? 0,
+      inRotX: sp.inRotX[sIdx] ?? 0,
+      inRotY: sp.inRotY[sIdx] ?? 0,
+      inRotZ: sp.inRotZ[sIdx] ?? 0,
+      inRotW: sp.inRotW[sIdx] ?? 1,
+      outPosX: this.store.endPosX[slot] ?? 0,
+      outPosY: this.store.endPosY[slot] ?? 0,
+      outPosZ: this.store.endPosZ[slot] ?? 0,
+      outRotX: sp.outRotX[sIdx] ?? 0,
+      outRotY: sp.outRotY[sIdx] ?? 0,
+      outRotZ: sp.outRotZ[sIdx] ?? 0,
+      outRotW: sp.outRotW[sIdx] ?? 1,
+    });
+    this.store.posX[slot] = Math.fround(next.inPosX);
+    this.store.posY[slot] = Math.fround(next.inPosY);
+    this.store.posZ[slot] = Math.fround(next.inPosZ);
+    this.store.endPosX[slot] = Math.fround(next.outPosX);
+    this.store.endPosY[slot] = Math.fround(next.outPosY);
+    this.store.endPosZ[slot] = Math.fround(next.outPosZ);
+    sp.inRotX[sIdx] = Math.fround(next.inRotX);
+    sp.inRotY[sIdx] = Math.fround(next.inRotY);
+    sp.inRotZ[sIdx] = Math.fround(next.inRotZ);
+    sp.inRotW[sIdx] = Math.fround(next.inRotW);
+    sp.outRotX[sIdx] = Math.fround(next.outRotX);
+    sp.outRotY[sIdx] = Math.fround(next.outRotY);
+    sp.outRotZ[sIdx] = Math.fround(next.outRotZ);
+    sp.outRotW[sIdx] = Math.fround(next.outRotW);
+    this.delta.onUpdate(buildingId);
+    this.dirtyGeometry = true;
   }
 
   setBeltSignal(buildingId: number, iconId: number, valueNumber: number): void {

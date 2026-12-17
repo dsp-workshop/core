@@ -11,7 +11,7 @@ description: Use when building, editing, analyzing, diagnosing, snapshotting, or
 
 - **Read vs. Write separation**:
   - Read via `factory.buildings` (`size`, `get(id)`, `has(id)`, `for (const b of factory.buildings)`, and `factory.buildings.columns`).
-  - Mutate **only** inside `editFactory(factory, (draft) => { ... })`, using `draft.buildings.{add,remove,connect,disconnect,disconnectAll,stack,unstack,get,has,size}` and `draft.merge(source, options)`.
+  - Mutate **only** inside `editFactory(factory, (draft) => { ... })`, using `draft.buildings.{add,remove,connect,disconnect,disconnectAll,reverse,stack,unstack,get,has,size}` and `draft.merge(source, options)`.
   - `BuildingDraftCollection extends BuildingCollection`, so read-only helpers typed against `BuildingCollection` work with `factory.buildings`, `view.buildings`, and `draft.buildings`.
 - **All building-domain resolvers live on handles**:
   - `belt.resolvePath()`, `belt.resolveMainInputBelt()`, `belt.resolveAttachedTrafficMonitors()`, `belt.resolveAttachedSprayCoaters()`, `belt.resolveAttachedTurrets()`

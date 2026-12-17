@@ -65,6 +65,8 @@ import {
   disconnectSorterEndpoint,
   disconnectSorterToBelt,
   disconnectSorterToSlot,
+  reverseBeltChain,
+  reverseSorter,
   setSplitterPriorityFilterId,
   setSplitterPriorityInput,
   setSplitterPriorityOutput,
@@ -4520,6 +4522,24 @@ function createDraftWrapper(
         id = BaseBuildingHandle.idOf(handle);
       }
       disconnectAllConnections(session, id);
+    },
+
+    reverse(target: ConveyorBelt | Sorter): void {
+      session.assertOpen();
+      const handle = requireSameStoreBuilding(target, store);
+      const kind = BaseBuildingHandle.kindOf(handle);
+      if (kind === BuildingKind.ConveyorBelt) {
+        reverseBeltChain(session, BaseBuildingHandle.idOf(handle));
+        return;
+      }
+      if (kind === BuildingKind.Sorter) {
+        reverseSorter(session, BaseBuildingHandle.idOf(handle));
+        return;
+      }
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        "Only conveyor belts and sorters support in-place reversal.",
+      );
     },
 
     stack(top: unknown, bottom: unknown): void {

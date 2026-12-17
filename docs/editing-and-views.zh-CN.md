@@ -38,7 +38,10 @@ const smelterId = editFactory(factory, (draft) => {
 });
 ```
 
-- **LIFO 原子回滚**：回调内一旦抛出异常，之前的新增、拆除、连线、堆叠、属性修改与 ID 分配器都会按逆序完整撤销，事务内产生的句柄也会标记为已回滚失效。
+- **原地反转货物流向（`draft.buildings.reverse`）**：在不改变 `buildingId` 与世界坐标的前提下翻转流向：
+  - `draft.buildings.reverse(belt)`：原地反转所属整条主带（保留标记、挂接分拣器与偏移、空间附属建筑、闭环及中段支路 T 型合流），重算水平 `yaw` 与取反倾角 `tilt`，按原版端口规则翻转两端设施接口，并在反转支路时自动断开外部合流。
+  - `draft.buildings.reverse(sorter)`：原地对调分拣器 `input <-> output`（两端四元数绕局部 up 轴旋 `180°`，保持俯仰、`±90°` 滚转与偏斜不变量），同时保留等级、物品过滤与对调后的传送带/槽位连接及偏移。
+- **LIFO 原子回滚**：回调内一旦抛出异常，之前的新增、拆除、连线、反转、堆叠、属性修改与 ID 分配器都会按逆序完整撤销，事务内产生的句柄也会标记为已回滚失效。
 - **`BuildingDraftCollection extends BuildingCollection`**：任何接收只读 `BuildingCollection` 的辅助函数都可以直接接收 `factory.buildings`、`view.buildings` 和事务内的 `draft.buildings`。
 - **生命周期守卫**：
   - 在 `editFactory` 打开期间对同一工厂重入调用 `editFactory`、`encodeFactory`、`diagnoseFactory` 或 `history.undo()`/`redo()` 会抛出 `FactoryError("EDIT_ACTIVE")`。
