@@ -3621,8 +3621,16 @@ export function connectEdgeDirect(
       portPool.portDirs[slotOffset] = PORT_DIR.Input;
       portPool.portEdges[slotOffset] = edgeId;
 
-      if ((store.kind[toSlot] ?? 0) === KIND_CODE.Splitter) {
+      const toKind = store.kind[toSlot] ?? 0;
+      if (toKind === KIND_CODE.Splitter) {
         applySplitterPriorityOnPortAttach(store, toSlot, toIndex, true);
+      } else if (
+        (toKind === KIND_CODE.PlanetaryLogisticsStation ||
+          toKind === KIND_CODE.InterstellarLogisticsStation) &&
+        pIdx >= 0
+      ) {
+        // Native DSP PlanetFactory.ApplyPickTarget clears any stored output binding on input attach.
+        store.stationPool.portBindings[pIdx * STATION_PORT_STRIDE + toIndex] = -1;
       }
       return { edgeId, fromIndex, toIndex };
     }
@@ -4032,12 +4040,6 @@ export function disconnectEdgeDirect(store: FactoryStore, edgeId: number): boole
       const fromKind = store.kind[fromSlot] ?? 0;
       if (fromKind === KIND_CODE.Splitter) {
         clearSplitterPriorityOnPortDetach(store, fromSlot, fromIndex);
-      } else if (
-        (fromKind === KIND_CODE.PlanetaryLogisticsStation ||
-          fromKind === KIND_CODE.InterstellarLogisticsStation) &&
-        pIdx >= 0
-      ) {
-        store.stationPool.portBindings[pIdx * STATION_PORT_STRIDE + fromIndex] = -1;
       }
       const toB = store.sparseIndex[toSlot] ?? -1;
       if (toB >= 0) {

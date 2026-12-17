@@ -1802,6 +1802,11 @@ export class EditSession {
     }
 
     const splitterSnapshot = this.captureSplitterPrioritySnapshotIfPort(edgeKind, fromSlot, toSlot);
+    const stationBindingSnapshot = this.captureStationPortBindingSnapshotOnInputConnect(
+      edgeKind,
+      toSlot,
+      toIndex,
+    );
 
     const res = connectEdgeDirect(
       this.store,
@@ -1831,6 +1836,9 @@ export class EditSession {
 
     if (splitterSnapshot !== null) {
       this.undoOps.push(splitterSnapshot);
+    }
+    if (stationBindingSnapshot !== null) {
+      this.undoOps.push(stationBindingSnapshot);
     }
     this.delta.onUpdate(fromId);
     this.delta.onUpdate(toId);
@@ -1872,11 +1880,6 @@ export class EditSession {
     const toId = this.store.buildingId[toSlot] ?? 0;
 
     const splitterSnapshot = this.captureSplitterPrioritySnapshotIfPort(edgeKind, fromSlot, toSlot);
-    const stationBindingSnapshot = this.captureStationPortBindingSnapshotIfPort(
-      edgeKind,
-      fromSlot,
-      fromIndex,
-    );
     disconnectEdgeDirect(this.store, edgeId);
 
     let preferred: number | undefined;
@@ -1888,9 +1891,6 @@ export class EditSession {
 
     if (splitterSnapshot !== null) {
       this.undoOps.push(splitterSnapshot);
-    }
-    if (stationBindingSnapshot !== null) {
-      this.undoOps.push(stationBindingSnapshot);
     }
     this.undoOps.push({
       op: "connectEdge",
@@ -2039,31 +2039,31 @@ export class EditSession {
     };
   }
 
-  private captureStationPortBindingSnapshotIfPort(
+  private captureStationPortBindingSnapshotOnInputConnect(
     edgeKind: EdgeKind,
-    fromSlot: number,
-    fromIndex: number,
+    toSlot: number,
+    toIndex: number,
   ): PatchOp | null {
-    if (edgeKind !== EDGE_KIND.PortToBelt) {
+    if (edgeKind !== EDGE_KIND.BeltToPort) {
       return null;
     }
-    const kindCode = this.store.kind[fromSlot] ?? 0;
+    const kindCode = this.store.kind[toSlot] ?? 0;
     if (
       kindCode !== KIND_CODE.PlanetaryLogisticsStation &&
       kindCode !== KIND_CODE.InterstellarLogisticsStation
     ) {
       return null;
     }
-    const stIdx = this.store.sparseIndex[fromSlot] ?? -1;
+    const stIdx = this.store.sparseIndex[toSlot] ?? -1;
     if (stIdx < 0) return null;
-    const prev = this.store.stationPool.portBindings[stIdx * STATION_PORT_STRIDE + fromIndex] ?? -1;
+    const prev = this.store.stationPool.portBindings[stIdx * STATION_PORT_STRIDE + toIndex] ?? -1;
     if (prev < 0) {
       return null;
     }
     return {
       op: "setStationPortBinding",
-      buildingId: this.store.buildingId[fromSlot] ?? 0,
-      portIndex: fromIndex,
+      buildingId: this.store.buildingId[toSlot] ?? 0,
+      portIndex: toIndex,
       binding: prev,
     };
   }

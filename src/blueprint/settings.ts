@@ -1651,7 +1651,7 @@ export function restoreStationSettingsFromRecords(
           `Native station ${record.index}: invalid port storageIdx ${rawStorageIdx} at port ${m}.`,
         );
       }
-      if (rawStorageIdx > 0 && (stp.portDirs[base12 + m] ?? PORT_DIR.None) === PORT_DIR.Output) {
+      if (rawStorageIdx > 0 && (stp.portDirs[base12 + m] ?? PORT_DIR.None) !== PORT_DIR.Input) {
         stp.portBindings[base12 + m] = rawStorageIdx - 1;
       }
     }
@@ -2089,8 +2089,8 @@ export function exportBuildingToRecord(
           if (dir === PORT_DIR.Input) {
             p[pOff] = 2; // Native IODir.Input
             p[pOff + 1] = 0;
-          } else if (dir === PORT_DIR.Output) {
-            p[pOff] = 1; // Native IODir.Output
+          } else {
+            p[pOff] = dir === PORT_DIR.Output ? 1 : 0; // Native IODir.Output / None
             const binding = stp.portBindings[base12 + m] ?? -1;
             p[pOff + 1] = binding >= 0 ? binding + 1 : 0;
           }

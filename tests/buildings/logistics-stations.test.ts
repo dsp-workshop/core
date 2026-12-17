@@ -132,10 +132,18 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
       pls.minDroneLoad = 50;
       pls.droneAutoReplenish = true;
 
-      // Port binding requires an output belt; empty storage slot CAN be bound; clearing itemId clears bindings
+      // Port binding allowed on unconnected or output ports, forbidden on input ports; clearing itemId clears bindings
+      const inBelt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: portWorldPos(ItemId.PlanetaryLogisticsStation, { x: 0, y: 0, z: 0 }, 0, 0),
+      });
+      d.buildings.connect(inBelt, mustAt(pls.ports, 0));
       expectFactoryError(() => {
-        pls.portBindings[1] = 0;
+        pls.portBindings[0] = 0;
       }, FactoryErrorCode.INVALID_STATE);
+      d.buildings.disconnect(mustAt(pls.ports, 0));
+      d.buildings.remove(inBelt.id);
+
       const outBelt = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
         position: portWorldPos(ItemId.PlanetaryLogisticsStation, { x: 0, y: 0, z: 0 }, 0, 1),
@@ -155,11 +163,18 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
       expect(pls.localModes[0]).toBe(TransportMode.Storage);
       expect(pls.portBindings[1]).toBeUndefined();
 
-      // Re-bind to empty slot 2, then verify disconnecting belt clears binding
+      // Re-bind to empty slot 2: disconnecting output belt preserves binding (native DSP behavior);
+      // reconnecting an output belt keeps it; connecting an input belt clears it.
       pls.portBindings[1] = 2;
       expect(pls.portBindings[1]).toBe(2);
       d.buildings.disconnect(mustAt(pls.ports, 1));
+      expect(pls.portBindings[1]).toBe(2);
+      d.buildings.connect(mustAt(pls.ports, 1), outBelt);
+      expect(pls.portBindings[1]).toBe(2);
+      d.buildings.disconnect(mustAt(pls.ports, 1));
+      d.buildings.connect(outBelt, mustAt(pls.ports, 1));
       expect(pls.portBindings[1]).toBeUndefined();
+      d.buildings.disconnect(mustAt(pls.ports, 1));
 
       // ILS defaults and interstellar settings
       const ils = d.buildings.add({
@@ -332,13 +347,32 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
       ils.vesselRange = 15;
     });
 
-    // Disconnect output belt -> clears portBindings[2]; undo must restore both edge AND portBindings[2]
+    // Disconnect output belt -> preserves portBindings[2]; connecting as input clears it, and undo restores both!
     editFactory(factory, (d) => {
       const ils = d.buildings.get(ilsId);
       if (ils?.kind !== BuildingKind.InterstellarLogisticsStation) throw new Error("Expected ILS");
       d.buildings.disconnect(mustAt(ils.ports, 2));
+      expect(ils.portBindings[2]).toBe(0);
+    });
+    editFactory(factory, (d) => {
+      const ils = d.buildings.get(ilsId);
+      const belt = d.buildings.get(beltId);
+      if (
+        ils?.kind !== BuildingKind.InterstellarLogisticsStation ||
+        belt?.kind !== BuildingKind.ConveyorBelt
+      ) {
+        throw new Error("Expected ILS and belt");
+      }
+      d.buildings.connect(belt, mustAt(ils.ports, 2));
       expect(ils.portBindings[2]).toBeUndefined();
     });
+    expect(history.undo()).toBe(true);
+    {
+      const ils = factory.buildings.get(ilsId);
+      if (ils?.kind !== BuildingKind.InterstellarLogisticsStation) throw new Error("Expected ILS");
+      expect(ils.ports[2]?.inputBelt).toBeUndefined();
+      expect(ils.portBindings[2]).toBe(0);
+    }
     expect(history.undo()).toBe(true);
     {
       const ils = factory.buildings.get(ilsId);
@@ -347,7 +381,7 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
       expect(ils.portBindings[2]).toBe(0);
     }
 
-    // Filtered clone excluding the belt drops the dangling portBinding; full clone preserves it
+    // Both full clone and filtered station-only clone preserve the station's port binding (native DSP behavior)
     const fullClone = cloneFactory(factory);
     const fullIls = fullClone.buildings.get(ilsId);
     if (fullIls?.kind !== BuildingKind.InterstellarLogisticsStation)
@@ -359,7 +393,7 @@ describe("Logistics stations: PlanetaryLogisticsStation and InterstellarLogistic
     if (filteredIls?.kind !== BuildingKind.InterstellarLogisticsStation)
       throw new Error("Expected ILS");
     expect(filteredIls.ports[2]?.outputBelt).toBeUndefined();
-    expect(filteredIls.portBindings[2]).toBeUndefined();
+    expect(filteredIls.portBindings[2]).toBe(0);
 
     // Merge preserves full settings and internal port bindings
     const mergedTarget = createFactory();

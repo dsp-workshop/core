@@ -551,11 +551,8 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
         for (let p = 0; p < STATION_PORT_STRIDE; p += 1) {
           const binding = sstp.portBindings[base12 + p] ?? -1;
           if (binding < 0) continue;
-          if ((sstp.portDirs[base12 + p] ?? 0) !== PORT_DIR.Output) continue;
-          const beltSlot = sstp.portBeltSlots[base12 + p] ?? -1;
-          if (beltSlot >= 0 && lookupDstSlot(beltSlot) >= 0) {
-            savedStationBindings.push({ dstSlot, portIndex: p, binding });
-          }
+          if ((sstp.portDirs[base12 + p] ?? 0) === PORT_DIR.Input) continue;
+          savedStationBindings.push({ dstSlot, portIndex: p, binding });
         }
       }
       continue;

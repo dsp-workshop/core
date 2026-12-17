@@ -105,9 +105,11 @@ export interface CanStationStoreDraft extends CanStationStore {
    * Mutable fixed 12-element output port binding array (`0..11`).
    *
    * Assigning a non-undefined index (`0..3` for planetary; `0..5` for interstellar where `5`
-   * binds the dedicated Space Warper buffer) requires a connected output belt on `ports[index]`.
-   * Assigning `undefined` clears the binding; disconnecting the port's output belt automatically
-   * clears its binding.
+   * binds the dedicated Space Warper buffer) is permitted on output or unconnected ports and
+   * throws `INVALID_STATE` when `ports[index]` currently has a connected input belt.
+   * Assigning `undefined` clears the binding. Disconnecting an output belt preserves the binding
+   * so reconnecting an output belt re-applies it automatically; connecting an input belt or
+   * clearing the bound storage slot's `itemId` clears the binding.
    */
   readonly portBindings: FixedArrayDraft<number | undefined>;
   /** Fixed cargo stack count for belt outputs (`1..4`), or `undefined` to follow researched technology cap (defaults to `undefined`). */

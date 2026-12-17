@@ -1105,10 +1105,10 @@ export function setStationPortBinding(
   const validBinding = checkIntRange(binding, 0, maxBinding, "portBinding");
   const stp = session.store.stationPool;
   const dir = stp.portDirs[stIdx * STATION_PORT_STRIDE + portIndex] ?? PORT_DIR.None;
-  if (dir !== PORT_DIR.Output) {
+  if (dir === PORT_DIR.Input) {
     throw new FactoryError(
       FactoryErrorCode.INVALID_STATE,
-      "Assigning a station port binding requires a connected output belt on that port.",
+      "Cannot assign an output port binding to a port with a connected input belt.",
     );
   }
   session.setStationPortBinding(id, portIndex, validBinding);
