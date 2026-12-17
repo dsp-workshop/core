@@ -1589,10 +1589,8 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       if (binding < -1 || binding > maxBinding) {
         throw invalidBytes(`Invalid station port binding ${binding} at port ${p}.`);
       }
-      if (binding >= 0 && (stp.portDirs[base12 + p] ?? PORT_DIR.None) !== PORT_DIR.Output) {
-        throw invalidBytes(
-          `Station port binding at port ${p} refers to a port without an output belt.`,
-        );
+      if (binding >= 0 && (stp.portDirs[base12 + p] ?? PORT_DIR.None) === PORT_DIR.Input) {
+        throw invalidBytes(`Station port binding at port ${p} cannot be set on an input port.`);
       }
       stp.portBindings[base12 + p] = binding;
     }

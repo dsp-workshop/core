@@ -284,11 +284,8 @@ export function mergeIntoDraft(
         for (let p = 0; p < STATION_PORT_STRIDE; p += 1) {
           const binding = sstp.portBindings[base12 + p] ?? -1;
           if (binding < 0) continue;
-          if ((sstp.portDirs[base12 + p] ?? 0) !== PORT_DIR.Output) continue;
-          const beltSlot = sstp.portBeltSlots[base12 + p] ?? -1;
-          if (beltSlot >= 0 && (srcToIdx[beltSlot] ?? -1) >= 0) {
-            stationPortBindings.push({ dstIdx: i, portIndex: p, binding });
-          }
+          if ((sstp.portDirs[base12 + p] ?? PORT_DIR.None) === PORT_DIR.Input) continue;
+          stationPortBindings.push({ dstIdx: i, portIndex: p, binding });
         }
       }
     }
