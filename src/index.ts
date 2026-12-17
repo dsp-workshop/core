@@ -102,6 +102,7 @@ export {
   type DiagnoseOptions,
   type Diagnostic,
   DiagnosticCode,
+  DiagnosticLatitudeMode,
   type DiagnosticRef,
   DistributorDeliveryMode,
   type EMRailEjector,

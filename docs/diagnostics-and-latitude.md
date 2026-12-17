@@ -10,18 +10,29 @@ English | [简体中文](./diagnostics-and-latitude.zh-CN.md)
 ## Usage
 
 ```ts
-import { diagnoseFactory, diagnoseMerge, filterFactory } from "@dspws/core";
+import {
+  DiagnosticLatitudeMode,
+  diagnoseFactory,
+  diagnoseMerge,
+  filterFactory,
+} from "@dspws/core";
 
-// 1. Validate an entire factory at up to 45° target planetary latitude
-const issues = diagnoseFactory(factory, { maxLatitude: 45 });
+// 1. Validate a factory against up to 45° latitude (dynamic per-row compression around y = 0)
+const issues = diagnoseFactory(factory, {
+  maxLatitude: 45,
+  latitudeMode: DiagnosticLatitudeMode.Dynamic,
+  latitudeCenterY: 0,
+});
 
-// 2. Preview pasting a module at (anchor, yaw) while excluding reused seam belts
+// 2. Preview pasting a module at (anchor, yaw) using cumulative narrowest compression
 const incomingView = filterFactory(moduleFactory, (id) => !reusedSeamIds.has(id));
 const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
   origin: { x: 0, y: 0, z: 0 },
   anchor: { x: 24, y: 0, z: 0 },
   yaw: 90,
-  maxLatitude: 30,
+  maxLatitude: 46.8,
+  latitudeMode: DiagnosticLatitudeMode.Narrowest,
+  latitudeCenterY: 0,
 });
 ```
 
@@ -37,7 +48,7 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 | | `NEED_DEPOT` | `LogisticsDistributor` lacks a valid top-layer `DepotMkI`/`DepotMkII` directly underneath with matching yaw. |
 | | `STACK_LIMIT` | Vertical stack exceeds family limit (`8` layers, or `15` for `Lab`). |
 | | `OUT_OF_HEIGHT` | Building elevation lies outside the supported planetary height range. |
-| | `OUT_OF_LATITUDE_BOUNDS` | North–south span exceeds the selected `maxLatitude` planetary zone capacity. |
+| | `OUT_OF_LATITUDE_BOUNDS` | Building north–south position lies outside the selected `maxLatitude` safe strip `[latitudeCenterY - cap/2, latitudeCenterY + cap/2]`. |
 | **Ports, Slots & Sorters** | `PORT_OCCUPIED` | Incoming belt targets a building port already occupied by another belt. |
 | | `PORT_CONFLICT` | Belt endpoint conflicts with an adjacent building port mouth or approach corridor. |
 | | `SLOT_OCCUPIED` | Incoming sorter targets a facility slot already occupied by another sorter. |
@@ -57,6 +68,12 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 | | `BATTLE_BASE_TOO_CLOSE` | Two Battlefield Analysis Bases closer than `10 m`. |
 | | `EXCEEDED_MAXIMUM` | Per-planet limit exceeded (`80` Planetary Shield Generators or `256` Holo Beacons). |
 
-## Planetary Max-Latitude Option
+## Planetary Latitude Options (`DiagnoseOptions`)
 
-Pass `{ maxLatitude }` (`0` to `88.2` degrees) to evaluate placement against DSP's 11 planetary latitude bands (equatorial `200`-segment zone through polar bands). When `maxLatitude > 0`, both per-row horizontal grid compression (`scaleXAtY`) and band row-capacity overflow (`OUT_OF_LATITUDE_BOUNDS`) are evaluated.
+- **`maxLatitude`** (`0` to `90`, clamped internally to the planet's `88.2°` buildable polar row):
+  - `0` or omitted: pure `0°` equatorial baseline — unlimited north–south capacity, `scaleX = 1` everywhere, and diagnostics are invariant to latitude.
+  - `> 0`: continuously resolves against DSP's 11 native planetary latitude bands (`0.36°/row`) and enforces the target zone's safe strip `[latitudeCenterY - cap/2, latitudeCenterY + cap/2]`.
+- **`latitudeMode`** (`DiagnosticLatitudeMode`):
+  - `DiagnosticLatitudeMode.Dynamic` (default): maps each building's `y` relative to `latitudeCenterY` onto its exact meridional row inside the target zone (East–West `scaleX` clamped `<= 1` so wider equator-ward edges never mask equatorial collisions). Out-of-bounds buildings emit `OUT_OF_LATITUDE_BOUNDS` and fall back to the cumulative narrowest `scaleX`.
+  - `DiagnosticLatitudeMode.Narrowest`: uniformly applies the cumulative tightest East–West compression across `[0°, maxLatitude]` while enforcing the target zone's north–south capacity strip.
+- **`latitudeCenterY`**: Optional fixed north–south grid center `y` for the safe strip. When omitted, defaults to the factory's bounding-box midpoint `(minY + maxY) / 2` (or `0` when empty).

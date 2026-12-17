@@ -307,6 +307,7 @@ export {
   type DiagnoseOptions,
   type Diagnostic,
   DiagnosticCode,
+  DiagnosticLatitudeMode,
   type DiagnosticRef,
   diagnoseFactory,
   diagnoseMerge,

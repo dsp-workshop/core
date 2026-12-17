@@ -55,8 +55,8 @@ for (let slot = 0; slot < cols.count; slot += 1) {
   void cols.buildingId[slot], cols.posX[slot], cols.posY[slot], cols.posZ[slot];
 }
 
-// Diagnostics (outside editFactory!)
-const issues = diagnoseFactory(factory, { maxLatitude: 45 });
+// Diagnostics (outside editFactory! Supports continuous 0..90 maxLatitude, Dynamic/Narrowest latitudeMode, and fixed latitudeCenterY)
+const issues = diagnoseFactory(factory, { maxLatitude: 45, latitudeCenterY: 0 });
 void history, issues, diagnoseMerge, filterFactory, blueprintToFactory, factoryToBlueprint;
 ```
 

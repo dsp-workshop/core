@@ -16,10 +16,11 @@
  *   3x3 neighborhood probe, falling back to string keys only outside `[-1M, +1M)`.
  */
 import { resolveMainInputSlot } from "../analysis/belt-inputs.js";
+import { DiagnosticLatitudeMode } from "../contracts.js";
 import { KIND_CODE } from "../engine/factory-store.js";
 import { type ResolvedMergeTransform, transformGridPoint } from "../engine/merge.js";
 import type { FactoryViewBinding } from "../engine/view.js";
-import { DEGREES_PER_ROW, resolveLatitudeTick, LATITUDE_BANDS as ZONE_BANDS } from "./latitude.js";
+import type { LatitudeEvaluationContext } from "./latitude.js";
 
 export interface BeltRecord {
   readonly side: "target" | "source";
@@ -292,79 +293,22 @@ export function collectOverlapRecords(
   return collectOverlapRecordsForSlots(binding, side, binding.collectSlots(), transform);
 }
 
-function getPosesForMaxLatitude(area: BlueprintArea, maxLatitude: number): PastePose[] {
-  const tick = resolveLatitudeTick(maxLatitude);
-  // Upright orientation only (turn = 0); blueprints are not rotated by R during latitude checks.
-  const turn = 0;
-  const width = area.width;
-  const height = area.height;
-
-  if (tick.capacityRows === null) {
-    // 0° uncompressed equator check
-    return [{ turn, low: 0, high: 0, longitudeStep: (2 * Math.PI) / 1000 }];
-  }
-
-  const poses: PastePose[] = [];
-  const eqMaxRow = tick.isEquatorial ? Math.round(tick.maxLatitudeDeg / DEGREES_PER_ROW) : 80;
-
-  const addUprightPose = (first: number, last: number, longitudeGrids: number): boolean => {
-    if (width > longitudeGrids) return false;
-    const low = (first - 0.501) * LATITUDE_STEP;
-    const high = (last + 0.501 - (height - 1)) * LATITUDE_STEP;
-    if (low <= high) {
-      poses.push({ turn, low, high, longitudeStep: (2 * Math.PI) / longitudeGrids });
-      return true;
-    }
-    return false;
+function createPinnedPose(row: number, longitudeGrids: number): PastePose {
+  const lat = row * LATITUDE_STEP;
+  return {
+    turn: 0,
+    low: lat,
+    high: lat,
+    longitudeStep: (2 * Math.PI) / longitudeGrids,
+    pinnedLatitude: lat,
   };
-
-  // Band 0 (Equatorial, connected N/S)
-  addUprightPose(-eqMaxRow, eqMaxRow, 1000);
-
-  // Non-equatorial bands 1..tick.bandIndex (upright in N and S hemispheres)
-  let fittedTargetBand = tick.bandIndex === 0 && poses.length > 0;
-  for (let b = 1; b <= tick.bandIndex; b += 1) {
-    const band = ZONE_BANDS[b]!;
-    const okN = addUprightPose(band.firstRow, band.lastRow, band.longitudeGrids);
-    const okS = addUprightPose(-band.lastRow, -band.firstRow, band.longitudeGrids);
-    if (b === tick.bandIndex && (okN || okS)) {
-      fittedTargetBand = true;
-    }
-  }
-
-  // If the blueprint exceeds the target band's N-S capacity (or E-W width), add a fallback pose
-  // pinned at the tightest compression band inside [0°, maxLatitudeDeg] so overflowed belts are
-  // still evaluated at the range's minimum compression ratio.
-  if (!fittedTargetBand) {
-    let worstRow = eqMaxRow;
-    let worstGrids = 1000;
-    let worstScale = Math.cos(eqMaxRow * LATITUDE_STEP);
-    for (let b = 1; b <= tick.bandIndex; b += 1) {
-      const band = ZONE_BANDS[b]!;
-      if (band.minScaleX < worstScale) {
-        worstScale = band.minScaleX;
-        worstRow = band.lastRow;
-        worstGrids = band.longitudeGrids;
-      }
-    }
-    const worstLat = worstRow * LATITUDE_STEP;
-    poses.push({
-      turn,
-      low: worstLat,
-      high: worstLat,
-      longitudeStep: (2 * Math.PI) / worstGrids,
-      pinnedLatitude: worstLat,
-    });
-  }
-
-  return poses;
 }
 
 /**
  * Evaluates native DSP blueprint deduplication bucket overlap across `records`.
  * If `skipTargetTarget` is `true`, skips pure target-target pairs.
- * When `maxLatitude` is provided, restricts evaluation to upright (`turn = 0`) bands up to
- * `maxLatitude` (falling back to the tightest compression in range when overflowing).
+ * Uses `latCtx` to evaluate at `0°` equator (when inactive), the cumulative narrowest latitude
+ * (`Narrowest`), or each candidate pair's exact meridional row (`Dynamic`, clamped `scaleX <= 1`).
  */
 const BELT_BUCKET_BIAS = 0x100000;
 const BELT_BUCKET_STRIDE = 0x200000;
@@ -399,7 +343,7 @@ function packBeltBucketKey(itemId: number, cx: number, cy: number): BeltBucketKe
 export function findBeltOverlapPairs(
   records: readonly BeltRecord[],
   skipTargetTarget: boolean,
-  maxLatitude?: number,
+  latCtx?: LatitudeEvaluationContext,
 ): BeltOverlapPair[] {
   if (records.length < 2) return [];
 
@@ -461,13 +405,30 @@ export function findBeltOverlapPairs(
     }
   }
 
-  let poses: PastePose[] | undefined;
+  const staticPoses: PastePose[] | undefined =
+    latCtx === undefined
+      ? undefined
+      : !latCtx.active
+        ? [createPinnedPose(0, 1000)]
+        : latCtx.mode === DiagnosticLatitudeMode.Narrowest
+          ? [createPinnedPose(latCtx.zone.worstRow, latCtx.zone.worstLongitudeGrids)]
+          : undefined;
+  let fallbackPoses: PastePose[] | undefined;
+
   const mayMerge = (earlier: number, later: number): boolean => {
-    poses ??=
-      maxLatitude !== undefined ? getPosesForMaxLatitude(area, maxLatitude) : getPoses(area);
-    if (poses.length === 0) return false;
     const first = records[earlier]!;
     const second = records[later]!;
+    let poses: readonly PastePose[];
+    if (staticPoses !== undefined) {
+      poses = staticPoses;
+    } else if (latCtx !== undefined) {
+      const pairPose = latCtx.beltPoseAtY((first.position[1] + second.position[1]) * 0.5);
+      poses = [createPinnedPose(pairPose.row, pairPose.longitudeGrids)];
+    } else {
+      fallbackPoses ??= getPoses(area);
+      poses = fallbackPoses;
+    }
+    if (poses.length === 0) return false;
     const fp = shiftedPositions[earlier]!;
     const sp = shiftedPositions[later]!;
     const beforeFirst = incoming[earlier]!;

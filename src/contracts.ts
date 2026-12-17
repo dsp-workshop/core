@@ -1812,10 +1812,24 @@ export const DiagnosticCode = Object.freeze({
   EXCEEDED_MAXIMUM: "EXCEEDED_MAXIMUM",
 } as const);
 
+/** East-West planetary latitude compression strategy for `DiagnoseOptions`. */
+export const DiagnosticLatitudeMode = Object.freeze({
+  Dynamic: "dynamic",
+  Narrowest: "narrowest",
+} as const);
+
+/** Discriminated string literal union of all {@link DiagnosticLatitudeMode} values. */
+export type DiagnosticLatitudeMode =
+  (typeof DiagnosticLatitudeMode)[keyof typeof DiagnosticLatitudeMode];
+
 /** Optional planetary latitude evaluation settings for `diagnoseFactory`. */
 export interface DiagnoseOptions {
-  /** Maximum target planetary latitude in degrees (`0` to `88.2`). */
+  /** Maximum target planetary latitude in degrees (`0` to `90`, clamped to `88.2°`). */
   readonly maxLatitude?: number;
+  /** East-West latitude compression strategy when `maxLatitude > 0` (defaults to `Dynamic`). */
+  readonly latitudeMode?: DiagnosticLatitudeMode;
+  /** Fixed north-south grid `y` center for the target latitude safe strip. */
+  readonly latitudeCenterY?: number;
 }
 
 /** Combined placement and latitude diagnostic options for `diagnoseMerge`. */

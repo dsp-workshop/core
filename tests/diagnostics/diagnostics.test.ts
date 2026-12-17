@@ -3,6 +3,7 @@ import {
   createFactory,
   createHistory,
   DiagnosticCode,
+  DiagnosticLatitudeMode,
   diagnoseFactory,
   diagnoseMerge,
   editFactory,
@@ -467,10 +468,28 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
 
     expect(diagnoseFactory(parallelSorters, { maxLatitude: 0 })).toEqual([]);
     expect(diagnoseFactory(parallelSorters, { maxLatitude: 28.8 })).toEqual([]);
-    const highLatDiags = diagnoseFactory(parallelSorters, { maxLatitude: 82.8 });
-    expect(highLatDiags.some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(true);
+    // Narrowest mode uniformly applies cumulative tightest compression across [0°, 82.8°] (~78.3%)
+    const narrowHighLatDiags = diagnoseFactory(parallelSorters, {
+      maxLatitude: 82.8,
+      latitudeMode: DiagnosticLatitudeMode.Narrowest,
+    });
+    expect(narrowHighLatDiags.some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(true);
+    // Dynamic mode maps y relative to band center: center of Band 7 (~81.2°, ~95.8%) is clean,
+    // while shifting toward the northern edge of Band 7 (~82.8°, ~78.3%) triggers COLLIDE.
+    expect(
+      diagnoseFactory(parallelSorters, {
+        maxLatitude: 82.8,
+        latitudeMode: DiagnosticLatitudeMode.Dynamic,
+      }),
+    ).toEqual([]);
+    const dynamicNorthEdgeDiags = diagnoseFactory(parallelSorters, {
+      maxLatitude: 82.8,
+      latitudeMode: DiagnosticLatitudeMode.Dynamic,
+      latitudeCenterY: -3,
+    });
+    expect(dynamicNorthEdgeDiags.some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(true);
 
-    // Same check works live in diagnoseMerge preview
+    // Same check works live in diagnoseMerge preview (Narrowest & Dynamic with fixed centerY)
     const mergeTarget = createFactory();
     const mergeSource = createFactory();
     editFactory(mergeTarget, (d) => {
@@ -489,9 +508,17 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     });
     expect(diagnoseMerge(mergeTarget, mergeSource, { maxLatitude: 0 })).toEqual([]);
     expect(
-      diagnoseMerge(mergeTarget, mergeSource, { maxLatitude: 82.8 }).some(
-        (d) => d.code === DiagnosticCode.COLLIDE,
-      ),
+      diagnoseMerge(mergeTarget, mergeSource, {
+        maxLatitude: 82.8,
+        latitudeMode: DiagnosticLatitudeMode.Narrowest,
+      }).some((d) => d.code === DiagnosticCode.COLLIDE),
+    ).toBe(true);
+    expect(
+      diagnoseMerge(mergeTarget, mergeSource, {
+        maxLatitude: 82.8,
+        latitudeMode: DiagnosticLatitudeMode.Dynamic,
+        latitudeCenterY: -3,
+      }).some((d) => d.code === DiagnosticCode.COLLIDE),
     ).toBe(true);
 
     // 2. Upright-only check (no R 90° rotation): two East-West sorters separated by 0.5 along Y do NOT collide
@@ -509,7 +536,65 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
         output: { position: { x: 2, y: 0.5, z: 0 }, rotation: rotEast },
       });
     });
-    expect(diagnoseFactory(ewSorters, { maxLatitude: 82.8 })).toEqual([]);
+    expect(
+      diagnoseFactory(ewSorters, {
+        maxLatitude: 82.8,
+        latitudeMode: DiagnosticLatitudeMode.Narrowest,
+      }),
+    ).toEqual([]);
+
+    // 2b. Equator-ward edge of non-equatorial bands clamps scaleX <= 1 so equatorial collisions are never masked
+    const overlappingPair = createFactory();
+    editFactory(overlappingPair, (d) => {
+      d.buildings.add({ itemId: ItemId.ArcSmelter, position: { x: 0, y: -24, z: 0 } });
+      d.buildings.add({ itemId: ItemId.ArcSmelter, position: { x: 2.1, y: -24, z: 0 } });
+    });
+    expect(
+      diagnoseFactory(overlappingPair, { maxLatitude: 0 }).some(
+        (d) => d.code === DiagnosticCode.COLLIDE,
+      ),
+    ).toBe(true);
+    expect(
+      diagnoseFactory(overlappingPair, {
+        maxLatitude: 46.8,
+        latitudeMode: DiagnosticLatitudeMode.Dynamic,
+        latitudeCenterY: 0,
+      }).some((d) => d.code === DiagnosticCode.COLLIDE),
+    ).toBe(true);
+
+    // 2c. Continuous maxLatitude (0..90) and fixed latitudeCenterY bounds check
+    const offsetFactory = createFactory();
+    let inBoundsId = 0;
+    let outBoundsId = 0;
+    editFactory(offsetFactory, (d) => {
+      inBoundsId = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 0, y: 45, z: 0 },
+      }).id;
+      outBoundsId = d.buildings.add({
+        itemId: ItemId.TeslaTower,
+        position: { x: 0, y: 52, z: 0 },
+      }).id;
+    });
+    // Arbitrary continuous 18° => row 50 => capacity 100 rows => [-50, +50] around centerY = 0
+    expect(diagnoseFactory(offsetFactory, { maxLatitude: 0 })).toEqual([]);
+    expect(diagnoseFactory(offsetFactory, { maxLatitude: 18 })).toEqual([]);
+    const fixedOriginDiags = diagnoseFactory(offsetFactory, {
+      maxLatitude: 18,
+      latitudeCenterY: 0,
+    });
+    const fixedOutDiag = fixedOriginDiags.find(
+      (d) => d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS,
+    );
+    expect(fixedOutDiag?.refs.map((r) => r.buildingId)).toEqual([outBoundsId]);
+    expect(inBoundsId).toBeGreaterThan(0);
+    // Values > 88.2° (e.g. 90°) clamp cleanly to 88.2° (5-row polar band)
+    const polarDiags = diagnoseFactory(offsetFactory, { maxLatitude: 90, latitudeCenterY: 45 });
+    expect(
+      polarDiags
+        .find((d) => d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS)
+        ?.refs.map((r) => r.buildingId),
+    ).toEqual([outBoundsId]);
 
     // 3. Capacity overflow emits OUT_OF_LATITUDE_BOUNDS and pins overflow belt pairs cleanly at worstRow
     const tallFactory = createFactory();

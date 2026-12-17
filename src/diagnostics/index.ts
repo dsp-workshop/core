@@ -37,6 +37,7 @@ import {
   type DiagnoseOptions,
   type Diagnostic,
   DiagnosticCode,
+  DiagnosticLatitudeMode,
   type DiagnosticRef,
   type FactoryView,
   type MergeDiagnostic,
@@ -85,12 +86,7 @@ import {
   type FactoryBvh,
   getSyncedFactoryBvh,
 } from "./bvh.js";
-import {
-  createLatitudeEvaluationContext,
-  LATITUDE_ZONE_TICKS,
-  type LatitudeEvaluationContext,
-  type LatitudeZoneTick,
-} from "./latitude.js";
+import { createLatitudeEvaluationContext, type LatitudeEvaluationContext } from "./latitude.js";
 import {
   type Aabb3,
   BELT_COLLIDER_OFFSET_Y,
@@ -796,6 +792,8 @@ function getSlotScaleX(
 interface SelfDiagCacheEntry {
   readonly stateVersion: number;
   readonly maxLatKey: number;
+  readonly modeKey: DiagnosticLatitudeMode;
+  readonly centerYKey: number;
   readonly diagnostics: readonly Diagnostic[];
 }
 
@@ -804,14 +802,26 @@ const SOURCE_SELF_DIAG_CACHE = new WeakMap<FactoryStore, SelfDiagCacheEntry>();
 function runSingleViewDiagnostics(
   binding: FactoryViewBinding,
   maxLatitude?: number,
+  latitudeMode?: DiagnosticLatitudeMode,
+  latitudeCenterY?: number,
 ): readonly Diagnostic[] {
   const store = binding.store;
-  const maxLatKey = maxLatitude === undefined ? -1 : maxLatitude;
+  const maxLatKey = maxLatitude === undefined || !Number.isFinite(maxLatitude) ? -1 : maxLatitude;
+  const modeKey =
+    latitudeMode === DiagnosticLatitudeMode.Narrowest
+      ? DiagnosticLatitudeMode.Narrowest
+      : DiagnosticLatitudeMode.Dynamic;
+  const centerYKey =
+    latitudeCenterY !== undefined && Number.isFinite(latitudeCenterY)
+      ? latitudeCenterY
+      : Number.NaN;
   const cached = !binding.isFiltered ? SOURCE_SELF_DIAG_CACHE.get(store) : undefined;
   if (
     cached !== undefined &&
     cached.stateVersion === store.stateVersion &&
-    cached.maxLatKey === maxLatKey
+    cached.maxLatKey === maxLatKey &&
+    cached.modeKey === modeKey &&
+    Object.is(cached.centerYKey, centerYKey)
   ) {
     return cached.diagnostics;
   }
@@ -823,17 +833,27 @@ function runSingleViewDiagnostics(
       SOURCE_SELF_DIAG_CACHE.set(store, {
         stateVersion: store.stateVersion,
         maxLatKey,
+        modeKey,
+        centerYKey,
         diagnostics: empty,
       });
     }
     return empty;
   }
 
-  const boundsY =
-    maxLatitude !== undefined && maxLatitude > 0
-      ? measureStoreYBounds(store, slots)
-      : { minY: 0, maxY: 0 };
-  const latCtx = createLatitudeEvaluationContext(boundsY.minY, boundsY.maxY, maxLatitude);
+  const needsBoundsY =
+    maxLatitude !== undefined &&
+    Number.isFinite(maxLatitude) &&
+    maxLatitude > 0 &&
+    Number.isNaN(centerYKey);
+  const boundsY = needsBoundsY ? measureStoreYBounds(store, slots) : { minY: 0, maxY: 0 };
+  const latCtx = createLatitudeEvaluationContext(
+    boundsY.minY,
+    boundsY.maxY,
+    maxLatitude,
+    modeKey,
+    Number.isNaN(centerYKey) ? undefined : centerYKey,
+  );
   const outOfLatRefs: DiagnosticRef[] = [];
 
   const includesFn = binding.isFiltered ? (s: number) => binding.includesSlot(s) : undefined;
@@ -865,7 +885,7 @@ function runSingleViewDiagnostics(
       }
     }
 
-    if (latCtx.isOverflow) {
+    if (latCtx.active) {
       const posY = store.posY[slot] ?? 0;
       const outY =
         latCtx.isOutOfBoundsY(posY) ||
@@ -1243,7 +1263,7 @@ function runSingleViewDiagnostics(
 
   // 6. BELT_OVERLAP
   const overlapRecords = collectOverlapRecords(binding, "target");
-  const beltPairs = findBeltOverlapPairs(overlapRecords, false, maxLatitude);
+  const beltPairs = findBeltOverlapPairs(overlapRecords, false, latCtx);
   for (let i = 0; i < beltPairs.length; i += 1) {
     const pair = beltPairs[i]!;
     pushDiag(diagnostics, DiagnosticCode.BELT_OVERLAP, [
@@ -1252,7 +1272,7 @@ function runSingleViewDiagnostics(
     ]);
   }
 
-  // 6. OUT_OF_LATITUDE_BOUNDS (non-blocking capacity warning)
+  // 7. OUT_OF_LATITUDE_BOUNDS (non-blocking capacity warning)
   if (outOfLatRefs.length > 0) {
     pushDiag(diagnostics, DiagnosticCode.OUT_OF_LATITUDE_BOUNDS, outOfLatRefs);
   }
@@ -1262,6 +1282,8 @@ function runSingleViewDiagnostics(
     SOURCE_SELF_DIAG_CACHE.set(store, {
       stateVersion: store.stateVersion,
       maxLatKey,
+      modeKey,
+      centerYKey,
       diagnostics: frozen,
     });
   }
@@ -1276,7 +1298,12 @@ export function diagnoseFactory(
   options?: DiagnoseOptions,
 ): readonly Diagnostic[] {
   const binding = requireFactoryViewBinding(factory, "factory");
-  return runSingleViewDiagnostics(binding, options?.maxLatitude);
+  return runSingleViewDiagnostics(
+    binding,
+    options?.maxLatitude,
+    options?.latitudeMode,
+    options?.latitudeCenterY,
+  );
 }
 
 interface TransformedSourceItem {
@@ -1518,6 +1545,11 @@ export function diagnoseMerge(
   const sourceBinding = requireFactoryViewBinding(source, "source");
   const transform = resolveMergeTransform(options);
   const maxLatitude = options?.maxLatitude;
+  const latitudeMode = options?.latitudeMode;
+  const explicitCenterY =
+    options?.latitudeCenterY !== undefined && Number.isFinite(options.latitudeCenterY)
+      ? options.latitudeCenterY
+      : undefined;
 
   const targetStore = targetBinding.store;
   const sourceStore = sourceBinding.store;
@@ -1530,9 +1562,56 @@ export function diagnoseMerge(
 
   const out: MergeDiagnostic[] = [];
 
-  // 1. Source self-diagnostics (reuse rigid-invariant cached diagnostics when z-offset == 0)
+  // 1. Transform source items once
+  const srcItems = buildSourceDeltaItems(sourceBinding, transform);
+  if (srcItems.length === 0) {
+    return Object.freeze([]);
+  }
+
+  // 2. Combined Y-bounds & planetary latitude evaluation context (when maxLatitude > 0)
+  const targetAux = !targetBinding.isFiltered ? getSyncedStoreMergeAuxIndex(targetStore) : null;
+  let latCtx: LatitudeEvaluationContext;
+  if (maxLatitude !== undefined && Number.isFinite(maxLatitude) && maxLatitude > 0) {
+    if (explicitCenterY !== undefined) {
+      latCtx = createLatitudeEvaluationContext(0, 0, maxLatitude, latitudeMode, explicitCenterY);
+    } else {
+      let minY = Number.POSITIVE_INFINITY;
+      let maxY = Number.NEGATIVE_INFINITY;
+      if (targetAux !== null) {
+        if (targetStore.count > 0) {
+          minY = targetAux.minY;
+          maxY = targetAux.maxY;
+        }
+      } else {
+        const tSlots = targetBinding.collectSlots();
+        if (tSlots.length > 0) {
+          const tb = measureStoreYBounds(targetStore, tSlots);
+          minY = tb.minY;
+          maxY = tb.maxY;
+        }
+      }
+      for (let i = 0; i < srcItems.length; i += 1) {
+        const si = srcItems[i]!;
+        if (si.pos.y < minY) minY = si.pos.y;
+        if (si.pos.y > maxY) maxY = si.pos.y;
+        if (si.kindCode === KIND_CODE.Sorter) {
+          if (si.endPos.y < minY) minY = si.endPos.y;
+          if (si.endPos.y > maxY) maxY = si.endPos.y;
+        }
+      }
+      latCtx = createLatitudeEvaluationContext(minY, maxY, maxLatitude, latitudeMode, undefined);
+    }
+  } else {
+    latCtx = createLatitudeEvaluationContext(0, 0, undefined, latitudeMode, undefined);
+  }
+
+  // 3. Source self-diagnostics (reuse rigid-invariant cached diagnostics when invariant to translation)
   const zShift = Math.fround(transform.anchor.z - transform.origin.z);
-  const selfDiags = runSingleViewDiagnostics(sourceBinding, maxLatitude);
+  const selfCenterY =
+    latCtx.active && latCtx.mode === DiagnosticLatitudeMode.Dynamic && transform.yaw === 0
+      ? latCtx.centerY - (transform.anchor.y - transform.origin.y)
+      : undefined;
+  const selfDiags = runSingleViewDiagnostics(sourceBinding, maxLatitude, latitudeMode, selfCenterY);
   for (let i = 0; i < selfDiags.length; i += 1) {
     const d = selfDiags[i]!;
     // OUT_OF_HEIGHT and NEED_GROUND depend on world Z / target stack support, re-checked below if z shifted or target supports
@@ -1551,45 +1630,6 @@ export function diagnoseMerge(
       continue;
     }
     out.push(mergeSelfDiagnostic(d));
-  }
-
-  // 2. Transform source items once
-  const srcItems = buildSourceDeltaItems(sourceBinding, transform);
-  if (srcItems.length === 0) {
-    return Object.freeze([]);
-  }
-
-  // Combined Y-bounds for planetary latitude compression context (when maxLatitude > 0)
-  const targetAux = !targetBinding.isFiltered ? getSyncedStoreMergeAuxIndex(targetStore) : null;
-  let latCtx: LatitudeEvaluationContext;
-  if (maxLatitude !== undefined && maxLatitude > 0) {
-    let minY = Number.POSITIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    if (targetAux !== null) {
-      if (targetStore.count > 0) {
-        minY = targetAux.minY;
-        maxY = targetAux.maxY;
-      }
-    } else {
-      const tSlots = targetBinding.collectSlots();
-      if (tSlots.length > 0) {
-        const tb = measureStoreYBounds(targetStore, tSlots);
-        minY = tb.minY;
-        maxY = tb.maxY;
-      }
-    }
-    for (let i = 0; i < srcItems.length; i += 1) {
-      const si = srcItems[i]!;
-      if (si.pos.y < minY) minY = si.pos.y;
-      if (si.pos.y > maxY) maxY = si.pos.y;
-      if (si.kindCode === KIND_CODE.Sorter) {
-        if (si.endPos.y < minY) minY = si.endPos.y;
-        if (si.endPos.y > maxY) maxY = si.endPos.y;
-      }
-    }
-    latCtx = createLatitudeEvaluationContext(minY, maxY, maxLatitude);
-  } else {
-    latCtx = createLatitudeEvaluationContext(0, 0, undefined);
   }
 
   const targetBvh = getSyncedFactoryBvh(targetStore);
@@ -2463,7 +2503,7 @@ export function diagnoseMerge(
       Array.from(candidateTargetSlots),
     );
     const allRecords: BeltRecord[] = targetRecords.concat(sourceRecords);
-    const overlapPairs = findBeltOverlapPairs(allRecords, true, maxLatitude);
+    const overlapPairs = findBeltOverlapPairs(allRecords, true, latCtx);
     for (let i = 0; i < overlapPairs.length; i += 1) {
       const pair = overlapPairs[i]!;
       const sRefs: DiagnosticRef[] = [];
