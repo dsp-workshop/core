@@ -1214,7 +1214,6 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
     if (midBelt?.kind !== BuildingKind.ConveyorBelt) throw new Error("Expected belt");
     const path = midBelt.resolvePath();
     const q = path.steps[path.pivotIndex]!.rotation;
-    const x2 = q.x * 2;
     const y2 = q.y * 2;
     const z2 = q.z * 2;
     const topX = q.x * y2 - q.w * z2;

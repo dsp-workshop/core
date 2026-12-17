@@ -51,7 +51,6 @@ import {
   PORT_DIR,
   SLOT_DIR,
   SORTER_TARGET_KIND,
-  slotOf,
 } from "../engine/factory-store.js";
 import {
   type ResolvedMergeTransform,
@@ -784,7 +783,7 @@ function getSlotScaleX(
   const s1 = latCtx.scaleXAtY(store.posY[slot] ?? 0);
   if ((store.kind[slot] ?? 0) === KIND_CODE.Sorter) {
     const s2 = latCtx.scaleXAtY(store.endPosY[slot] ?? 0);
-    return s1 < s2 ? s1 : s2;
+    return Math.min(s1, s2);
   }
   return s1;
 }

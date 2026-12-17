@@ -16,7 +16,7 @@
 - **零拷贝 ROI 视图与 `O(k)` 稀疏克隆**：`filterFactory(source, selector)` 可零拷贝构建局部视图（`FactoryView`），自动屏蔽视口外连接与堆叠关系，并直接用于分析解析、规则诊断、快照序列化、蓝图导出、`O(k)` 稀疏克隆与合并。
 - **独立增量历史记录**：`createHistory(factory, options)` 自动以 `O(Δ)` 增量补丁记录每次已提交的 `editFactory` 事务，支持 `undo()`、`redo()`、`clear()`、`dispose()` 以及 `maxSteps` / `maxBytes` 上限控制。
 - **按需缓存的拓扑与空间解析**：句柄自带基于版本号缓存的解析方法（传送带贝塞尔中心线 `resolvePath()`、主输入带 `resolveMainInputBelt()`、带挂附属建筑 `resolveAttachedTrafficMonitors()` / `resolveAttachedSprayCoaters()` / `resolveAttachedTurrets()`、电网互联与供电覆盖 `resolveConnectedPowerNodes()` / `resolvePoweredBuildings()` / `resolvePowerSuppliers()`、采矿/抽水作业范围等）。
-- **纯 TS 原版规则诊断（`25` 项诊断码）**：`diagnoseFactory` 与 `diagnoseMerge` 完整校验原版蓝图粘贴规则——基于原地快速选择 BVH 的 SAT OBB/球体碰撞、版本号缓存的合入辅助索引、原版 `BELT_OVERLAP` 去重桶、地面/堆叠/储物仓支撑、高度与行星目标纬度安全带容量、带口/槽位冲突、分拣器几何跨度与偏角、物流站/大矿机/弹射器/电力/风电/地热/等离子/护盾/基站间距、弹射器弹道净空与单星数量上限。
+- **纯 TS 原版规则诊断（`26` 项诊断码）**：`diagnoseFactory` 与 `diagnoseMerge` 完整校验原版蓝图粘贴规则——基于原地快速选择 BVH 的 SAT OBB/球体碰撞、版本号缓存的合入辅助索引、原版 `BELT_OVERLAP` 去重桶、地面/堆叠/储物仓支撑、高度与行星目标经纬度安全带容量、带口/槽位冲突、分拣器几何跨度与偏角、物流站/大矿机/弹射器/电力/风电/地热/等离子/护盾/基站间距、弹射器弹道净空与单星数量上限。
 - **自包含 v1 二进制快照 & 无损蓝图投影**：`encodeFactory` / `decodeFactory` 提供带 CRC-32 校验的 `"DSPW"` 二进制快照；`blueprintToFactory` / `factoryToBlueprint` 支持单区域原生蓝图无损互转。
 
 ## 安装
@@ -25,7 +25,7 @@
 pnpm add @dspws/core @dspws/blueprint @dspws/catalog
 ```
 
-> **独立发布说明**：在本地多仓工作区开发阶段，`core/package.json` 使用 `workspace:*` 引用 `@dspws/blueprint` 与 `@dspws/catalog`。正式发布到 npm 前，请先发布这两个上游包，再将依赖版本调整为对应 semver 范围（如 `"^0.1.0"`）。
+> **独立发布说明**：在多仓工作区中，`core/package.json` 使用 `workspace:*` 引用 `@dspws/blueprint` 与 `@dspws/catalog`。发布时请先发布这两个上游包，再由 `pnpm publish` 自动将 `workspace:*` 改写为对应正式版本号。
 
 ## 支持的建筑类型（`48` 类 / `60` 种物品）
 
@@ -95,7 +95,7 @@ history.undo();
 void count, cols, diagnostics;
 ```
 
-## 诊断码（`DiagnosticCode`，共 `25` 项）
+## 诊断码（`DiagnosticCode`，共 `26` 项）
 
 - **碰撞与重叠**：`COLLIDE`、`BELT_OVERLAP`
 - **支撑与边界**：`NEED_GROUND`、`NEED_DEPOT`、`STACK_LIMIT`、`OUT_OF_HEIGHT`、`OUT_OF_LATITUDE_BOUNDS`、`OUT_OF_LONGITUDE_BOUNDS`
@@ -107,7 +107,7 @@ void count, cols, diagnostics;
 - [事务编辑、零拷贝视图、克隆与合并](./docs/editing-and-views.zh-CN.md)：`editFactory`、`draft.buildings.*`、`draft.merge`、`filterFactory` 与 `cloneFactory`。
 - [增量撤销 / 重做历史](./docs/history.zh-CN.md)：`createHistory` 的 `O(Δ)` 增量补丁、`maxSteps`/`maxBytes` 淘汰与失步保护。
 - [建筑能力接口与懒解析器](./docs/buildings-and-resolvers.zh-CN.md)：48 类 `BuildingKind` 能力接口、堆叠/带口/槽位规则与句柄解析器。
-- [碰撞诊断与行星纬度校验](./docs/diagnostics-and-latitude.zh-CN.md)：`diagnoseFactory`、`diagnoseMerge`、25 种 `DiagnosticCode` 与目标最高纬度检测。
+- [碰撞诊断与行星纬度校验](./docs/diagnostics-and-latitude.zh-CN.md)：`diagnoseFactory`、`diagnoseMerge`、26 种 `DiagnosticCode` 与目标最高纬度检测。
 - [SoA 列存、二进制快照与蓝图投影](./docs/soa-and-serialization.zh-CN.md)：`factory.buildings.columns`、`"DSPW"` v1 二进制快照与无损蓝图互转。
 - [错误码参考](./docs/errors.zh-CN.md)：全部 9 项 `FactoryErrorCode` 触发场景与事务回滚保证。
 - [AI Agent Skill（`SKILL.md`）](./skills/dspws-core/SKILL.md)：供 AI 编程助手快速正确调用 `@dspws/core` 的精炼指南。

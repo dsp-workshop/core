@@ -5,7 +5,7 @@ description: Use when building, editing, analyzing, diagnosing, snapshotting, or
 
 # `@dspws/core` Agent Guide
 
-`@dspws/core` is a pure ES2024 TypeScript factory micro-kernel supporting all 48 planetary `BuildingKind` types (60 buildable items), atomic transactions, zero-copy ROI views, 25 native placement diagnostics, `O(Δ)` undo/redo history, `"DSPW"` binary snapshots, and lossless DSP blueprint projection.
+`@dspws/core` is a pure ES2024 TypeScript factory micro-kernel supporting all 48 planetary `BuildingKind` types (60 buildable items), atomic transactions, zero-copy ROI views, 26 native placement diagnostics, `O(Δ)` undo/redo history, `"DSPW"` binary snapshots, and lossless DSP blueprint projection.
 
 ## Core Mental Model
 
@@ -25,6 +25,7 @@ import {
   blueprintToFactory,
   createFactory,
   createHistory,
+  DiagnosticLatitudeMode,
   diagnoseFactory,
   diagnoseMerge,
   editFactory,
@@ -56,7 +57,10 @@ for (let slot = 0; slot < cols.count; slot += 1) {
 }
 
 // Diagnostics (outside editFactory! Supports continuous 0..90 maxLatitude centered at y = 0 & Dynamic/Narrowest mode)
-const issues = diagnoseFactory(factory, { maxLatitude: 45 });
+const issues = diagnoseFactory(factory, {
+  maxLatitude: 45,
+  latitudeMode: DiagnosticLatitudeMode.Dynamic,
+});
 void history, issues, diagnoseMerge, filterFactory, blueprintToFactory, factoryToBlueprint;
 ```
 

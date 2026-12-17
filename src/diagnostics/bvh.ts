@@ -62,7 +62,6 @@ export class FactoryBvh {
   private readonly obbCache = new Map<number, readonly ObbBox[]>();
   private readonly dirtyUpdates = new Set<number>();
   private needsFullRebuild = true;
-  private syncedStateVersion = -1;
   private readonly stack = new Int32Array(512);
 
   constructor(store: FactoryStore) {
@@ -89,7 +88,6 @@ export class FactoryBvh {
       for (let i = 0; i < delta.updatedIds.length; i += 1) {
         this.dirtyUpdates.add(delta.updatedIds[i]!);
       }
-      this.syncedStateVersion = store.stateVersion;
     });
   }
 
@@ -109,7 +107,6 @@ export class FactoryBvh {
       }
       this.dirtyUpdates.clear();
     }
-    this.syncedStateVersion = this.store.stateVersion;
   }
 
   /** Returns cached OBB list for `id` (or computes & caches on demand). */
@@ -357,7 +354,6 @@ export class FactoryBvh {
       this.root = this.buildTopDown(leaves, 0, leaves.length);
     }
     this.needsFullRebuild = false;
-    this.syncedStateVersion = this.store.stateVersion;
   }
 
   private buildTopDown(leaves: number[], start: number, end: number): number {

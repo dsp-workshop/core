@@ -42,7 +42,6 @@ import {
   isValidToneId,
   KIND_CODE,
   PORT_DIR,
-  SORTER_TARGET_KIND,
   STATION_PORT_STRIDE,
   STATION_STORAGE_STRIDE,
 } from "../engine/factory-store.js";

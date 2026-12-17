@@ -16,7 +16,7 @@ Part of the [DSP Workshop](https://dspws.net) open-source ecosystem ([`@dspws/bl
 - **Zero-copy ROI views & fast sparse cloning**: `filterFactory(source, selector)` creates composable zero-copy region-of-interest views (`FactoryView`) that mask out-of-view connections and stacks across reads, resolvers, diagnostics, snapshots, blueprint exports, `O(k)` sparse cloning (`cloneFactory(view)`), and merging (`draft.merge(view)`).
 - **Standalone incremental history**: `createHistory(factory, options)` records committed `editFactory` sessions automatically in `O(Δ)` memory, supporting `undo()`, `redo()`, `clear()`, `dispose()`, `maxSteps`, and soft `maxBytes` budgets.
 - **Lazy handle-bound topology & spatial resolvers**: Building handles expose revision-cached methods (`belt.resolvePath()`, `belt.resolveMainInputBelt()`, `belt.resolveAttachedTrafficMonitors()`, `belt.resolveAttachedSprayCoaters()`, `belt.resolveAttachedTurrets()`, `powerNode.resolveConnectedPowerNodes()`, `powerSupplier.resolvePoweredBuildings()`, `powerConsumer.resolvePowerSuppliers()`, `miner.resolveMiningArea()`, `pump.resolveWaterIntakes()`, etc.).
-- **Pure-TS blueprint-paste diagnostics (`25` codes)**: `diagnoseFactory(view, options)` and `diagnoseMerge(target, source, options)` validate native DSP placement rules — SAT OBB-OBB & sphere-OBB collision via an in-place quickselect BVH, revision-cached merge auxiliary indices, native `BELT_OVERLAP` deduplication buckets, ground/stack/depot support, elevation and planetary latitude-zone capacity, port/slot conflicts, sorter geometry, facility minimum spacing, EM-Rail Ejector muzzle clearance, and per-planet limits.
+- **Pure-TS blueprint-paste diagnostics (`26` codes)**: `diagnoseFactory(view, options)` and `diagnoseMerge(target, source, options)` validate native DSP placement rules — SAT OBB-OBB & sphere-OBB collision via an in-place quickselect BVH, revision-cached merge auxiliary indices, native `BELT_OVERLAP` deduplication buckets, ground/stack/depot support, elevation and planetary latitude/longitude-zone capacity, port/slot conflicts, sorter geometry, facility minimum spacing, EM-Rail Ejector muzzle clearance, and per-planet limits.
 - **Self-contained v1 binary snapshot codec**: `encodeFactory` / `decodeFactory` serialize complete factories or filtered views into uncompressed `"DSPW"` binary snapshots protected by CRC-32.
 - **Lossless native DSP blueprint projection**: `blueprintToFactory` and `factoryToBlueprint` convert cleanly across single-area DSP `Blueprint` objects, preserving all 48 building kinds, vertical belt micro-slope fitting, dual-endpoint sorter Euler orientations, station/distributor/turret/battle-base/holo-beacon/monitor parameters, stacks, and negative coordinate area rebasing.
 
@@ -26,7 +26,7 @@ Part of the [DSP Workshop](https://dspws.net) open-source ecosystem ([`@dspws/bl
 pnpm add @dspws/core @dspws/blueprint @dspws/catalog
 ```
 
-> **Note for standalone publishing**: Inside the local multi-repo workspace, `core/package.json` references `@dspws/blueprint` and `@dspws/catalog` via `workspace:*`. Before publishing `@dspws/core` to npm, publish `@dspws/blueprint` and `@dspws/catalog` first and update those two entries to semver ranges (for example, `"^0.1.0"`).
+> **Note for standalone publishing**: Inside the multi-repo workspace, `core/package.json` references `@dspws/blueprint` and `@dspws/catalog` via `workspace:*`. Publish `@dspws/blueprint` and `@dspws/catalog` first; `pnpm publish` automatically rewrites `workspace:*` to the resolved semver versions in the published package.
 
 ## Supported Building Kinds (`48` Kinds / `60` Items)
 
@@ -166,7 +166,7 @@ void restoredFromBlueprint;
 
 ## Diagnostics (`DiagnosticCode`)
 
-`diagnoseFactory` and `diagnoseMerge` emit structured `Diagnostic` / `MergeDiagnostic` entries across `25` native DSP rules:
+`diagnoseFactory` and `diagnoseMerge` emit structured `Diagnostic` / `MergeDiagnostic` entries across `26` native DSP rules:
 
 | Group | Codes |
 | --- | --- |
@@ -186,7 +186,7 @@ All validation, domain constraint, history, snapshot codec, and blueprint projec
 - [Editing, Views, Cloning & Merging](./docs/editing-and-views.md) — `editFactory`, `draft.buildings.*`, `draft.merge` (`FactoryMergeOptions` / `FactoryMergeResult`), `filterFactory`, and `cloneFactory`.
 - [Incremental Undo / Redo History](./docs/history.md) — `createHistory`, `O(Δ)` patches, `maxSteps` / `maxBytes` eviction, and lifecycle guards.
 - [Buildings, Capabilities & Lazy Resolvers](./docs/buildings-and-resolvers.md) — 48 `BuildingKind` capability mixins, stacking/port/slot rules, and handle-bound resolvers.
-- [Placement Diagnostics & Latitude Checks](./docs/diagnostics-and-latitude.md) — `diagnoseFactory`, `diagnoseMerge`, all 25 `DiagnosticCode` checks, and planetary max-latitude evaluation.
+- [Placement Diagnostics & Latitude Checks](./docs/diagnostics-and-latitude.md) — `diagnoseFactory`, `diagnoseMerge`, all 26 `DiagnosticCode` checks, and planetary max-latitude evaluation.
 - [SoA Columns, Snapshots & Blueprint Projection](./docs/soa-and-serialization.md) — `factory.buildings.columns`, `"DSPW"` v1 binary snapshots, and lossless DSP blueprint conversion.
 - [Error Handling (`FactoryError`)](./docs/errors.md) — All 9 `FactoryErrorCode` values and rollback guarantees.
 - [Agent Skill (`SKILL.md`)](./skills/dspws-core/SKILL.md) — Concise reference for AI coding agents working with `@dspws/core`.
