@@ -23,6 +23,7 @@ const imported = blueprintToFactory(decodeBlueprint(text));
 ## 支持范围与保真细节
 
 - **支持范围**：单区域平面蓝图，覆盖全部 48 类 / 60 种行星可建造建筑。跨区域/多区域蓝图抛出 `FactoryError("INVALID_BLUEPRINT")`，未知或非行星建筑抛出 `FactoryError("UNSUPPORTED_BUILDING")`。
+- **地基改造数据（`reformData`）**：`@dspws/core` 暂不建模地基与地形改造矩形（`BPReformData`）；`blueprintToFactory` 导入时会忽略 `blueprint.reformData`，`factoryToBlueprint` 导出也不包含地基数据（如需读取或无损保留地基数据，请直接使用 `@dspws/blueprint`）。
 - **原版细节还原**：
   - 导出时自动负坐标重定位与平移后 `float32` 精度复检。
   - 垂直传送带微坡度规整与导出还原。
