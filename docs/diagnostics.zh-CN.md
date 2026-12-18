@@ -1,13 +1,13 @@
-# 碰撞诊断与行星纬度校验
+# 规则诊断
 
-[English](./diagnostics-and-latitude.md) | 简体中文
+[English](./diagnostics.md) | 简体中文
 
 `@dspws/core` 提供两个纯 TypeScript、无副作用的诊断入口，完整对齐《戴森球计划》原版蓝图粘贴校验规则：
 
 - `diagnoseFactory(factory: FactoryView, options?: DiagnoseOptions): readonly Diagnostic[]`
 - `diagnoseMerge(target: FactoryView, source: FactoryView, options?: DiagnoseMergeOptions): readonly MergeDiagnostic[]`
 
-## 基本用法
+## 1. 基本用法
 
 ```ts
 import {
@@ -36,7 +36,7 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 
 `diagnoseMerge` 同时检查 `source` 对 `target` 的冲突以及 `source` 内部自冲突，返回双侧 `MergeDiagnostic`（`{ code, source: DiagnosticRef[], target: DiagnosticRef[] }`）。目标辅助索引（`StoreMergeAuxIndex`）与源侧自检结果按版本号缓存，保证大图拖动粘贴虚影时流畅无卡顿。
 
-## 全部 `26` 项诊断码（`DiagnosticCode`）
+## 2. 全部 `26` 项诊断码（`DiagnosticCode`）
 
 | 分类 | 诊断码 | 原版校验规则 |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 | | `BATTLE_BASE_TOO_CLOSE` | 战场分析基站间距 `< 10 m`。 |
 | | `EXCEEDED_MAXIMUM` | 超出单星数量上限（行星护盾 `80` 座、全息信标 `256` 座）。 |
 
-## 行星纬度诊断选项（`DiagnoseOptions`）
+## 3. 行星纬度诊断选项（`DiagnoseOptions`）
 
 - **`maxLatitude`**（`0` 至 `90` 度，内部钳制到星球最高可建造行 `88.2°`）：
   - `0` 或省略：纯 `0°` 赤道基准——不限南北与东西容量、全局 `scaleX = 1`、诊断结果不随纬度变化。

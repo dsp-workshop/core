@@ -1,0 +1,35 @@
+# 局部视图
+
+[English](./views.md) | 简体中文
+
+`filterFactory` 用于在现有 `Factory` 或 `FactoryView` 上构建可组合、零拷贝的局部视图（`FactoryView`）；`cloneFactory` 则以 `O(k)` 复杂度将任意视图物化为独立的 `Factory`。
+
+## 1. 零拷贝过滤（`filterFactory`）
+
+`filterFactory(source, selector)` 支持传入建筑句柄/ID 数组、`ReadonlySet<number>` 或谓词 `(buildingId: number) => boolean`：
+
+```ts
+import { cloneFactory, filterFactory } from "@dspws/core";
+
+const subset = filterFactory(factory, (id) => id <= 10);
+console.log(subset.buildings.size); // 仅保留匹配建筑
+
+// 视图支持继续组合过滤，不拷贝底层缓冲区
+const beltSubset = filterFactory(subset, (id) => subset.buildings.get(id)?.kind === "ConveyorBelt");
+```
+
+- **自动边界屏蔽**：跨越视图边界的连线与堆叠会在句柄读取、懒解析器、规则诊断（`diagnoseFactory` / `diagnoseMerge`）、二进制快照（`encodeFactory`）、蓝图导出（`factoryToBlueprint`）、`cloneFactory` 与 `draft.merge` 中一致屏蔽为 `undefined` 或省略。
+- **零底层拷贝**：视图直接引用原工厂存储并实时感知其提交更新，不复制任何 TypedArray 列。
+
+## 2. 稀疏克隆（`cloneFactory`）
+
+`cloneFactory(source)` 将完整 `Factory` 或局部 `FactoryView` 克隆为完全独立的 `Factory`：
+
+```ts
+// O(k) 稀疏克隆，完整保留原建筑 ID 与视图内部连接
+const independentCopy = cloneFactory(subset);
+```
+
+- 复杂度 `O(k)` 仅与视图内建筑数 `k` 成正比，与原厂总规模无关。
+- 完整保留原 `buildingId`、配置、内部连线与内部堆叠，自动剔除跨边界链接。
+- 常用于选区剪贴板、局部子蓝图导出，以及粘贴前先过滤掉复用接缝传送带再送入 `diagnoseMerge` / `draft.merge`（详见 [事务编辑](./editing.zh-CN.md)）。

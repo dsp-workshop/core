@@ -183,12 +183,15 @@ All validation, domain constraint, history, snapshot codec, and blueprint projec
 
 ## Documentation & Agent Skill
 
-- [Editing, Views, Cloning & Merging](./docs/editing-and-views.md) — `editFactory`, `draft.buildings.*`, `draft.merge` (`FactoryMergeOptions` / `FactoryMergeResult`), `filterFactory`, and `cloneFactory`.
-- [Incremental Undo / Redo History](./docs/history.md) — `createHistory`, `O(Δ)` patches, `maxSteps` / `maxBytes` eviction, and lifecycle guards.
-- [Buildings, Capabilities & Lazy Resolvers](./docs/buildings-and-resolvers.md) — 48 `BuildingKind` capability mixins, stacking/port/slot rules, and handle-bound resolvers.
-- [Placement Diagnostics & Latitude Checks](./docs/diagnostics-and-latitude.md) — `diagnoseFactory`, `diagnoseMerge`, all 26 `DiagnosticCode` checks, and planetary max-latitude evaluation.
-- [SoA Columns, Snapshots & Blueprint Projection](./docs/soa-and-serialization.md) — `factory.buildings.columns`, `"DSPW"` v1 binary snapshots, and lossless DSP blueprint conversion.
-- [Error Handling (`FactoryError`)](./docs/errors.md) — All 9 `FactoryErrorCode` values and rollback guarantees.
+- [Editing](./docs/editing.md) — `editFactory`, `draft.buildings.*` (`add`, `remove`, `connect`, `reverse`, `stack`), `draft.merge`, and atomic LIFO rollback.
+- [Views](./docs/views.md) — `filterFactory` zero-copy `FactoryView` masking and `O(k)` sparse `cloneFactory`.
+- [Columns](./docs/columns.md) — `factory.buildings.columns` SoA typed arrays, `slotOf`, and three monotonic revision counters.
+- [Buildings](./docs/buildings.md) — 48 `BuildingKind` capability mixins, stacking/port/slot rules, and handle-bound lazy resolvers.
+- [Diagnostics](./docs/diagnostics.md) — `diagnoseFactory`, `diagnoseMerge`, all 26 `DiagnosticCode` rules, and planetary latitude checks.
+- [History](./docs/history.md) — `createHistory`, `O(Δ)` patches, `maxSteps` / `maxBytes` eviction, and lifecycle guards.
+- [Snapshots](./docs/snapshots.md) — `encodeFactory` / `decodeFactory` (`"DSPW"` v1 binary codec with CRC-32).
+- [Blueprint Projection](./docs/blueprint.md) — `blueprintToFactory` / `factoryToBlueprint` lossless native DSP conversion.
+- [Errors](./docs/errors.md) — All 9 `FactoryErrorCode` values and rollback guarantees.
 - [Agent Skill (`SKILL.md`)](./skills/dspws-core/SKILL.md) — Concise reference for AI coding agents working with `@dspws/core`.
 
 ## Development

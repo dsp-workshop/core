@@ -1,13 +1,13 @@
-# Placement Diagnostics & Planetary Latitude Checks
+# Diagnostics
 
-English | [简体中文](./diagnostics-and-latitude.zh-CN.md)
+English | [简体中文](./diagnostics.zh-CN.md)
 
 `@dspws/core` provides two pure-TypeScript, non-mutating diagnostic entry points aligned with native *Dyson Sphere Program* blueprint-paste validation rules:
 
 - `diagnoseFactory(factory: FactoryView, options?: DiagnoseOptions): readonly Diagnostic[]`
 - `diagnoseMerge(target: FactoryView, source: FactoryView, options?: DiagnoseMergeOptions): readonly MergeDiagnostic[]`
 
-## Usage
+## 1. Usage
 
 ```ts
 import {
@@ -36,7 +36,7 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 
 `diagnoseMerge` checks both `source`-against-`target` and internal `source`-against-`source` conflicts, returning two-sided `MergeDiagnostic` objects (`{ code, source: DiagnosticRef[], target: DiagnosticRef[] }`). Target auxiliary indices (`StoreMergeAuxIndex`) and source self-diagnostics (`SOURCE_SELF_DIAG_CACHE`) are cached by revision so dragging large paste ghosts across huge factories stays fast.
 
-## All `26` Diagnostic Codes (`DiagnosticCode`)
+## 2. All `26` Diagnostic Codes (`DiagnosticCode`)
 
 | Category | Code | Native Rule Checked |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 | | `BATTLE_BASE_TOO_CLOSE` | Two Battlefield Analysis Bases closer than `10 m`. |
 | | `EXCEEDED_MAXIMUM` | Per-planet limit exceeded (`80` Planetary Shield Generators or `256` Holo Beacons). |
 
-## Planetary Latitude Options (`DiagnoseOptions`)
+## 3. Planetary Latitude Options (`DiagnoseOptions`)
 
 - **`maxLatitude`** (`0` to `90`, clamped internally to the planet's `88.2°` buildable polar row):
   - `0` or omitted: pure `0°` equatorial baseline — unlimited north–south and east–west capacity, `scaleX = 1` everywhere, and diagnostics are invariant to latitude.

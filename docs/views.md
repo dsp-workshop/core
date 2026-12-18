@@ -1,0 +1,35 @@
+# Views
+
+English | [简体中文](./views.zh-CN.md)
+
+`filterFactory` creates composable, zero-copy region-of-interest views (`FactoryView`) over an existing `Factory` or `FactoryView`, and `cloneFactory` materializes any view into an independent `Factory` in `O(k)` time.
+
+## 1. Zero-Copy Filtering (`filterFactory`)
+
+`filterFactory(source, selector)` accepts an array of building handles or IDs, a `ReadonlySet<number>`, or a predicate `(buildingId: number) => boolean`:
+
+```ts
+import { cloneFactory, filterFactory } from "@dspws/core";
+
+const subset = filterFactory(factory, (id) => id <= 10);
+console.log(subset.buildings.size); // Only matched buildings
+
+// Views are composable: narrow an existing view further without copying backing buffers
+const beltSubset = filterFactory(subset, (id) => subset.buildings.get(id)?.kind === "ConveyorBelt");
+```
+
+- **Automatic boundary masking**: Any connection or stack pointing outside a `FactoryView` is masked to `undefined` / omitted consistently across handle reads, lazy resolvers, diagnostics (`diagnoseFactory` / `diagnoseMerge`), binary snapshots (`encodeFactory`), blueprint projection (`factoryToBlueprint`), `cloneFactory`, and `draft.merge`.
+- **Zero backing copy**: Views reference the underlying `Factory` store directly and track its mutations live without duplicating typed arrays.
+
+## 2. Sparse Cloning (`cloneFactory`)
+
+`cloneFactory(source)` materializes a `Factory` or filtered `FactoryView` into a completely independent `Factory`:
+
+```ts
+// O(k) sparse clone preserving original building IDs and internal links
+const independentCopy = cloneFactory(subset);
+```
+
+- Runs in `O(k)` time proportional to the matched subset size `k` (not the full source factory size).
+- Preserves original `buildingId`s, settings, internal connections, and internal stacks while omitting cross-boundary links.
+- Useful for clipboard snapshots, isolated sub-blueprint exports, and excluding reused seam belts before calling `diagnoseMerge` or `draft.merge` (see [Editing](./editing.md)).

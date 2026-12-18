@@ -104,11 +104,14 @@ void count, cols, diagnostics;
 
 ## 详细文档与 Agent Skill
 
-- [事务编辑、零拷贝视图、克隆与合并](./docs/editing-and-views.zh-CN.md)：`editFactory`、`draft.buildings.*`、`draft.merge`、`filterFactory` 与 `cloneFactory`。
-- [增量撤销 / 重做历史](./docs/history.zh-CN.md)：`createHistory` 的 `O(Δ)` 增量补丁、`maxSteps`/`maxBytes` 淘汰与失步保护。
-- [建筑能力接口与懒解析器](./docs/buildings-and-resolvers.zh-CN.md)：48 类 `BuildingKind` 能力接口、堆叠/带口/槽位规则与句柄解析器。
-- [碰撞诊断与行星纬度校验](./docs/diagnostics-and-latitude.zh-CN.md)：`diagnoseFactory`、`diagnoseMerge`、26 种 `DiagnosticCode` 与目标最高纬度检测。
-- [SoA 列存、二进制快照与蓝图投影](./docs/soa-and-serialization.zh-CN.md)：`factory.buildings.columns`、`"DSPW"` v1 二进制快照与无损蓝图互转。
+- [事务编辑](./docs/editing.zh-CN.md)：`editFactory`、`draft.buildings.*`（增删、连线、反转、堆叠）、`draft.merge` 与 LIFO 原子回滚。
+- [局部视图](./docs/views.zh-CN.md)：`filterFactory` 零拷贝 `FactoryView` 边界屏蔽与 `O(k)` 稀疏 `cloneFactory`。
+- [列式存储](./docs/columns.zh-CN.md)：`factory.buildings.columns` SoA TypedArray 扫描、`slotOf` 与三层单调版本号。
+- [建筑模型](./docs/buildings.zh-CN.md)：48 类 `BuildingKind` 能力接口、堆叠/带口/槽位规则与句柄懒解析器。
+- [规则诊断](./docs/diagnostics.zh-CN.md)：`diagnoseFactory`、`diagnoseMerge`、全部 26 项 `DiagnosticCode` 与行星纬度校验。
+- [操作历史](./docs/history.zh-CN.md)：`createHistory` 的 `O(Δ)` 增量补丁、`maxSteps`/`maxBytes` 淘汰与失步保护。
+- [二进制快照](./docs/snapshots.zh-CN.md)：`encodeFactory` / `decodeFactory`（带 CRC-32 的 `"DSPW"` v1 格式）。
+- [蓝图投影](./docs/blueprint.zh-CN.md)：`blueprintToFactory` / `factoryToBlueprint` 原生蓝图无损互转。
 - [错误码参考](./docs/errors.zh-CN.md)：全部 9 项 `FactoryErrorCode` 触发场景与事务回滚保证。
 - [AI Agent Skill（`SKILL.md`）](./skills/dspws-core/SKILL.md)：供 AI 编程助手快速正确调用 `@dspws/core` 的精炼指南。
 

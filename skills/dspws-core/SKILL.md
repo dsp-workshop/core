@@ -76,9 +76,12 @@ void history, issues, diagnoseMerge, filterFactory, blueprintToFactory, factoryT
 ## Reference Docs
 
 - Exact TypeScript contract: `spec/index.d.ts`
-- Editing, views, cloning & merging: `docs/editing-and-views.md`
+- Editing & merging: `docs/editing.md`
+- Views & cloning: `docs/views.md`
+- SoA columns: `docs/columns.md`
+- Buildings & resolvers: `docs/buildings.md`
+- Diagnostics & latitude: `docs/diagnostics.md`
 - Undo/redo history: `docs/history.md`
-- Buildings, capabilities & resolvers: `docs/buildings-and-resolvers.md`
-- Diagnostics & planetary latitude: `docs/diagnostics-and-latitude.md`
-- SoA columns, snapshots & blueprints: `docs/soa-and-serialization.md`
+- Binary snapshots: `docs/snapshots.md`
+- Blueprint projection: `docs/blueprint.md`
 - Error codes (`FactoryErrorCode`): `docs/errors.md`

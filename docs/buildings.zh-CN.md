@@ -1,6 +1,6 @@
-# 建筑能力接口与懒解析器
+# 建筑模型
 
-[English](./buildings-and-resolvers.md) | 简体中文
+[English](./buildings.md) | 简体中文
 
 `@dspws/core` 通过正交能力接口与句柄绑定懒解析器，统一建模全部 **48 种 `BuildingKind` / 60 种行星可建造设施**。
 
@@ -14,7 +14,7 @@
 - **`CanStack`（`stackBottom`、`stackTop`）**：由 `draft.buildings.stack(top, bottom)` 严格校验的原版堆叠规则：
   - 四向叠四向（最多 `8` 层）、小箱叠小箱/四向（最多 `8` 层）、大箱叠大箱/战场分析基站（最多 `8` 层）、储液罐叠储液罐（最多 `8` 层）、研究站叠研究站（最多 `15` 层且整叠同步配方/模式）、自动集装机叠集装机（同朝向）、物流配送器叠大小储物仓（同朝向）。
 - **`CanProduce` / `CanProduceDraft`**：限定设施配方类型的 `recipeId` 与 `forceAcceleration`。
-- **`CanGridStore` / `CanStationStore` / `CanPlanetaryTransport` / `CanInterstellarTransport`**：储物仓/基站格位过滤与自动化输入限制、物流塔槽位与无人机/运输船参数。
+- **`CanGridStore` / `CanStationStore` / `CanPlanetaryTransport` / `CanInterstellarTransport`**：储物仓/基站格位过滤与自动化输入限制、物流塔槽位与无人机/运输船参数（物流塔输出端口绑定在断带后保留，续接时自动沿用）。
 - **`CanConnectPower` / `CanSupplyPower` / `CanConsumePower` / `CanCharge`**：电网互联、区域供电覆盖、用电接收与充能上限。
 - **`Turret` / `AmmoTurret` / `CanJoinTurretGroup` / `CanTarget*`**：地面/低空/高空/太空目标优先级与炮塔分组。
 
@@ -53,5 +53,5 @@ for (const b of factory.buildings) {
 ```
 
 - **传送带贝塞尔路径**：读取 `path.curves`、`path.pivotIndex`、`path.stepCount` 不会物化离散货物步进位姿，仅访问 `path.steps` 时按需展开。
-- **带挂附属建筑**：`TrafficMonitor.resolveTargetBelt()`、`SprayCoater.resolveCargoBelt()` / `resolveProliferatorBelt()`、`AmmoTurret.resolveAmmoBelts()` 精确还原原版 `AddonPass` 激光探针匹配，底层基于版本号缓存的 3D 空间哈希。
+- **带挂附属建筑**：`TrafficMonitor.resolveMonitoredBelt()`、`SprayCoater.resolveCargoBelt()` / `resolveProliferatorBelt()`、`AmmoTurret.resolveAmmoBelts()` 精确还原原版 `AddonPass` 激光探针匹配，底层基于版本号缓存的 3D 空间哈希。
 - **电网拓扑**：`resolveConnectedPowerNodes()`、`resolvePoweredBuildings()`、`resolvePowerSuppliers()` 基于版本号缓存的 2D 空间哈希；堆叠研究站自动通过底层共享供电接入点（`resolvePowerPlug()`）。
