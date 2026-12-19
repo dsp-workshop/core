@@ -74,7 +74,7 @@ Both `diagnoseFactory` and `diagnoseMerge` throw `FactoryError("EDIT_ACTIVE")` i
 `DiagnoseOptions` is strictly validated: `maxLatitude` must be a finite number in `[0, 90]` and `latitudeMode` must be `DiagnosticLatitudeMode.Dynamic` or `DiagnosticLatitudeMode.Narrowest` (invalid values throw `FactoryError`).
 
 - **`maxLatitude`** (`0` to `90`, clamped internally to the planet's `88.2°` buildable polar row):
-  - `0` or omitted: pure `0°` equatorial baseline — unlimited north–south and east–west capacity, `scaleX = 1` everywhere, and diagnostics are invariant to latitude.
+  - `0` or omitted: pure `0°` equatorial baseline with unlimited north–south and east–west capacity, `scaleX = 1` everywhere, and latitude-invariant diagnostics.
   - `> 0`: continuously resolves against DSP's 11 native planetary latitude bands (`0.36°/row`), enforcing the north–south safe strip `[-cap/2, +cap/2]` centered at `y = 0` (`OUT_OF_LATITUDE_BOUNDS`) and east–west longitude circumference (`OUT_OF_LONGITUDE_BOUNDS`). Both bounds codes aggregate all offending buildings into a single `Diagnostic.refs` array rather than emitting one entry per building.
 - **`latitudeMode`** (`DiagnosticLatitudeMode`):
   - `DiagnosticLatitudeMode.Dynamic` (default): maps each building's `y` onto its exact meridional row inside the target zone centered at `y = 0` (East–West `scaleX` clamped `<= 1` so wider equator-ward edges never mask equatorial collisions). Out-of-bounds buildings emit `OUT_OF_LATITUDE_BOUNDS` and fall back to the cumulative narrowest `scaleX`.

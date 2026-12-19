@@ -16,7 +16,7 @@
  * Security & strict validation on decode:
  * - Verifies magic, version, flags, CRC32, minimum header-implied byte length, finite `float32`
  *   positions/quaternions, unique in-range `buildingId`s, valid item/recipe/filter/icon/tone
- *   catalog IDs, stack pair compatibility, and zero trailing garbage—throwing `INVALID_BYTES`
+ *   catalog IDs, stack pair compatibility, and zero trailing garbage, throwing `INVALID_BYTES`
  *   on any malformed input.
  */
 import { BUILDING_SPECS, type BuildingItemId, RECIPES, type RecipeId } from "../catalog.js";

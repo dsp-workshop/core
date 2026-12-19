@@ -129,7 +129,7 @@ export interface DiagnoseOptions {
    * Maximum target planetary latitude in degrees (`0` to `90`, clamped internally to the planet's
    * pole-most buildable grid row at `88.2°`).
    *
-   * - `0` or omitted: pure `0°` equatorial baseline — unlimited north-south and east-west capacity,
+   * - `0` or omitted: pure `0°` equatorial baseline: unlimited north-south and east-west capacity,
    *   `scaleX = 1` everywhere, and diagnostics are invariant to latitude (neither
    *   `OUT_OF_LATITUDE_BOUNDS` nor `OUT_OF_LONGITUDE_BOUNDS` is emitted).
    * - `> 0`: evaluates continuously against DSP's native 11 planetary latitude bands (`0.36°/row`).

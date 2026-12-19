@@ -7,7 +7,7 @@
  *   `40` near the poles, `0.36°/row`, buildable up to row `245` / `88.2°`).
  * - Accepts any continuous `maxLatitude` in `[0, 90]` (clamped to `88.2°`) without snapping to
  *   UI slider ticks:
- *   - `0` (or omitted): pure `0°` equatorial baseline — unlimited capacity, `scaleX = 1`,
+ *   - `0` (or omitted): pure `0°` equatorial baseline: unlimited capacity, `scaleX = 1`,
  *     diagnostics invariant to latitude.
  *   - `(0°, 28.8°]`: equatorial band (`1000` grids, both hemispheres connected, `capacityRows = 2r`).
  *   - `(28.8°, 90°]`: enclosing non-equatorial band (`capacityRows = max(1, r - firstRow + 1)`).

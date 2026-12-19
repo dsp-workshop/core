@@ -11,7 +11,7 @@ description: Use when building, editing, analyzing, diagnosing, snapshotting, or
 
 - **Read vs. Write separation**:
   - Read via `factory.buildings` (`FactoryBuildingCollection`, exposing `size`, `get(id)`, `has(id)`, iteration, and `columns`) or `view.buildings` (`BuildingCollection`, omitting `columns`).
-  - Mutate **only** inside `editFactory(factory, (draft) => { ... })`, using `draft.buildings.{add,remove,connect,disconnect,disconnectAll,reverse,stack,unstack,get,has,size}` and `draft.merge(source, options)`. Self-merge (`draft.merge(factory)` or `draft.merge(filterFactory(factory, ...))`) is officially supported (source is snapshotted upfront).
+  - Mutate **only** inside `editFactory(factory, (draft) => { ... })`, using `draft.buildings.{add,remove,connect,disconnect,disconnectAll,reverse,stack,unstack,get,has,size}` and `draft.merge(source, options)`. Self-merge (`draft.merge(factory)` or `draft.merge(filterFactory(factory, ...))`) is supported (source is snapshotted upfront).
   - Ports on `HasPorts` buildings are bidirectional; `draft.buildings.reverse(belt)` flips connected endpoint ports unless blocked by a junction conflict. `TrafficMonitor` draft setters silently clamp `offset` (`[-5, 5]`), `targetRate` (up to `7200`/min), and tiny positive `soundLength` (`<= 0.0001 s` → `0`).
   - `BuildingDraftCollection extends BuildingCollection`, so read-only helpers typed against `BuildingCollection` work with `factory.buildings`, `view.buildings`, and `draft.buildings`.
 - **All building-domain resolvers live on handles**:

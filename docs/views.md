@@ -18,9 +18,9 @@ console.log(subset.buildings.size); // Only matched buildings
 const beltSubset = filterFactory(subset, (id) => subset.buildings.get(id)?.kind === "ConveyorBelt");
 ```
 
-- **Automatic boundary masking**: Any connection or stack pointing outside a `FactoryView` is masked to `undefined` / omitted consistently across handle reads, lazy resolvers, diagnostics (`diagnoseFactory` / `diagnoseMerge`), binary snapshots (`encodeFactory`), blueprint projection (`factoryToBlueprint`), `cloneFactory`, and `draft.merge`.
-- **Splitter priority preset demotion**: When a `Splitter`'s priority input or output port connects to a belt outside the `FactoryView`, that priority is demoted to an internal priority/filter preset on `cloneFactory`, `draft.merge`, `encodeFactory`, and `factoryToBlueprint` so priority intent survives boundary clipping.
-- **Zero backing copy**: Views reference the underlying `Factory` store directly and track its mutations live without duplicating typed arrays.
+- Any connection or stack pointing outside a `FactoryView` is masked to `undefined` or omitted consistently across handle reads, lazy resolvers, diagnostics (`diagnoseFactory` / `diagnoseMerge`), binary snapshots (`encodeFactory`), blueprint projection (`factoryToBlueprint`), `cloneFactory`, and `draft.merge`.
+- When a `Splitter`'s priority input or output port connects to a belt outside the `FactoryView`, `cloneFactory`, `draft.merge`, `encodeFactory`, and `factoryToBlueprint` demote that priority to an internal priority/filter preset so priority intent survives boundary clipping.
+- Views reference the underlying `Factory` store directly and track its mutations live without duplicating typed arrays.
 
 ## 2. Sparse Cloning (`cloneFactory`)
 

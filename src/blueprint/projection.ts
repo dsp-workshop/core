@@ -107,7 +107,7 @@ export interface BlueprintExportOptions {
   readonly timeTicks?: bigint;
 }
 
-// Always rebase by floor(min) into [0, 1) — even for all-positive coordinates — so exported
+// Always rebase by floor(min) into [0, 1) (even for all-positive coordinates) so exported
 // blueprint bounding boxes stay compact and cleanly anchored at the area origin.
 function encodeAxisBounds(
   hasEndpoints: boolean,

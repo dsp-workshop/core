@@ -41,4 +41,4 @@ try {
 
 ## Transaction Safety Note
 
-If a `FactoryError` (or any other exception) is thrown inside `editFactory(factory, draft => ...)`, all prior edits in that callback are rolled back cleanly before the error propagates out — the `Factory` is never left half-mutated.
+If a `FactoryError` (or any other exception) is thrown inside `editFactory(factory, draft => ...)`, all prior edits in that callback are rolled back before the error propagates out, so the `Factory` is never left half-mutated.

@@ -2,23 +2,23 @@
 
 [English](./README.md) | 简体中文
 
-基于紧凑 Structure-of-Arrays（SoA）内存布局的纯 ES2024 TypeScript《戴森球计划》工厂微内核，提供严格事务编辑、零拷贝视图、增量撤销/重做、原版规则碰撞与间距诊断、二进制快照编解码以及无损原生蓝图投影。
+`@dspws/core` 是纯 ES2024 TypeScript 编写的《戴森球计划》工厂微内核，底层采用紧凑的 Structure-of-Arrays（SoA）内存布局。它提供事务编辑、零拷贝视图、增量撤销/重做、原版规则碰撞与间距诊断、二进制快照编解码以及无损蓝图投影。
 
 属于 [戴森工坊（DSP Workshop）](https://dspws.net) 开源生态（[`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) · [`@dspws/catalog`](https://github.com/dsp-workshop/catalog) · [`@dspws/core`](https://github.com/dsp-workshop/core)）。
 
 ## 核心特性
 
-- **零 Node / 零 DOM 依赖**：在 `"types": []` 下使用纯 ES2024 编译，在浏览器、Web Worker 与 Node.js（`>=22`）中完全一致运行。
-- **单向上游契约**：仅通过公开包契约依赖 [`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) 与 [`@dspws/catalog`](https://github.com/dsp-workshop/catalog)。
-- **全量行星可建造设施覆盖**：覆盖全部 **48 种 `BuildingKind` / 60 种可建造物品**（物流运输、制造生产、电力能源、资源采集、戴森球发射、防御作战与全息信标）。
-- **紧凑 SoA 列式存储**：采用连续 TypedArray 列（`Float32Array`、`Int32Array`、`Uint16Array`、`Uint8Array`）与 swap-remove 紧缩布局，通过 `factory.buildings.columns` 与 `slotOf(id)` 支持零分配线性扫描与 `O(1)` 索引，并在 `factory.buildings` 上提供 `O(1)` 的 `.get(id)` / `.has(id)` / `.size` 访问。
-- **读写分离原子事务微内核**：`Factory` / `FactoryView` 仅暴露只读句柄；建筑增删、连线、原地反转传送带链与分拣器方向（`reverse`）、堆叠等操作均在 `editFactory(factory, draft => ...)` 的 `draft.buildings` 上执行，异常自动按 LIFO 完整回滚，并支持通过 `draft.merge(source, options)`（返回 `{ buildings }`）刚体合入蓝图模块。
-- **零拷贝 ROI 视图与 `O(k)` 稀疏克隆**：`filterFactory(source, selector)` 可零拷贝构建局部视图（`FactoryView`），自动屏蔽视口外连接与堆叠关系，并直接用于分析解析、规则诊断、快照序列化、蓝图导出、`O(k)` 稀疏克隆与合并。
-- **独立增量历史记录**：`createHistory(factory, options)` 自动以 `O(Δ)` 增量补丁记录每次已提交的 `editFactory` 事务，支持 `undo()`、`redo()`、`clear()`、`dispose()` 以及 `maxSteps` / `maxBytes` 上限控制。
-- **按需缓存的拓扑与空间解析**：句柄自带基于版本号缓存的解析方法（传送带贝塞尔中心线 `resolvePath()`、主输入带 `resolveMainInputBelt()`、带挂附属建筑 `resolveAttachedTrafficMonitors()` / `resolveAttachedSprayCoaters()` / `resolveAttachedTurrets()`、电网互联与供电覆盖 `resolveConnectedPowerNodes()` / `resolvePoweredBuildings()` / `resolvePowerSuppliers()`、采矿/抽水作业范围等）。
-- **纯 TS 原版规则诊断（`26` 项诊断码）**：`diagnoseFactory` 与 `diagnoseMerge` 完整校验原版蓝图粘贴规则——基于原地快速选择 BVH 的 SAT OBB/球体碰撞、版本号缓存的合入辅助索引、原版 `BELT_OVERLAP` 去重桶、地面/堆叠/储物仓支撑、高度与行星目标经纬度安全带容量、带口/槽位冲突、分拣器几何跨度与偏角、物流站/大矿机/弹射器/电力/风电/地热/等离子/护盾/基站间距、弹射器弹道净空与单星数量上限。
-- **自包含 v1 二进制快照**：`encodeFactory` / `decodeFactory` 可将完整工厂或过滤视图序列化为带 CRC-32 校验的未压缩 `"DSPW"` 二进制快照。
-- **无损原生蓝图投影**：`blueprintToFactory` 与 `factoryToBlueprint` 支持单区域原生蓝图无损互转，完整保留全部 48 类建筑、垂直传送带微坡度拟合、分拣器双端欧拉角姿态、物流塔/配送器/炮塔/基站/信标/监测器参数、堆叠关系与整数格坐标重定位。
+- 在 `"types": []` 下以纯 ES2024 编译，零 Node 与 DOM 依赖，在浏览器、Web Worker 和 Node.js（`>=22`）中行为一致。
+- 仅通过公开包契约依赖 [`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) 与 [`@dspws/catalog`](https://github.com/dsp-workshop/catalog)。
+- 覆盖全部 48 种 `BuildingKind`、60 种行星可建造物品，涵盖物流、生产、电力、采集、戴森球发射、防御作战和全息信标。
+- 使用紧凑的 TypedArray 列式存储（`Float32Array`、`Int32Array`、`Uint16Array`、`Uint8Array`）和 swap-remove 紧缩布局。`factory.buildings.columns` 与 `slotOf(id)` 支持零分配线性扫描与 `O(1)` 索引，`factory.buildings` 也提供 `O(1)` 的 `.get(id)`、`.has(id)` 和 `.size`。
+- 读写严格分离：`Factory` 和 `FactoryView` 只暴露只读句柄；增删、连线、原地反转传送带链与分拣器方向（`reverse`）、堆叠等修改只能在 `editFactory(factory, draft => ...)` 内的 `draft.buildings` 上进行。异常时按 LIFO 完整回滚，也支持用 `draft.merge(source, options)`（返回 `{ buildings }`）刚体合入蓝图模块。
+- `filterFactory(source, selector)` 零拷贝构造局部视图（`FactoryView`），自动屏蔽视口外的连接与堆叠关系，可直接用于分析解析、规则诊断、快照序列化、蓝图导出、`O(k)` 稀疏克隆与合并。
+- `createHistory(factory, options)` 自动以 `O(Δ)` 增量补丁记录每次已提交的 `editFactory` 事务，支持 `undo()`、`redo()`、`clear()`、`dispose()` 以及 `maxSteps`、`maxBytes` 上限。
+- 建筑句柄自带按版本号缓存的懒解析方法，包括传送带贝塞尔中心线（`resolvePath()`）、主输入带（`resolveMainInputBelt()`）、带挂附属建筑（`resolveAttachedTrafficMonitors()` / `resolveAttachedSprayCoaters()` / `resolveAttachedTurrets()`）、电网互联与供电覆盖（`resolveConnectedPowerNodes()` / `resolvePoweredBuildings()` / `resolvePowerSuppliers()`）以及采矿、抽水作业范围等。
+- `diagnoseFactory` 和 `diagnoseMerge` 以纯 TypeScript 实现 26 项原版蓝图粘贴规则：基于原地快速选择 BVH 的 SAT OBB/球体碰撞、版本号缓存的合入辅助索引、原版 `BELT_OVERLAP` 去重桶、地面/堆叠/储物仓支撑、高度与行星经纬度安全带容量、带口/槽位冲突、分拣器跨度与偏角、各类设施最小间距、弹射器弹道净空以及单星数量上限。
+- `encodeFactory` / `decodeFactory` 可将完整工厂或过滤视图序列化为带 CRC-32 校验的未压缩 `"DSPW"` v1 二进制快照。
+- `blueprintToFactory` 与 `factoryToBlueprint` 支持单区域原生蓝图无损互转，保留全部 48 类建筑、垂直传送带微坡度拟合、分拣器双端欧拉角姿态、物流塔/配送器/炮塔/基站/信标/监测器参数、堆叠关系和整数格坐标重定位。
 
 ## 安装
 
@@ -68,7 +68,7 @@ editFactory(factory, (draft) => {
 
 console.log(factory.buildings.size); // 3
 history.undo(); // O(delta) 撤销
-history.redo(); // 干净重做
+history.redo(); // 重做
 ```
 
 ### 零拷贝 ROI 视图（`filterFactory`）、克隆与合入
@@ -168,16 +168,33 @@ void restoredFromBlueprint;
 
 | 分类 | 诊断码 |
 | --- | --- |
-| **碰撞与重叠** | `COLLIDE`, `BELT_OVERLAP` |
-| **支撑与边界** | `NEED_GROUND`, `NEED_DEPOT`, `STACK_LIMIT`, `OUT_OF_HEIGHT`, `OUT_OF_LATITUDE_BOUNDS`, `OUT_OF_LONGITUDE_BOUNDS` |
-| **带口、槽位与分拣器** | `PORT_OCCUPIED`, `PORT_CONFLICT`, `SLOT_OCCUPIED`, `SORTER_TOO_CLOSE`, `SORTER_TOO_FAR`, `SORTER_TOO_SKEW`, `SORTER_BELT_TOO_FAR` |
-| **设施间距与星球上限** | `STATION_TOO_CLOSE`, `ADVANCED_MINER_TOO_CLOSE`, `EJECTOR_TOO_CLOSE`, `EJECTOR_BLOCKED`, `POWER_TOO_CLOSE`, `WIND_TOO_CLOSE`, `GEOTHERMAL_TOO_CLOSE`, `PLASMA_TOO_CLOSE`, `SHIELD_TOO_CLOSE`, `BATTLE_BASE_TOO_CLOSE`, `EXCEEDED_MAXIMUM` |
+| **碰撞与重叠** | `COLLIDE`、`BELT_OVERLAP` |
+| **支撑与边界** | `NEED_GROUND`、`NEED_DEPOT`、`STACK_LIMIT`、`OUT_OF_HEIGHT`、`OUT_OF_LATITUDE_BOUNDS`、`OUT_OF_LONGITUDE_BOUNDS` |
+| **带口、槽位与分拣器** | `PORT_OCCUPIED`、`PORT_CONFLICT`、`SLOT_OCCUPIED`、`SORTER_TOO_CLOSE`、`SORTER_TOO_FAR`、`SORTER_TOO_SKEW`、`SORTER_BELT_TOO_FAR` |
+| **设施间距与星球上限** | `STATION_TOO_CLOSE`、`ADVANCED_MINER_TOO_CLOSE`、`EJECTOR_TOO_CLOSE`、`EJECTOR_BLOCKED`、`POWER_TOO_CLOSE`、`WIND_TOO_CLOSE`、`GEOTHERMAL_TOO_CLOSE`、`PLASMA_TOO_CLOSE`、`SHIELD_TOO_CLOSE`、`BATTLE_BASE_TOO_CLOSE`、`EXCEEDED_MAXIMUM` |
 
 ## 错误处理（`FactoryErrorCode`）
 
 所有参数校验、领域约束、历史追踪、快照编解码与蓝图投影失败均抛出携带 `code: FactoryErrorCode` 的 `FactoryError`：
 
 `BUILDING_REMOVED` · `INVALID_ARGUMENT` · `INVALID_STATE` · `OUT_OF_RANGE` · `UNSUPPORTED_BUILDING` · `INVALID_BLUEPRINT` · `INVALID_BYTES` · `EDIT_ACTIVE` · `DRAFT_CLOSED`
+
+## 性能基线
+
+以下数据基于 [tests/bench/benchmark.test.ts](./tests/bench/benchmark.test.ts) 中的 18 类建筑混合基准，在单线程 Node.js v22+ 上实测（单步修改 150 座建筑、1,000 建筑局部克隆，以及 BVH 预热后对 8 座待放置建筑执行 `diagnoseMerge`）：
+
+| 规模 | SoA 列存储占用 | 列式线性扫描 | 编辑 / 撤销 / 重做 | 快照编码 / 解码 | 全量 / 千座克隆 | `diagnoseFactory` / `diagnoseMerge` | 蓝图导出 / 导入 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `10,000` | `0.52 MB`（`55 B`/座） | ~`0.5 ms` | ~`0.6 / 0.6 / 0.1 ms`（补丁 `3.7 KB`） | ~`4.4 / 18.6 ms`（`0.71 MB`） | ~`1.4 / 4.0 ms` | ~`30 / 7.2 ms` | ~`18 / 26 ms` |
+| `100,000` | `5.25 MB`（`55 B`/座） | ~`3.7 ms` | ~`0.2 / 0.03 / 0.02 ms`（补丁 `3.7 KB`） | ~`26 / 93 ms`（`7.09 MB`） | ~`4.3 / 0.7 ms` | ~`282 / 15.4 ms` | ~`83 / 122 ms` |
+| `500,000` | `26.23 MB`（`55 B`/座） | ~`4.4 ms` | ~`0.2 / 0.04 / 0.04 ms`（补丁 `3.7 KB`） | ~`63 / 315 ms`（`35.43 MB`） | ~`20.5 / 0.9 ms` | — | — |
+
+处理大规模工厂时的几点实用建议：
+
+- 把同一批相关改动合并进一次 `editFactory` 事务，既减少历史补丁体积，也避免缓存反复失效。
+- 渲染同步或全厂扫描直接遍历 `factory.buildings.columns`，避免在热循环里为每座建筑分配读取句柄。
+- 交互式放置或粘贴预览优先调用 `diagnoseMerge`（或先用 `filterFactory` 截取邻域视图），不要每帧对整厂跑全量 `diagnoseFactory`。
+- 工厂超过数万座建筑后，建议把全量 `diagnoseFactory`、`factoryToBlueprint` 和 `blueprintToFactory` 放进 Web Worker 执行。
 
 ## 详细文档与 Agent Skill
 
@@ -190,7 +207,7 @@ void restoredFromBlueprint;
 - [二进制快照](./docs/snapshots.zh-CN.md)：`encodeFactory` / `decodeFactory`（带 CRC-32 的 `"DSPW"` v1 格式）。
 - [蓝图投影](./docs/blueprint.zh-CN.md)：`blueprintToFactory` / `factoryToBlueprint` 原生蓝图无损互转。
 - [错误码参考](./docs/errors.zh-CN.md)：全部 9 项 `FactoryErrorCode` 触发场景与事务回滚保证。
-- [AI Agent Skill（`SKILL.md`）](./skills/dspws-core/SKILL.md)：供 AI 编程助手快速正确调用 `@dspws/core` 的精炼指南（可通过 `npx skills add dsp-workshop/core` 安装）。
+- [AI Agent Skill（`SKILL.md`）](./skills/dspws-core/SKILL.md)：供 AI 编程助手快速正确调用 `@dspws/core` 的参考指南（可通过 `npx skills add dsp-workshop/core` 安装）。
 
 ## 开发与校验
 

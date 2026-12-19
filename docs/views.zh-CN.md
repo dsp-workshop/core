@@ -2,7 +2,7 @@
 
 [English](./views.md) | 简体中文
 
-`filterFactory` 用于在现有 `Factory` 或 `FactoryView` 上构建可组合、零拷贝的局部视图（`FactoryView`）；`cloneFactory` 则以 `O(k)` 复杂度将任意视图物化为独立的 `Factory`。
+`filterFactory` 用于在现有 `Factory` 或 `FactoryView` 上构建可组合、零拷贝的局部视图（`FactoryView`）；`cloneFactory` 则以 `O(k)` 复杂度把任意视图克隆成独立的 `Factory`。
 
 ## 1. 零拷贝过滤（`filterFactory`）
 
@@ -18,9 +18,9 @@ console.log(subset.buildings.size); // 仅保留匹配建筑
 const beltSubset = filterFactory(subset, (id) => subset.buildings.get(id)?.kind === "ConveyorBelt");
 ```
 
-- **自动边界屏蔽**：跨越视图边界的连线与堆叠会在句柄读取、懒解析器、规则诊断（`diagnoseFactory` / `diagnoseMerge`）、二进制快照（`encodeFactory`）、蓝图导出（`factoryToBlueprint`）、`cloneFactory` 与 `draft.merge` 中一致屏蔽为 `undefined` 或省略。
-- **四向分流器优先口预设降级**：当 `Splitter` 的优先输入/输出口所连传送带位于 `FactoryView` 边界之外时，`cloneFactory`、`draft.merge`、`encodeFactory` 与 `factoryToBlueprint` 会自动将该优先口降级保留为内部优先/过滤预设，避免裁剪视图后丢失优先配置。
-- **零底层拷贝**：视图直接引用原工厂存储并实时感知其提交更新，不复制任何 TypedArray 列。
+- 跨越视图边界的连线与堆叠会在句柄读取、懒解析器、规则诊断（`diagnoseFactory` / `diagnoseMerge`）、二进制快照（`encodeFactory`）、蓝图导出（`factoryToBlueprint`）、`cloneFactory` 与 `draft.merge` 中一致屏蔽为 `undefined` 或省略。
+- 当 `Splitter` 的优先输入/输出口所连传送带落在 `FactoryView` 边界之外时，`cloneFactory`、`draft.merge`、`encodeFactory` 与 `factoryToBlueprint` 会把该优先口降级为内部优先/过滤预设，避免裁剪视图后丢失优先配置。
+- 视图直接引用原工厂存储并实时感知已提交的变更，不复制底层 TypedArray 列。
 
 ## 2. 稀疏克隆（`cloneFactory`）
 

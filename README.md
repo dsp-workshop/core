@@ -2,23 +2,23 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-Pure ES2024 TypeScript factory micro-kernel, native *Dyson Sphere Program* (DSP) placement and collision diagnostics, binary snapshot codec, incremental undo/redo history, and lossless DSP blueprint projection built on a dense Structure-of-Arrays (SoA) memory layout.
+`@dspws/core` is a pure ES2024 TypeScript factory micro-kernel built on a dense Structure-of-Arrays (SoA) memory layout. It provides native *Dyson Sphere Program* (DSP) placement and collision diagnostics, a binary snapshot codec, incremental undo/redo history, and lossless DSP blueprint projection.
 
 Part of the [DSP Workshop](https://dspws.net) open-source ecosystem ([`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) · [`@dspws/catalog`](https://github.com/dsp-workshop/catalog) · [`@dspws/core`](https://github.com/dsp-workshop/core)).
 
 ## Features
 
-- **Zero-Node / zero-DOM runtime**: Compiled with `"types": []` and pure ES2024 built-ins, running identically in browsers, Web Workers, and Node.js (`>=22`).
-- **Clean upstream contracts**: Depends solely on [`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) and [`@dspws/catalog`](https://github.com/dsp-workshop/catalog) via their public package exports.
-- **Full planetary facility coverage**: Supports all **48 concrete `BuildingKind` types** across **60 buildable planetary DSP items** (logistics, production, power, extraction, Dyson launching, combat/defense, and utility Holo Beacons).
-- **Dense SoA columnar core**: Contiguous typed arrays (`Float32Array`, `Int32Array`, `Uint16Array`, `Uint8Array`) with swap-remove compaction and `O(1)` ID lookup via `factory.buildings.columns` (`BuildingColumns`), alongside `O(1)` `.get(id)` / `.has(id)` / `.size` access on `factory.buildings`.
-- **Strict read/write micro-kernel**: Read-only handles on `Factory` and `FactoryView` cannot mutate state directly; building mutations occur on `draft.buildings` (`add`, `remove`, `connect`, `disconnect`, `disconnectAll`, `reverse`, `stack`, `unstack`) inside atomic `editFactory(factory, draft => ...)` transactions with full LIFO rollback on throw and rigid-body placement via `draft.merge(source, options)` returning `{ buildings }`.
-- **Zero-copy ROI views & fast sparse cloning**: `filterFactory(source, selector)` creates composable zero-copy region-of-interest views (`FactoryView`) that mask out-of-view connections and stacks across reads, resolvers, diagnostics, snapshots, blueprint exports, `O(k)` sparse cloning (`cloneFactory(view)`), and merging (`draft.merge(view)`).
-- **Standalone incremental history**: `createHistory(factory, options)` records committed `editFactory` sessions automatically in `O(Δ)` memory, supporting `undo()`, `redo()`, `clear()`, `dispose()`, `maxSteps`, and soft `maxBytes` budgets.
-- **Lazy handle-bound topology & spatial resolvers**: Building handles expose revision-cached methods (`belt.resolvePath()`, `belt.resolveMainInputBelt()`, `belt.resolveAttachedTrafficMonitors()`, `belt.resolveAttachedSprayCoaters()`, `belt.resolveAttachedTurrets()`, `powerNode.resolveConnectedPowerNodes()`, `powerSupplier.resolvePoweredBuildings()`, `powerConsumer.resolvePowerSuppliers()`, `miner.resolveMiningArea()`, `pump.resolveWaterIntakes()`, etc.).
-- **Pure-TS blueprint-paste diagnostics (`26` codes)**: `diagnoseFactory(view, options)` and `diagnoseMerge(target, source, options)` validate native DSP placement rules — SAT OBB-OBB & sphere-OBB collision via an in-place quickselect BVH, revision-cached merge auxiliary indices, native `BELT_OVERLAP` deduplication buckets, ground/stack/depot support, elevation and planetary latitude/longitude-zone capacity, port/slot conflicts, sorter geometry, facility minimum spacing, EM-Rail Ejector muzzle clearance, and per-planet limits.
-- **Self-contained v1 binary snapshot codec**: `encodeFactory` / `decodeFactory` serialize complete factories or filtered views into uncompressed `"DSPW"` binary snapshots protected by CRC-32.
-- **Lossless native DSP blueprint projection**: `blueprintToFactory` and `factoryToBlueprint` convert cleanly across single-area DSP `Blueprint` objects, preserving all 48 building kinds, vertical belt micro-slope fitting, dual-endpoint sorter Euler orientations, station/distributor/turret/battle-base/holo-beacon/monitor parameters, stacks, and integer coordinate area rebasing.
+- Compiled with `"types": []` and pure ES2024 built-ins, with zero Node or DOM dependencies. Runs identically in browsers, Web Workers, and Node.js (`>=22`).
+- Depends only on [`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) and [`@dspws/catalog`](https://github.com/dsp-workshop/catalog) through their public package exports.
+- Covers all 48 concrete `BuildingKind` types across 60 buildable planetary DSP items: logistics, production, power, extraction, Dyson launching, combat/defense, and utility Holo Beacons.
+- Stores buildings in dense SoA typed arrays (`Float32Array`, `Int32Array`, `Uint16Array`, `Uint8Array`) with swap-remove compaction. `factory.buildings.columns` (`BuildingColumns`) supports zero-allocation linear scans and `O(1)` ID lookup, alongside `.get(id)`, `.has(id)`, and `.size` on `factory.buildings`.
+- Enforces read/write separation. Handles from `Factory` and `FactoryView` are read-only; mutations happen on `draft.buildings` (`add`, `remove`, `connect`, `disconnect`, `disconnectAll`, `reverse`, `stack`, `unstack`) inside atomic `editFactory(factory, draft => ...)` transactions with LIFO rollback on throw. `draft.merge(source, options)` handles rigid-body placement and returns `{ buildings }`.
+- `filterFactory(source, selector)` builds composable zero-copy ROI views (`FactoryView`) that mask out-of-view connections and stacks across reads, resolvers, diagnostics, snapshots, blueprint exports, `O(k)` sparse cloning (`cloneFactory(view)`), and merging (`draft.merge(view)`).
+- `createHistory(factory, options)` records committed `editFactory` sessions automatically in `O(Δ)` memory, with `undo()`, `redo()`, `clear()`, `dispose()`, `maxSteps`, and a soft `maxBytes` budget.
+- Building handles expose lazy, revision-cached topology and spatial resolvers, including `belt.resolvePath()`, `belt.resolveMainInputBelt()`, `belt.resolveAttachedTrafficMonitors()`, `belt.resolveAttachedSprayCoaters()`, `belt.resolveAttachedTurrets()`, `powerNode.resolveConnectedPowerNodes()`, `powerSupplier.resolvePoweredBuildings()`, `powerConsumer.resolvePowerSuppliers()`, `miner.resolveMiningArea()`, and `pump.resolveWaterIntakes()`.
+- `diagnoseFactory(view, options)` and `diagnoseMerge(target, source, options)` implement 26 pure-TS placement diagnostic rules. They check SAT OBB-OBB and sphere-OBB collisions via an in-place quickselect BVH, native `BELT_OVERLAP` deduplication buckets, ground/stack/depot support, height and latitude/longitude-zone capacity, port and slot conflicts, sorter geometry, facility minimum spacing, EM-Rail Ejector muzzle clearance, and per-planet caps.
+- `encodeFactory` and `decodeFactory` serialize full factories or filtered views into uncompressed `"DSPW"` v1 binary snapshots with CRC-32 protection.
+- `blueprintToFactory` and `factoryToBlueprint` convert single-area DSP `Blueprint` objects losslessly. They preserve all 48 building kinds, vertical belt micro-slope fitting, dual-endpoint sorter Euler orientations, station/distributor/turret/battle-base/holo-beacon/monitor parameters, stacks, and integer coordinate area rebasing.
 
 ## Installation
 
@@ -178,6 +178,23 @@ void restoredFromBlueprint;
 All validation, domain constraint, history, snapshot codec, and blueprint projection failures throw `FactoryError` with `code: FactoryErrorCode`:
 
 `BUILDING_REMOVED` · `INVALID_ARGUMENT` · `INVALID_STATE` · `OUT_OF_RANGE` · `UNSUPPORTED_BUILDING` · `INVALID_BLUEPRINT` · `INVALID_BYTES` · `EDIT_ACTIVE` · `DRAFT_CLOSED`
+
+## Performance Baseline
+
+Measured with the synthetic 18-kind factory suite in [tests/bench/benchmark.test.ts](./tests/bench/benchmark.test.ts) on single-threaded Node.js v22+ (150-building edit step, 1,000-building subset clone, and an 8-building `diagnoseMerge` probe after BVH warm-up):
+
+| Scale | SoA Columns | Column Scan | Edit / Undo / Redo | Snapshot Encode / Decode | Full / 1k Clone | `diagnoseFactory` / `diagnoseMerge` | `factoryToBlueprint` / `blueprintToFactory` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `10,000` | `0.52 MB` (`55 B/bldg`) | ~`0.5 ms` | ~`0.6 / 0.6 / 0.1 ms` (`3.7 KB` patch) | ~`4.4 / 18.6 ms` (`0.71 MB`) | ~`1.4 / 4.0 ms` | ~`30 / 7.2 ms` | ~`18 / 26 ms` |
+| `100,000` | `5.25 MB` (`55 B/bldg`) | ~`3.7 ms` | ~`0.2 / 0.03 / 0.02 ms` (`3.7 KB` patch) | ~`26 / 93 ms` (`7.09 MB`) | ~`4.3 / 0.7 ms` | ~`282 / 15.4 ms` | ~`83 / 122 ms` |
+| `500,000` | `26.23 MB` (`55 B/bldg`) | ~`4.4 ms` | ~`0.2 / 0.04 / 0.04 ms` (`3.7 KB` patch) | ~`63 / 315 ms` (`35.43 MB`) | ~`20.5 / 0.9 ms` | — | — |
+
+Practical guidance for large factories:
+
+- Group related mutations into a single `editFactory` call so history records one compact patch and caches invalidate once.
+- Read `factory.buildings.columns` directly in render loops or full-factory scans instead of allocating handles per building.
+- Use `diagnoseMerge` (or `filterFactory` on a local neighborhood) for interactive placement previews rather than running full `diagnoseFactory` on every frame.
+- Move full `diagnoseFactory`, `factoryToBlueprint`, and `blueprintToFactory` calls into a Web Worker once factories grow past tens of thousands of buildings.
 
 ## Documentation & Agent Skill
 

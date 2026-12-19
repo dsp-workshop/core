@@ -34,7 +34,7 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 });
 ```
 
-`diagnoseMerge` 同时检查 `source` 对 `target` 的冲突以及 `source` 内部自冲突，返回双侧 `MergeDiagnostic`（`{ code, source: DiagnosticRef[], target: DiagnosticRef[] }`）。其诊断结论与实际合并后再调用 `diagnoseFactory` 完全一致（并按 `source` / `target` 归属拆分引用），同时按版本号缓存目标辅助索引与源侧自检结果，保证大图拖动粘贴虚影时流畅无卡顿。
+`diagnoseMerge` 同时检查 `source` 对 `target` 的冲突以及 `source` 内部自冲突，返回双侧 `MergeDiagnostic`（`{ code, source: DiagnosticRef[], target: DiagnosticRef[] }`）。其诊断结论与实际合并后再调用 `diagnoseFactory` 完全一致（并按 `source` / `target` 归属拆分引用），同时按版本号缓存目标辅助索引与源侧自检结果，避免拖动粘贴虚影时每帧全量扫描大图。
 
 若参与诊断的任一工厂正处于未提交的 `editFactory` 事务中，`diagnoseFactory` 与 `diagnoseMerge` 会抛出 `FactoryError("EDIT_ACTIVE")`。
 
@@ -71,10 +71,10 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 
 ## 3. 行星纬度诊断选项（`DiagnoseOptions`）
 
-`DiagnoseOptions` 会执行严格校验：`maxLatitude` 必须为 `[0, 90]` 内的有限数字，`latitudeMode` 必须为 `DiagnosticLatitudeMode.Dynamic` 或 `DiagnosticLatitudeMode.Narrowest`，非法参数直接抛出 `FactoryError`。
+`DiagnoseOptions` 会严格校验参数：`maxLatitude` 必须为 `[0, 90]` 内的有限数字，`latitudeMode` 必须为 `DiagnosticLatitudeMode.Dynamic` 或 `DiagnosticLatitudeMode.Narrowest`，非法参数直接抛出 `FactoryError`。
 
 - **`maxLatitude`**（`0` 至 `90` 度，内部钳制到星球最高可建造行 `88.2°`）：
-  - `0` 或省略：纯 `0°` 赤道基准——不限南北与东西容量、全局 `scaleX = 1`、诊断结果不随纬度变化。
+  - `0` 或省略：纯 `0°` 赤道基准，不限南北与东西容量、全局 `scaleX = 1`，诊断结果不随纬度变化。
   - `> 0`：按原版 11 个星球经度分区带（`0.36°/行`）连续计算，校验以 `y = 0` 为中轴的南北安全带 `[-cap/2, +cap/2]`（`OUT_OF_LATITUDE_BOUNDS`）以及东西经度总跨度（`OUT_OF_LONGITUDE_BOUNDS`）。这两项边界诊断会将全部越界建筑聚合进单条 `Diagnostic.refs`，避免高纬度大厂产生数千条重复诊断。
 - **`latitudeMode`**（`DiagnosticLatitudeMode`）：
   - `DiagnosticLatitudeMode.Dynamic`（默认，随纬度动态基准）：按每个建筑在 `y = 0` 中轴坐标系下的真实行号计算东西向压缩比（上限锁在 `<= 1`，避免非赤道带南缘变宽掩盖赤道碰撞）；越界建筑报 `OUT_OF_LATITUDE_BOUNDS` 并回退为 `[0°, maxLatitude]` 累计最窄压缩比。

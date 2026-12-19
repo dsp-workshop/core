@@ -4,7 +4,7 @@
  *
  * Game-rule & caching design:
  * - Native laser-probe geometry (`probeAddonPose`, `canAttachProbe`, `addonPassesBeltPose`):
- *   Mirrors DSP's `AddonPass` rules—each addon projects a world-space probe point and lateral
+ *   Mirrors DSP's `AddonPass` rules: each addon projects a world-space probe point and lateral
  *   tube (axis aligned along local `+Z` for monitors/spray cargo or `+X` for spray proliferator
  *   and ammo turrets), requiring `< 1.0 m^2` distance, `< 0.3 m` lateral offset, and `|dot| > 0.95`
  *   alignment with the belt's outgoing direction. Ties within `1e-6` distance-squared reject
