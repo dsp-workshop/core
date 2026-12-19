@@ -190,7 +190,7 @@ void restoredFromBlueprint;
 - [二进制快照](./docs/snapshots.zh-CN.md)：`encodeFactory` / `decodeFactory`（带 CRC-32 的 `"DSPW"` v1 格式）。
 - [蓝图投影](./docs/blueprint.zh-CN.md)：`blueprintToFactory` / `factoryToBlueprint` 原生蓝图无损互转。
 - [错误码参考](./docs/errors.zh-CN.md)：全部 9 项 `FactoryErrorCode` 触发场景与事务回滚保证。
-- [AI Agent Skill（`SKILL.md`）](./skills/dspws-core/SKILL.md)：供 AI 编程助手快速正确调用 `@dspws/core` 的精炼指南。
+- [AI Agent Skill（`SKILL.md`）](./skills/dspws-core/SKILL.md)：供 AI 编程助手快速正确调用 `@dspws/core` 的精炼指南（可通过 `npx skills add dsp-workshop/core` 安装）。
 
 ## 开发与校验
 

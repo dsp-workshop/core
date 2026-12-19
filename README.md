@@ -190,7 +190,7 @@ All validation, domain constraint, history, snapshot codec, and blueprint projec
 - [Snapshots](./docs/snapshots.md) — `encodeFactory` / `decodeFactory` (`"DSPW"` v1 binary codec with CRC-32).
 - [Blueprint Projection](./docs/blueprint.md) — `blueprintToFactory` / `factoryToBlueprint` lossless native DSP conversion.
 - [Errors](./docs/errors.md) — All 9 `FactoryErrorCode` values and rollback guarantees.
-- [Agent Skill (`SKILL.md`)](./skills/dspws-core/SKILL.md) — Concise reference for AI coding agents working with `@dspws/core`.
+- [Agent Skill (`SKILL.md`)](./skills/dspws-core/SKILL.md) — Concise reference for AI coding agents working with `@dspws/core` (installable via `npx skills add dsp-workshop/core`).
 
 ## Development
 
