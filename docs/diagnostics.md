@@ -34,7 +34,9 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 });
 ```
 
-`diagnoseMerge` checks both `source`-against-`target` and internal `source`-against-`source` conflicts, returning two-sided `MergeDiagnostic` objects (`{ code, source: DiagnosticRef[], target: DiagnosticRef[] }`). Target auxiliary indices (`StoreMergeAuxIndex`) and source self-diagnostics (`SOURCE_SELF_DIAG_CACHE`) are cached by revision so dragging large paste ghosts across huge factories stays fast.
+`diagnoseMerge` checks both `source`-against-`target` and internal `source`-against-`source` conflicts, returning two-sided `MergeDiagnostic` objects (`{ code, source: DiagnosticRef[], target: DiagnosticRef[] }`). Its diagnostics match running `diagnoseFactory` on the post-merge factory (with findings classified into `source` and `target` refs), while caching target auxiliary indices and source self-diagnostics by revision so dragging large paste ghosts across huge factories stays fast.
+
+Both `diagnoseFactory` and `diagnoseMerge` throw `FactoryError("EDIT_ACTIVE")` if called while an `editFactory` transaction is open on a participating factory.
 
 ## 2. All `26` Diagnostic Codes (`DiagnosticCode`)
 
@@ -46,8 +48,8 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 | | `NEED_DEPOT` | `LogisticsDistributor` lacks a valid top-layer `DepotMkI`/`DepotMkII` directly underneath with matching yaw. |
 | | `STACK_LIMIT` | Vertical stack exceeds family limit (`8` layers, or `15` for `Lab`). |
 | | `OUT_OF_HEIGHT` | Building elevation lies outside the supported planetary height range. |
-| | `OUT_OF_LATITUDE_BOUNDS` | Building north–south position lies outside the selected `maxLatitude` safe strip `[-cap/2, +cap/2]` centered at `y = 0`. |
-| | `OUT_OF_LONGITUDE_BOUNDS` | Factory east–west span exceeds the target band's longitude circumference (`1000` at equator down to `40` at `88.2°`, invariant to X translation). |
+| | `OUT_OF_LATITUDE_BOUNDS` | Building north–south position lies outside the selected `maxLatitude` safe strip `[-cap/2, +cap/2]` centered at `y = 0` (all offending buildings are aggregated into one diagnostic's `refs`). |
+| | `OUT_OF_LONGITUDE_BOUNDS` | Factory east–west span exceeds the target band's longitude circumference (`1000` at equator down to `40` at `88.2°`, invariant to X translation; all offending buildings are aggregated into one diagnostic's `refs`). |
 | **Ports, Slots & Sorters** | `PORT_OCCUPIED` | Incoming belt targets a building port already occupied by another belt. |
 | | `PORT_CONFLICT` | Belt endpoint conflicts with an adjacent building port mouth or approach corridor. |
 | | `SLOT_OCCUPIED` | Incoming sorter targets a facility slot already occupied by another sorter. |
@@ -69,9 +71,11 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 
 ## 3. Planetary Latitude Options (`DiagnoseOptions`)
 
+`DiagnoseOptions` is strictly validated: `maxLatitude` must be a finite number in `[0, 90]` and `latitudeMode` must be `DiagnosticLatitudeMode.Dynamic` or `DiagnosticLatitudeMode.Narrowest` (invalid values throw `FactoryError`).
+
 - **`maxLatitude`** (`0` to `90`, clamped internally to the planet's `88.2°` buildable polar row):
   - `0` or omitted: pure `0°` equatorial baseline — unlimited north–south and east–west capacity, `scaleX = 1` everywhere, and diagnostics are invariant to latitude.
-  - `> 0`: continuously resolves against DSP's 11 native planetary latitude bands (`0.36°/row`), enforcing the north–south safe strip `[-cap/2, +cap/2]` centered at `y = 0` (`OUT_OF_LATITUDE_BOUNDS`) and east–west longitude circumference (`OUT_OF_LONGITUDE_BOUNDS`).
+  - `> 0`: continuously resolves against DSP's 11 native planetary latitude bands (`0.36°/row`), enforcing the north–south safe strip `[-cap/2, +cap/2]` centered at `y = 0` (`OUT_OF_LATITUDE_BOUNDS`) and east–west longitude circumference (`OUT_OF_LONGITUDE_BOUNDS`). Both bounds codes aggregate all offending buildings into a single `Diagnostic.refs` array rather than emitting one entry per building.
 - **`latitudeMode`** (`DiagnosticLatitudeMode`):
   - `DiagnosticLatitudeMode.Dynamic` (default): maps each building's `y` onto its exact meridional row inside the target zone centered at `y = 0` (East–West `scaleX` clamped `<= 1` so wider equator-ward edges never mask equatorial collisions). Out-of-bounds buildings emit `OUT_OF_LATITUDE_BOUNDS` and fall back to the cumulative narrowest `scaleX`.
   - `DiagnosticLatitudeMode.Narrowest`: uniformly applies the cumulative tightest East–West compression across `[0°, maxLatitude]` while enforcing both north–south and east–west zone capacities.

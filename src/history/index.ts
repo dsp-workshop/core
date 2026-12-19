@@ -24,7 +24,7 @@ import { subscribeCommit } from "../engine/factory-store.js";
 import { requireFactoryStore } from "../facade.js";
 
 interface HistoryEntry {
-  readonly step: HistoryStep;
+  step: HistoryStep;
   patch: FactoryPatch;
 }
 
@@ -81,7 +81,7 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
       return;
     }
     if (origin === "replay") {
-      if (!applyingOwnPatch) {
+      if (!applyingOwnPatch && entries.length > 0) {
         outOfSync = true;
       }
       return;
@@ -125,6 +125,8 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
     get factory(): Factory {
       return factory;
     },
+    // Intentionally reflect cursor position even when `outOfSync` so concurrent multi-history
+    // misuse fails loudly with `INVALID_STATE` on `undo()`/`redo()` instead of silently disabling.
     get canUndo(): boolean {
       return !disposed && cursor > 0;
     },
@@ -170,9 +172,15 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
       applyingOwnPatch = true;
       try {
         const redoPatch = applyPatch(store, entry.patch, undefined, true);
+        totalBytes += redoPatch.byteLength - entry.step.byteLength;
         entry.patch = redoPatch;
+        entry.step = Object.freeze({
+          id: entry.step.id,
+          byteLength: redoPatch.byteLength,
+        });
         cursor -= 1;
         expectedStateVersion = store.stateVersion;
+        rebuildStepsSnapshot();
         return true;
       } finally {
         applyingOwnPatch = false;
@@ -205,9 +213,15 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
       applyingOwnPatch = true;
       try {
         const undoPatch = applyPatch(store, entry.patch, undefined, true);
+        totalBytes += undoPatch.byteLength - entry.step.byteLength;
         entry.patch = undoPatch;
+        entry.step = Object.freeze({
+          id: entry.step.id,
+          byteLength: undoPatch.byteLength,
+        });
         cursor += 1;
         expectedStateVersion = store.stateVersion;
+        rebuildStepsSnapshot();
         return true;
       } finally {
         applyingOwnPatch = false;

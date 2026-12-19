@@ -19,7 +19,7 @@
  *   catalog IDs, stack pair compatibility, and zero trailing garbage—throwing `INVALID_BYTES`
  *   on any malformed input.
  */
-import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
+import { BUILDING_SPECS, type BuildingItemId, RECIPES, type RecipeId } from "../catalog.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
   allocDecodedSparseEntry,
@@ -896,8 +896,9 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       if ((bFlags & ~BUILDING_FLAGS.FORCE_ACCELERATION) !== 0) {
         throw invalidBytes(`Invalid production flags at slot ${slot}.`);
       }
-      if (recipeId === 0 && (bFlags & BUILDING_FLAGS.FORCE_ACCELERATION) !== 0) {
-        throw invalidBytes(`forceAcceleration requires a recipe at slot ${slot}.`);
+      const forceAcc = (bFlags & BUILDING_FLAGS.FORCE_ACCELERATION) !== 0;
+      if (forceAcc && (recipeId === 0 || !RECIPES[recipeId as RecipeId]?.productive)) {
+        throw invalidBytes(`forceAcceleration requires a productive recipe at slot ${slot}.`);
       }
     } else if (kindCode === KIND_CODE.Lab) {
       if ((bFlags & ~(BUILDING_FLAGS.FORCE_ACCELERATION | BUILDING_FLAGS.RESEARCH_MODE)) !== 0) {
@@ -910,8 +911,8 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
           `Research-mode lab cannot have recipe or forceAcceleration at slot ${slot}.`,
         );
       }
-      if (recipeId === 0 && forceAcc) {
-        throw invalidBytes(`Lab forceAcceleration requires a recipe at slot ${slot}.`);
+      if (forceAcc && (recipeId === 0 || !RECIPES[recipeId as RecipeId]?.productive)) {
+        throw invalidBytes(`Lab forceAcceleration requires a productive recipe at slot ${slot}.`);
       }
     } else if (kindCode === KIND_CODE.StorageTank) {
       if (

@@ -71,7 +71,7 @@ export interface TrafficMonitor extends UprightBuilding, CanConsumePower {
   readonly offset: number;
   /** Monitored item filter identifier, or `undefined` to monitor all items. */
   readonly filterId: ItemId | undefined;
-  /** Target flow rate in items per minute (`>= 0`). */
+  /** Target flow rate in items per minute (`>= 0`; clamped up to `7200` items/min). */
   readonly targetRate: number;
   /** Sampling period in seconds within `1..60` (defaults to `6`). */
   readonly period: number;
@@ -93,7 +93,7 @@ export interface TrafficMonitor extends UprightBuilding, CanConsumePower {
   readonly soundPitch: number;
   /** Whether speaker playback repeats while triggered (defaults to `true`). */
   readonly repeatSound: boolean;
-  /** Duration of a single speaker playback in seconds (defaults to `4.0`). */
+  /** Duration of a single speaker playback in seconds (defaults to `4.0`; tiny positive values quantizing to `<= 0.0001 s` clamp to `0`). */
   readonly soundLength: number;
   /** Warning icon identifier, or `undefined` if cleared (defaults to `402`). */
   readonly warningIconId: SignalIconId | undefined;
@@ -119,7 +119,7 @@ export interface TrafficMonitorDraft extends TrafficMonitor {
   offset: number;
   /** Monitored item filter identifier, or `undefined` to monitor all items. */
   filterId: ItemId | undefined;
-  /** Target flow rate in items per minute (`>= 0`). */
+  /** Target flow rate in items per minute (`>= 0`; clamped up to `7200` items/min). */
   targetRate: number;
   /** Sampling period in seconds within `1..60` (defaults to `6`). */
   period: number;
@@ -141,7 +141,7 @@ export interface TrafficMonitorDraft extends TrafficMonitor {
   soundPitch: number;
   /** Whether speaker playback repeats while triggered (defaults to `true`). */
   repeatSound: boolean;
-  /** Duration of a single speaker playback in seconds (defaults to `4.0`). */
+  /** Duration of a single speaker playback in seconds (defaults to `4.0`; tiny positive values quantizing to `<= 0.0001 s` clamp to `0`). */
   soundLength: number;
   /** Warning icon identifier, or `undefined` if cleared (defaults to `402`). */
   warningIconId: SignalIconId | undefined;

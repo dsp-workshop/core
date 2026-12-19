@@ -18,15 +18,13 @@ Part of the [DSP Workshop](https://dspws.net) open-source ecosystem ([`@dspws/bl
 - **Lazy handle-bound topology & spatial resolvers**: Building handles expose revision-cached methods (`belt.resolvePath()`, `belt.resolveMainInputBelt()`, `belt.resolveAttachedTrafficMonitors()`, `belt.resolveAttachedSprayCoaters()`, `belt.resolveAttachedTurrets()`, `powerNode.resolveConnectedPowerNodes()`, `powerSupplier.resolvePoweredBuildings()`, `powerConsumer.resolvePowerSuppliers()`, `miner.resolveMiningArea()`, `pump.resolveWaterIntakes()`, etc.).
 - **Pure-TS blueprint-paste diagnostics (`26` codes)**: `diagnoseFactory(view, options)` and `diagnoseMerge(target, source, options)` validate native DSP placement rules — SAT OBB-OBB & sphere-OBB collision via an in-place quickselect BVH, revision-cached merge auxiliary indices, native `BELT_OVERLAP` deduplication buckets, ground/stack/depot support, elevation and planetary latitude/longitude-zone capacity, port/slot conflicts, sorter geometry, facility minimum spacing, EM-Rail Ejector muzzle clearance, and per-planet limits.
 - **Self-contained v1 binary snapshot codec**: `encodeFactory` / `decodeFactory` serialize complete factories or filtered views into uncompressed `"DSPW"` binary snapshots protected by CRC-32.
-- **Lossless native DSP blueprint projection**: `blueprintToFactory` and `factoryToBlueprint` convert cleanly across single-area DSP `Blueprint` objects, preserving all 48 building kinds, vertical belt micro-slope fitting, dual-endpoint sorter Euler orientations, station/distributor/turret/battle-base/holo-beacon/monitor parameters, stacks, and negative coordinate area rebasing.
+- **Lossless native DSP blueprint projection**: `blueprintToFactory` and `factoryToBlueprint` convert cleanly across single-area DSP `Blueprint` objects, preserving all 48 building kinds, vertical belt micro-slope fitting, dual-endpoint sorter Euler orientations, station/distributor/turret/battle-base/holo-beacon/monitor parameters, stacks, and integer coordinate area rebasing.
 
 ## Installation
 
 ```bash
 pnpm add @dspws/core @dspws/blueprint @dspws/catalog
 ```
-
-> **Note for standalone publishing**: Inside the multi-repo workspace, `core/package.json` references `@dspws/blueprint` and `@dspws/catalog` via `workspace:*`. Publish `@dspws/blueprint` and `@dspws/catalog` first; `pnpm publish` automatically rewrites `workspace:*` to the resolved semver versions in the published package.
 
 ## Supported Building Kinds (`48` Kinds / `60` Items)
 

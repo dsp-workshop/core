@@ -30,9 +30,9 @@ export interface HistoryStep {
 export interface FactoryHistory {
   /** Underlying factory tracked by this history instance. */
   readonly factory: Factory;
-  /** Whether at least one step can be undone via {@link undo}. */
+  /** Whether at least one step can be undone via {@link undo} (reflects cursor position even if out of sync). */
   readonly canUndo: boolean;
-  /** Whether at least one step can be redone via {@link redo}. */
+  /** Whether at least one step can be redone via {@link redo} (reflects cursor position even if out of sync). */
   readonly canRedo: boolean;
   /** Ordered read-only list of all currently retained edit steps (oldest first). */
   readonly steps: readonly HistoryStep[];
@@ -50,7 +50,7 @@ export interface FactoryHistory {
    * Undoes the most recent recorded edit step on {@link factory}.
    *
    * @returns `true` if a step was undone, or `false` if {@link canUndo} is `false`.
-   * @throws {@link FactoryError} (`INVALID_STATE` | `EDIT_ACTIVE`) if disposed or an edit is active.
+   * @throws {@link FactoryError} (`INVALID_STATE` | `EDIT_ACTIVE`) if disposed, out of sync with `factory`, or an edit is active.
    */
   undo(): boolean;
 
@@ -58,7 +58,7 @@ export interface FactoryHistory {
    * Redoes the most recently undone edit step on {@link factory}.
    *
    * @returns `true` if a step was redone, or `false` if {@link canRedo} is `false`.
-   * @throws {@link FactoryError} (`INVALID_STATE` | `EDIT_ACTIVE`) if disposed or an edit is active.
+   * @throws {@link FactoryError} (`INVALID_STATE` | `EDIT_ACTIVE`) if disposed, out of sync with `factory`, or an edit is active.
    */
   redo(): boolean;
 

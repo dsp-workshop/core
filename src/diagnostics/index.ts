@@ -42,7 +42,10 @@ import {
   type FactoryView,
   type MergeDiagnostic,
 } from "../contracts.js";
+import { runEdit } from "../engine/edit-patch.js";
+import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
+  createFactoryStore,
   type FactoryStore,
   getPortPoolForKind,
   getSlotPoolForKind,
@@ -53,21 +56,25 @@ import {
   SORTER_TARGET_KIND,
 } from "../engine/factory-store.js";
 import {
+  type MergedBuildingEntry,
+  mergeIntoDraft,
   type ResolvedMergeTransform,
   resolveMergeTransform,
   transformGridPoint,
   transformLocalQuat,
   transformScalarYaw,
 } from "../engine/merge.js";
-import { type FactoryViewBinding, requireFactoryViewBinding } from "../engine/view.js";
+import {
+  createRootViewBinding,
+  type FactoryViewBinding,
+  requireFactoryViewBinding,
+} from "../engine/view.js";
 import {
   GRID_METRES,
   type Quaternion,
-  toGrid,
   toMetres,
   transformVec3ByQuat,
   type Vector3,
-  vec3DistanceSq,
   vec3LengthSq,
   vec3Sub,
   yawQuaternion,
@@ -101,7 +108,6 @@ import {
   obbToAabb,
   ownsBeltPortApproachPose,
   sphereIntersectsObb,
-  toWorld,
   unionAabb,
 } from "./narrow-phase.js";
 
@@ -141,6 +147,11 @@ interface EjectorBlockerEntry {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  // Rigid local physical offset (metres) that rotates with yaw without latitude X scaling.
+  readonly offsetXM: number;
+  readonly offsetYM: number;
+  readonly offsetZM: number;
+  readonly maxOffsetM: number;
   readonly scaleX: number;
   readonly radius: number;
   readonly radiusSq: number;
@@ -278,19 +289,21 @@ function createEjectorBlockerEntry(
     return null;
   }
   if (kindCode === KIND_CODE.AdvancedMiningMachine) {
-    const offsetGrid = toGrid(
-      transformVec3ByQuat(ADVANCED_MINER_BLOCK_OFFSET_LOCAL, yawQuaternion(yaw)),
-    );
-    const cx = x + offsetGrid.x;
-    const cy = y + offsetGrid.y;
-    const cz = z + offsetGrid.z;
+    const localOffsetM = transformVec3ByQuat(ADVANCED_MINER_BLOCK_OFFSET_LOCAL, yawQuaternion(yaw));
+    const offsetXM = localOffsetM.x;
+    const offsetYM = localOffsetM.z;
+    const offsetZM = localOffsetM.y;
     const radius = EJECTOR_BLOCK_ADVANCED_MINER_RADIUS_M;
     return {
       id,
-      x: cx,
-      y: cy,
-      z: cz,
-      scaleX: latCtx.active ? latCtx.scaleXAtY(cy) : 1,
+      x,
+      y,
+      z,
+      offsetXM,
+      offsetYM,
+      offsetZM,
+      maxOffsetM: 10,
+      scaleX: latCtx.active ? latCtx.scaleXAtY(y + offsetYM / GRID_METRES) : 1,
       radius,
       radiusSq: radius * radius,
     };
@@ -302,6 +315,10 @@ function createEjectorBlockerEntry(
     x,
     y,
     z,
+    offsetXM: 0,
+    offsetYM: 0,
+    offsetZM: 0,
+    maxOffsetM: 0,
     scaleX: latCtx.active ? latCtx.scaleXAtY(y) : 1,
     radius,
     radiusSq: radius * radius,
@@ -333,6 +350,8 @@ function packSpacingCell(cx: number, cy: number): SpacingCellKey {
 
 interface StoreMergeAuxIndex {
   readonly geometryRevision: number;
+  readonly minX: number;
+  readonly maxX: number;
   readonly minY: number;
   readonly maxY: number;
   readonly spacingSlotsByGroup: readonly number[][];
@@ -342,7 +361,7 @@ interface StoreMergeAuxIndex {
 const STORE_MERGE_AUX_CACHE = new WeakMap<FactoryStore, StoreMergeAuxIndex>();
 
 /**
- * Returns a revision-keyed summary of Y-bounds, spacing-rule slots, and HoloBeacon count for
+ * Returns a revision-keyed summary of X/Y-bounds, spacing-rule slots, and HoloBeacon count for
  * `store`, eliminating unconditional O(N) target scans inside `diagnoseMerge`.
  */
 function getSyncedStoreMergeAuxIndex(store: FactoryStore): StoreMergeAuxIndex {
@@ -351,17 +370,25 @@ function getSyncedStoreMergeAuxIndex(store: FactoryStore): StoreMergeAuxIndex {
     return cached;
   }
 
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   const spacingSlotsByGroup: number[][] = SPACING_RULE_GROUPS.map(() => []);
   let holoBeaconCount = 0;
 
   for (let slot = 0; slot < store.count; slot += 1) {
+    const px = store.posX[slot] ?? 0;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
     const py = store.posY[slot] ?? 0;
     if (py < minY) minY = py;
     if (py > maxY) maxY = py;
     const kindCode = store.kind[slot] ?? 0;
     if (kindCode === KIND_CODE.Sorter) {
+      const ex = store.endPosX[slot] ?? 0;
+      if (ex < minX) minX = ex;
+      if (ex > maxX) maxX = ex;
       const ey = store.endPosY[slot] ?? 0;
       if (ey < minY) minY = ey;
       if (ey > maxY) maxY = ey;
@@ -381,6 +408,8 @@ function getSyncedStoreMergeAuxIndex(store: FactoryStore): StoreMergeAuxIndex {
 
   const next: StoreMergeAuxIndex = {
     geometryRevision: store.geometryRevision,
+    minX,
+    maxX,
     minY,
     maxY,
     spacingSlotsByGroup,
@@ -419,7 +448,8 @@ function runEjectorBlockedDiagnostics(
   let minBlockerScaleX = 1;
   for (let i = 0; i < blockers.length; i += 1) {
     const b = blockers[i]!;
-    if (b.radius > maxRadiusMetres) maxRadiusMetres = b.radius;
+    const effectiveRadius = b.radius + b.maxOffsetM;
+    if (effectiveRadius > maxRadiusMetres) maxRadiusMetres = effectiveRadius;
     if (latActive && b.scaleX < minBlockerScaleX) minBlockerScaleX = b.scaleX;
   }
   const maxRadiusGrids = maxRadiusMetres / GRID_METRES;
@@ -442,9 +472,9 @@ function runEjectorBlockedDiagnostics(
         for (let k = 0; k < bucket.length; k += 1) {
           const b = blockers[bucket[k]!]!;
           const scaleX = latActive ? Math.min(e.scaleX, b.scaleX) : 1;
-          const dx = (e.x - b.x) * GRID_METRES * scaleX;
-          const dy = (e.y - b.y) * GRID_METRES;
-          const dz = (e.z - b.z) * LAYER_METRES;
+          const dx = (e.x - b.x) * GRID_METRES * scaleX - b.offsetXM;
+          const dy = (e.y - b.y) * GRID_METRES - b.offsetYM;
+          const dz = (e.z - b.z) * LAYER_METRES - b.offsetZM;
           if (dx * dx + dy * dy + dz * dz < b.radiusSq) {
             onBlocked(e.id, b.id);
           }
@@ -482,10 +512,17 @@ function runSelfSpacingDiagnostics(
   const maxRadiusGrids = group.maxRadiusMetres / GRID_METRES;
   const cellGrids = Math.max(4, Math.ceil(maxRadiusGrids) + 1);
   const grid = buildSpacingGrid(entries, cellGrids);
+  let minScaleX = 1;
+  if (latActive) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const s = entries[i]!.scaleX;
+      if (s < minScaleX) minScaleX = s;
+    }
+  }
+  const reachX = latActive ? maxRadiusGrids / Math.max(0.04, minScaleX) : maxRadiusGrids;
 
   for (let i = 0; i < entries.length; i += 1) {
     const a = entries[i]!;
-    const reachX = latActive ? maxRadiusGrids / Math.max(0.04, a.scaleX) : maxRadiusGrids;
     const minCx = Math.floor((a.x - reachX) / cellGrids);
     const maxCx = Math.floor((a.x + reachX) / cellGrids);
     const minCy = Math.floor((a.y - maxRadiusGrids) / cellGrids);
@@ -736,19 +773,42 @@ function pushMergeDiag(
   );
 }
 
-const MAX_FACILITY_HALF_X_M = 6.0;
-const MAX_SORTER_HALF_X_M = 3.5;
+// Maximum physical reach (metres) from any building's anchor `pos.x` to its furthest collider
+// edge: AdvancedMiningMachine reaches ~18.17 m eccentrically; sorters reach ~7.85 m.
+const MAX_FACILITY_REACH_X_M = 20.0;
+const MAX_SORTER_REACH_X_M = 8.0;
 
-function expandAabbXForScale(box: Aabb3, scaleX: number, maxOtherHalfX: number): Aabb3 {
+function computeQueryScaleX(
+  box: Aabb3,
+  selfScaleX: number,
+  maxOtherReachM: number,
+  latCtx: LatitudeEvaluationContext,
+): number {
+  if (!latCtx.active) return 1;
+  if (latCtx.mode === DiagnosticLatitudeMode.Narrowest) {
+    return selfScaleX;
+  }
+  const reachGrids = maxOtherReachM / GRID_METRES;
+  const minY = box.minZ / GRID_METRES - reachGrids;
+  const maxY = box.maxZ / GRID_METRES + reachGrids;
+  return Math.min(selfScaleX, latCtx.scaleXAtY(minY), latCtx.scaleXAtY(maxY));
+}
+
+function expandAabbXForScale(
+  box: Aabb3,
+  anchorXMetres: number,
+  scaleX: number,
+  maxOtherReachX: number,
+): Aabb3 {
   if (scaleX >= 1 - 1e-6) return box;
-  const rx = (box.maxX - box.minX) * 0.5;
+  const extLeft = Math.max(0, anchorXMetres - box.minX);
+  const extRight = Math.max(0, box.maxX - anchorXMetres);
   const factor = 1 / scaleX - 1;
-  const pad = (rx + maxOtherHalfX) * factor + 0.05;
   return {
-    minX: box.minX - pad,
+    minX: box.minX - (extLeft + maxOtherReachX) * factor - 0.05,
     minY: box.minY,
     minZ: box.minZ,
-    maxX: box.maxX + pad,
+    maxX: box.maxX + (extRight + maxOtherReachX) * factor + 0.05,
     maxY: box.maxY,
     maxZ: box.maxZ,
   };
@@ -991,12 +1051,10 @@ function runSingleViewDiagnostics(
         }
 
         if (inKind === SORTER_TARGET_KIND.Belt) {
-          const bPos: Vector3 = {
-            x: store.posX[rawInSlot] ?? 0,
-            y: store.posY[rawInSlot] ?? 0,
-            z: store.posZ[rawInSlot] ?? 0,
-          };
-          if (vec3DistanceSq(toWorld(fromPos), toWorld(bPos)) > SORTER_BELT_MAX_DIST_SQ) {
+          const dx = (fromPos.x - (store.posX[rawInSlot] ?? 0)) * GRID_METRES * slotScaleX;
+          const dy = (fromPos.y - (store.posY[rawInSlot] ?? 0)) * GRID_METRES;
+          const dz = (fromPos.z - (store.posZ[rawInSlot] ?? 0)) * LAYER_METRES;
+          if (dx * dx + dy * dy + dz * dz > SORTER_BELT_MAX_DIST_SQ) {
             pushDiag(diagnostics, DiagnosticCode.SORTER_BELT_TOO_FAR, [
               buildingRef(id),
               buildingRef(store.buildingId[rawInSlot] ?? 0),
@@ -1004,12 +1062,10 @@ function runSingleViewDiagnostics(
           }
         }
         if (outKind === SORTER_TARGET_KIND.Belt) {
-          const bPos: Vector3 = {
-            x: store.posX[rawOutSlot] ?? 0,
-            y: store.posY[rawOutSlot] ?? 0,
-            z: store.posZ[rawOutSlot] ?? 0,
-          };
-          if (vec3DistanceSq(toWorld(toPos), toWorld(bPos)) > SORTER_BELT_MAX_DIST_SQ) {
+          const dx = (toPos.x - (store.posX[rawOutSlot] ?? 0)) * GRID_METRES * slotScaleX;
+          const dy = (toPos.y - (store.posY[rawOutSlot] ?? 0)) * GRID_METRES;
+          const dz = (toPos.z - (store.posZ[rawOutSlot] ?? 0)) * LAYER_METRES;
+          if (dx * dx + dy * dy + dz * dz > SORTER_BELT_MAX_DIST_SQ) {
             pushDiag(diagnostics, DiagnosticCode.SORTER_BELT_TOO_FAR, [
               buildingRef(id),
               buildingRef(store.buildingId[rawOutSlot] ?? 0),
@@ -1039,7 +1095,12 @@ function runSingleViewDiagnostics(
       };
       bvh.queryAabb(
         latCtx.active
-          ? expandAabbXForScale(baseQuery, slotScaleX, MAX_FACILITY_HALF_X_M)
+          ? expandAabbXForScale(
+              baseQuery,
+              m.x,
+              computeQueryScaleX(baseQuery, slotScaleX, MAX_FACILITY_REACH_X_M, latCtx),
+              MAX_FACILITY_REACH_X_M,
+            )
           : baseQuery,
         BVH_MASK_FACILITY,
         queryScratch,
@@ -1075,14 +1136,24 @@ function runSingleViewDiagnostics(
         }
       }
     } else if (kindCode === KIND_CODE.Sorter) {
-      const obbs = bvh.getObbs(id, slot);
+      const obbs =
+        includesFn !== undefined
+          ? buildBuildingObbsForSlot(store, slot, 1, includesFn)
+          : bvh.getObbs(id, slot);
       if (obbs.length > 0) {
         let aabb = obbToAabb(obbs[0]!);
         for (let oi = 1; oi < obbs.length; oi += 1) {
           aabb = unionAabb(aabb, obbToAabb(obbs[oi]!));
         }
         bvh.queryAabb(
-          latCtx.active ? expandAabbXForScale(aabb, slotScaleX, MAX_SORTER_HALF_X_M) : aabb,
+          latCtx.active
+            ? expandAabbXForScale(
+                aabb,
+                (aabb.minX + aabb.maxX) * 0.5,
+                computeQueryScaleX(aabb, slotScaleX, MAX_SORTER_REACH_X_M, latCtx),
+                MAX_SORTER_REACH_X_M,
+              )
+            : aabb,
           BVH_MASK_SORTER,
           queryScratch,
         );
@@ -1099,11 +1170,12 @@ function runSingleViewDiagnostics(
           const pairScaleX = latCtx.active
             ? Math.min(slotScaleX, getSlotScaleX(store, otherSlot, latCtx))
             : 1;
-          const obbsA = pairScaleX === 1 ? obbs : buildBuildingObbsForSlot(store, slot, pairScaleX);
+          const obbsA =
+            pairScaleX === 1 ? obbs : buildBuildingObbsForSlot(store, slot, pairScaleX, includesFn);
           const otherObbs =
-            pairScaleX === 1
+            pairScaleX === 1 && includesFn === undefined
               ? bvh.getObbs(otherId, otherSlot)
-              : buildBuildingObbsForSlot(store, otherSlot, pairScaleX);
+              : buildBuildingObbsForSlot(store, otherSlot, pairScaleX, includesFn);
           let hit = false;
           for (let oi = 0; oi < obbsA.length && !hit; oi += 1) {
             for (let oj = 0; oj < otherObbs.length; oj += 1) {
@@ -1126,12 +1198,19 @@ function runSingleViewDiagnostics(
         for (let oi = 1; oi < obbs.length; oi += 1) {
           aabb = unionAabb(aabb, obbToAabb(obbs[oi]!));
         }
+        const facX = store.posX[slot] ?? 0;
         bvh.queryAabb(
-          latCtx.active ? expandAabbXForScale(aabb, slotScaleX, MAX_FACILITY_HALF_X_M) : aabb,
+          latCtx.active
+            ? expandAabbXForScale(
+                aabb,
+                facX * GRID_METRES,
+                computeQueryScaleX(aabb, slotScaleX, MAX_FACILITY_REACH_X_M, latCtx),
+                MAX_FACILITY_REACH_X_M,
+              )
+            : aabb,
           BVH_MASK_FACILITY | BVH_MASK_BELT,
           queryScratch,
         );
-        const facX = store.posX[slot] ?? 0;
         for (let q = 0; q < queryScratch.length; q += 1) {
           const otherSlot = queryScratch[q]!;
           if (otherSlot === slot) continue;
@@ -1274,7 +1353,9 @@ function runSingleViewDiagnostics(
     ]);
   }
 
-  // 7. OUT_OF_LATITUDE_BOUNDS & OUT_OF_LONGITUDE_BOUNDS (non-blocking capacity warnings)
+  // 7. OUT_OF_LATITUDE_BOUNDS & OUT_OF_LONGITUDE_BOUNDS (non-blocking capacity warnings).
+  // Aggregate all offending buildings into one diagnostic per rule so large high-latitude layouts
+  // do not flood callers with thousands of duplicate per-building diagnostics.
   if (outOfLatRefs.length > 0) {
     pushDiag(diagnostics, DiagnosticCode.OUT_OF_LATITUDE_BOUNDS, outOfLatRefs);
   }
@@ -1295,6 +1376,94 @@ function runSingleViewDiagnostics(
   return frozen;
 }
 
+function assertNotEditing(store: FactoryStore, apiName: string): void {
+  if (store.activeEdit !== null) {
+    throw new FactoryError(
+      FactoryErrorCode.EDIT_ACTIVE,
+      `Cannot call ${apiName}() while an editFactory() transaction is active on this factory.`,
+    );
+  }
+}
+
+function validateDiagnoseOptions(options: DiagnoseOptions | undefined): void {
+  if (options === undefined) return;
+  if (options.maxLatitude !== undefined) {
+    if (typeof options.maxLatitude !== "number" || !Number.isFinite(options.maxLatitude)) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `DiagnoseOptions.maxLatitude must be a finite number, got ${String(options.maxLatitude)}.`,
+      );
+    }
+    if (options.maxLatitude < 0 || options.maxLatitude > 90) {
+      throw new FactoryError(
+        FactoryErrorCode.OUT_OF_RANGE,
+        `DiagnoseOptions.maxLatitude must be within [0, 90], got ${options.maxLatitude}.`,
+      );
+    }
+  }
+  if (options.latitudeMode !== undefined) {
+    if (
+      options.latitudeMode !== DiagnosticLatitudeMode.Dynamic &&
+      options.latitudeMode !== DiagnosticLatitudeMode.Narrowest
+    ) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `Invalid DiagnoseOptions.latitudeMode: ${String(options.latitudeMode)}.`,
+      );
+    }
+  }
+}
+
+function remapDiagnosticRef(ref: DiagnosticRef, idMap: ReadonlyMap<number, number>): DiagnosticRef {
+  const mappedId = idMap.get(ref.buildingId) ?? ref.buildingId;
+  if (ref.kind === "port") {
+    return portRef(mappedId, ref.portIndex);
+  }
+  if (ref.kind === "slot") {
+    return slotRef(mappedId, ref.slotIndex);
+  }
+  return buildingRef(mappedId);
+}
+
+function runRotatedDynamicSelfDiagnostics(
+  sourceBinding: FactoryViewBinding,
+  transform: ResolvedMergeTransform,
+  maxLatitude: number | undefined,
+  latitudeMode: DiagnosticLatitudeMode | undefined,
+): readonly Diagnostic[] {
+  const tempStore = createFactoryStore();
+  let entries: readonly MergedBuildingEntry[] = [];
+  runEdit(tempStore, (session) => {
+    entries = mergeIntoDraft(session, sourceBinding, {
+      origin: transform.origin,
+      anchor: transform.anchor,
+      yaw: transform.yaw,
+    });
+  });
+  const tempToSrc = new Map<number, number>();
+  for (let i = 0; i < entries.length; i += 1) {
+    const e = entries[i]!;
+    tempToSrc.set(e.targetId, e.sourceId);
+  }
+  const rawSelf = runSingleViewDiagnostics(
+    createRootViewBinding(tempStore),
+    maxLatitude,
+    latitudeMode,
+    0,
+  );
+  const remapped: Diagnostic[] = [];
+  for (let i = 0; i < rawSelf.length; i += 1) {
+    const d = rawSelf[i]!;
+    remapped.push(
+      Object.freeze({
+        code: d.code,
+        refs: Object.freeze(d.refs.map((r) => remapDiagnosticRef(r, tempToSrc))),
+      }),
+    );
+  }
+  return Object.freeze(remapped);
+}
+
 /**
  * Diagnoses a {@link Factory} or filtered {@link FactoryView} against native DSP blueprint-paste rules.
  */
@@ -1303,6 +1472,8 @@ export function diagnoseFactory(
   options?: DiagnoseOptions,
 ): readonly Diagnostic[] {
   const binding = requireFactoryViewBinding(factory, "factory");
+  assertNotEditing(binding.store, "diagnoseFactory");
+  validateDiagnoseOptions(options);
   return runSingleViewDiagnostics(binding, options?.maxLatitude, options?.latitudeMode, 0);
 }
 
@@ -1328,7 +1499,11 @@ function findMergeStackSupport(
   bvh: FactoryBvh,
   item: TransformedSourceItem,
   targetIncludes?: (slot: number) => boolean,
-): { readonly targetSlot: number; readonly combinedDepth: number } | null {
+): {
+  readonly targetSlot: number;
+  readonly combinedDepth: number;
+  readonly baseGrounded: boolean;
+} | null {
   const m = toMetres(item.pos);
   const queryBox: Aabb3 = {
     minX: m.x - 1,
@@ -1351,20 +1526,21 @@ function findMergeStackSupport(
       if (existingTop >= 0 && (targetIncludes === undefined || targetIncludes(existingTop))) {
         continue;
       }
+    }
+    // Mirror stacking.ts yaw alignment: Splitter-on-Splitter rotates freely, DepotMkII-on-BAB
+    // requires a 90-degree transpose, and all other stackable pairs require matching yaw.
+    const isSplitterPair = item.kindCode === KIND_CODE.Splitter && tKind === KIND_CODE.Splitter;
+    const isBattleBaseDepotPair =
+      item.kindCode === KIND_CODE.DepotMkII && tKind === KIND_CODE.BattlefieldAnalysisBase;
+    if (!isSplitterPair) {
       let yawDelta = Math.fround((item.yaw - (target.yaw[tSlot] ?? 0)) % 360);
       if (yawDelta > 180) yawDelta -= 360;
       else if (yawDelta < -180) yawDelta += 360;
-      if (Math.abs(yawDelta) > 0.01) {
-        continue;
-      }
-    } else if (
-      item.kindCode === KIND_CODE.DepotMkII &&
-      tKind === KIND_CODE.BattlefieldAnalysisBase
-    ) {
-      let yawDelta = Math.fround((item.yaw - (target.yaw[tSlot] ?? 0)) % 360);
-      if (yawDelta > 180) yawDelta -= 360;
-      else if (yawDelta < -180) yawDelta += 360;
-      if (Math.abs(Math.abs(yawDelta) - 90) > 0.01) {
+      if (isBattleBaseDepotPair) {
+        if (Math.abs(Math.abs(yawDelta) - 90) > 0.01) {
+          continue;
+        }
+      } else if (Math.abs(yawDelta) > 0.01) {
         continue;
       }
     }
@@ -1388,7 +1564,8 @@ function findMergeStackSupport(
         baseDepth += 1;
         if (baseDepth > 32) break;
       }
-      return { targetSlot: tSlot, combinedDepth: baseDepth };
+      const baseGrounded = (target.posZ[cur] ?? 0) <= GROUND_HEIGHT_EPS;
+      return { targetSlot: tSlot, combinedDepth: baseDepth, baseGrounded };
     }
   }
   return null;
@@ -1543,6 +1720,9 @@ export function diagnoseMerge(
 ): readonly MergeDiagnostic[] {
   const targetBinding = requireFactoryViewBinding(target, "target");
   const sourceBinding = requireFactoryViewBinding(source, "source");
+  assertNotEditing(targetBinding.store, "diagnoseMerge");
+  assertNotEditing(sourceBinding.store, "diagnoseMerge");
+  validateDiagnoseOptions(options);
   const transform = resolveMergeTransform(options);
   const maxLatitude = options?.maxLatitude;
   const latitudeMode = options?.latitudeMode;
@@ -1564,24 +1744,78 @@ export function diagnoseMerge(
     return Object.freeze([]);
   }
 
-  // 2. Planetary latitude evaluation context centered at y = 0
+  // 2. Planetary latitude & longitude evaluation context centered at y = 0 with combined X bounds
   const targetAux = !targetBinding.isFiltered ? getSyncedStoreMergeAuxIndex(targetStore) : null;
-  const latCtx = createLatitudeEvaluationContext(maxLatitude, latitudeMode);
+  let cachedFilteredTargetSlots: number[] | null = null;
+  const getFilteredTargetSlots = (): number[] => {
+    cachedFilteredTargetSlots ??= targetBinding.collectSlots();
+    return cachedFilteredTargetSlots;
+  };
+  let mergedMinX: number | undefined;
+  let mergedMaxX: number | undefined;
+  let targetSpanX = 0;
+  if (maxLatitude !== undefined && maxLatitude > 0) {
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    if (targetAux !== null) {
+      if (Number.isFinite(targetAux.minX) && Number.isFinite(targetAux.maxX)) {
+        minX = targetAux.minX;
+        maxX = targetAux.maxX;
+        targetSpanX = Math.max(0, targetAux.maxX - targetAux.minX);
+      }
+    } else {
+      const tBounds = measureStoreXBounds(targetStore, getFilteredTargetSlots());
+      if (Number.isFinite(tBounds.minX) && Number.isFinite(tBounds.maxX)) {
+        minX = tBounds.minX;
+        maxX = tBounds.maxX;
+        targetSpanX = Math.max(0, tBounds.maxX - tBounds.minX);
+      }
+    }
+    for (let i = 0; i < srcItems.length; i += 1) {
+      const si = srcItems[i]!;
+      if (si.pos.x < minX) minX = si.pos.x;
+      if (si.pos.x > maxX) maxX = si.pos.x;
+      if (si.kindCode === KIND_CODE.Sorter) {
+        if (si.endPos.x < minX) minX = si.endPos.x;
+        if (si.endPos.x > maxX) maxX = si.endPos.x;
+      }
+    }
+    if (Number.isFinite(minX) && Number.isFinite(maxX)) {
+      mergedMinX = minX;
+      mergedMaxX = maxX;
+    }
+  }
+  const latCtx = createLatitudeEvaluationContext(
+    maxLatitude,
+    latitudeMode,
+    mergedMinX,
+    mergedMaxX,
+    0,
+  );
 
-  // 3. Source self-diagnostics (reuse rigid-invariant cached diagnostics when invariant to translation)
+  // 3. Source self-diagnostics (reuse rigid-invariant cached diagnostics when invariant to translation;
+  // evaluate on rotated transformed coordinates whenever anisotropic latitude compression interacts with yaw)
   const zShift = Math.fround(transform.anchor.z - transform.origin.z);
-  const selfCenterY =
-    latCtx.active && latCtx.mode === DiagnosticLatitudeMode.Dynamic && transform.yaw === 0
-      ? -(transform.anchor.y - transform.origin.y)
-      : 0;
-  const selfDiags = runSingleViewDiagnostics(sourceBinding, maxLatitude, latitudeMode, selfCenterY);
+  const selfDiags =
+    latCtx.active && transform.yaw !== 0
+      ? runRotatedDynamicSelfDiagnostics(sourceBinding, transform, maxLatitude, latitudeMode)
+      : runSingleViewDiagnostics(
+          sourceBinding,
+          maxLatitude,
+          latitudeMode,
+          latCtx.active && latCtx.mode === DiagnosticLatitudeMode.Dynamic
+            ? -(transform.anchor.y - transform.origin.y)
+            : 0,
+        );
   for (let i = 0; i < selfDiags.length; i += 1) {
     const d = selfDiags[i]!;
-    // OUT_OF_HEIGHT and NEED_GROUND depend on world Z / target stack support, re-checked below if z shifted or target supports
+    // OUT_OF_HEIGHT, NEED_GROUND, NEED_DEPOT, and STACK_LIMIT depend on world Z / target stack support,
+    // so they are evaluated once in the unified per-item pass below without duplicate emissions.
     if (
       d.code === DiagnosticCode.OUT_OF_HEIGHT ||
       d.code === DiagnosticCode.NEED_GROUND ||
       d.code === DiagnosticCode.NEED_DEPOT ||
+      d.code === DiagnosticCode.STACK_LIMIT ||
       d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS ||
       d.code === DiagnosticCode.OUT_OF_LONGITUDE_BOUNDS ||
       d.code === DiagnosticCode.EXCEEDED_MAXIMUM ||
@@ -1602,9 +1836,29 @@ export function diagnoseMerge(
   let srcItemBySlot: Map<number, DeltaItem> | null = null;
   const rootSupportCache = new Map<number, ReturnType<typeof findMergeStackSupport>>();
 
-  // 3. Per-item height, stack/ground, cross-collision, port & slot checks against target
+  const outOfLatSrcRefs: DiagnosticRef[] = [];
+  const outOfLonSrcRefs: DiagnosticRef[] = [];
+
+  // 3. Per-item height, latitude/longitude bounds, stack/ground, cross-collision, port & slot checks against target
   for (let i = 0; i < srcItems.length; i += 1) {
     const item = srcItems[i]!;
+
+    if (latCtx.active) {
+      const outY =
+        latCtx.isOutOfBoundsY(item.pos.y) ||
+        (item.kindCode === KIND_CODE.Sorter && latCtx.isOutOfBoundsY(item.endPos.y));
+      if (outY) {
+        outOfLatSrcRefs.push(buildingRef(item.srcId));
+      }
+      if (latCtx.isLongitudeOverflow) {
+        const outX =
+          latCtx.isOutOfBoundsX(item.pos.x) ||
+          (item.kindCode === KIND_CODE.Sorter && latCtx.isOutOfBoundsX(item.endPos.x));
+        if (outX) {
+          outOfLonSrcRefs.push(buildingRef(item.srcId));
+        }
+      }
+    }
 
     // Height check with transformed Z
     if (item.pos.z < MIN_BUILD_HEIGHT || item.pos.z > MAX_BUILD_HEIGHT) {
@@ -1667,14 +1921,24 @@ export function diagnoseMerge(
         }
         if (support === null) {
           pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.srcId)], []);
-        } else if (maxStack > 0 && support.combinedDepth + srcDepth > maxStack) {
-          pushMergeDiag(
-            out,
-            DiagnosticCode.STACK_LIMIT,
-            [buildingRef(item.srcId)],
-            [buildingRef(targetStore.buildingId[support.targetSlot] ?? 0)],
-          );
+          if (maxStack > 0 && srcDepth > maxStack) {
+            pushMergeDiag(out, DiagnosticCode.STACK_LIMIT, [buildingRef(item.srcId)], []);
+          }
+        } else {
+          if (!support.baseGrounded) {
+            pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.srcId)], []);
+          }
+          if (maxStack > 0 && support.combinedDepth + srcDepth > maxStack) {
+            pushMergeDiag(
+              out,
+              DiagnosticCode.STACK_LIMIT,
+              [buildingRef(item.srcId)],
+              [buildingRef(targetStore.buildingId[support.targetSlot] ?? 0)],
+            );
+          }
         }
+      } else if (maxStack > 0 && srcDepth > maxStack) {
+        pushMergeDiag(out, DiagnosticCode.STACK_LIMIT, [buildingRef(item.srcId)], []);
       }
     } else if (!isGroundOptionalKind(item.kindCode) && item.pos.z > GROUND_HEIGHT_EPS) {
       pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.srcId)], []);
@@ -1694,7 +1958,12 @@ export function diagnoseMerge(
       const sy = bm.y + BELT_COLLIDER_OFFSET_Y;
       targetBvh.queryAabb(
         latCtx.active
-          ? expandAabbXForScale(item.aabb, itemScaleX, MAX_FACILITY_HALF_X_M)
+          ? expandAabbXForScale(
+              item.aabb,
+              bm.x,
+              computeQueryScaleX(item.aabb, itemScaleX, MAX_FACILITY_REACH_X_M, latCtx),
+              MAX_FACILITY_REACH_X_M,
+            )
           : item.aabb,
         BVH_MASK_FACILITY,
         queryScratch,
@@ -1822,7 +2091,14 @@ export function diagnoseMerge(
     if (item.kindCode === KIND_CODE.Sorter) {
       // Cross sorter-vs-sorter collisions
       targetBvh.queryAabb(
-        latCtx.active ? expandAabbXForScale(item.aabb, itemScaleX, MAX_SORTER_HALF_X_M) : item.aabb,
+        latCtx.active
+          ? expandAabbXForScale(
+              item.aabb,
+              (item.aabb.minX + item.aabb.maxX) * 0.5,
+              computeQueryScaleX(item.aabb, itemScaleX, MAX_SORTER_REACH_X_M, latCtx),
+              MAX_SORTER_REACH_X_M,
+            )
+          : item.aabb,
         BVH_MASK_SORTER,
         queryScratch,
       );
@@ -1850,9 +2126,9 @@ export function diagnoseMerge(
                 pairScaleX,
               );
         const tObbs =
-          pairScaleX === 1
+          pairScaleX === 1 && targetIncludes === undefined
             ? targetBvh.getObbs(tId, tSlot)
-            : buildBuildingObbsForSlot(targetStore, tSlot, pairScaleX);
+            : buildBuildingObbsForSlot(targetStore, tSlot, pairScaleX, targetIncludes);
         let hit = false;
         for (let oi = 0; oi < srcObbs.length && !hit; oi += 1) {
           for (let oj = 0; oj < tObbs.length; oj += 1) {
@@ -1902,9 +2178,11 @@ export function diagnoseMerge(
           if (targetIncludes !== undefined && !targetIncludes(tSlot)) continue;
           const slotPool = getSlotPoolForKind(targetStore, targetStore.kind[tSlot] ?? 0);
           if (slotPool === null) continue;
+          const targetLabBottom = targetStore.stackBottomSlot[tSlot] ?? -1;
           if (
             (targetStore.kind[tSlot] ?? 0) === KIND_CODE.Lab &&
-            (targetStore.stackBottomSlot[tSlot] ?? -1) >= 0
+            targetLabBottom >= 0 &&
+            (targetIncludes === undefined || targetIncludes(targetLabBottom))
           ) {
             continue;
           }
@@ -1992,7 +2270,14 @@ export function diagnoseMerge(
 
     // Source Facility vs Target Facilities & Belts
     targetBvh.queryAabb(
-      latCtx.active ? expandAabbXForScale(item.aabb, itemScaleX, MAX_FACILITY_HALF_X_M) : item.aabb,
+      latCtx.active
+        ? expandAabbXForScale(
+            item.aabb,
+            item.pos.x * GRID_METRES,
+            computeQueryScaleX(item.aabb, itemScaleX, MAX_FACILITY_REACH_X_M, latCtx),
+            MAX_FACILITY_REACH_X_M,
+          )
+        : item.aabb,
       BVH_MASK_FACILITY | BVH_MASK_BELT,
       queryScratch,
     );
@@ -2123,12 +2408,6 @@ export function diagnoseMerge(
         continue;
       }
 
-      // Check source facility slots against target sorters (`SLOT_OCCUPIED`)
-      const srcSlotPool = getSlotPoolForKind(sourceStore, item.kindCode);
-      if (srcSlotPool !== null && item.kindCode !== KIND_CODE.Lab) {
-        // Handled per-source sorter above when pasting sorters; target sorters could also conflict when pasting a facility over an existing free sorter
-      }
-
       const tObbs = targetBvh.getObbs(tId, tSlot);
       const pairScaleX = latCtx.active
         ? Math.min(itemScaleX, getSlotScaleX(targetStore, tSlot, latCtx))
@@ -2148,6 +2427,129 @@ export function diagnoseMerge(
       }
       if (hit) {
         pushMergeDiag(out, DiagnosticCode.COLLIDE, [buildingRef(item.srcId)], [buildingRef(tId)]);
+      }
+    }
+
+    // Check source facility slots against unconnected target sorters (`SLOT_OCCUPIED`)
+    const srcSlotPool = getSlotPoolForKind(sourceStore, item.kindCode);
+    const srcLabBottom = sourceStore.stackBottomSlot[item.srcSlot] ?? -1;
+    const isUpperLabLayer =
+      item.kindCode === KIND_CODE.Lab &&
+      ((srcLabBottom >= 0 && (srcIncludes === undefined || srcIncludes(srcLabBottom))) ||
+        support !== null);
+    if (srcSlotPool !== null && !isUpperLabLayer && targetStore.sorterPool.count > 0) {
+      const sFIdx = sourceStore.sparseIndex[item.srcSlot] ?? -1;
+      if (sFIdx >= 0) {
+        const slotAabb: Aabb3 = {
+          minX: item.aabb.minX - 0.5,
+          minY: item.aabb.minY - 0.5,
+          minZ: item.aabb.minZ - 0.5,
+          maxX: item.aabb.maxX + 0.5,
+          maxY: item.aabb.maxY + 0.5,
+          maxZ: item.aabb.maxZ + 0.5,
+        };
+        targetBvh.queryAabb(slotAabb, BVH_MASK_SORTER, queryScratch);
+        if (queryScratch.length > 0) {
+          const sSlots = getSlotPosesWorld(item.itemId, item.pos, item.yaw);
+          const tsp = targetStore.sorterPool;
+          for (let q = 0; q < queryScratch.length; q += 1) {
+            const tSlot = queryScratch[q]!;
+            if (targetIncludes !== undefined && !targetIncludes(tSlot)) continue;
+            const tsIdx = targetStore.sparseIndex[tSlot] ?? -1;
+            if (tsIdx < 0) continue;
+            const tInSlot = tsp.inTargetSlot[tsIdx] ?? -1;
+            const tOutSlot = tsp.outTargetSlot[tsIdx] ?? -1;
+            const tInIsVisibleSlot =
+              (tsp.inTargetKind[tsIdx] ?? 0) === SORTER_TARGET_KIND.Slot &&
+              tInSlot >= 0 &&
+              (targetIncludes === undefined || targetIncludes(tInSlot));
+            const tOutIsVisibleSlot =
+              (tsp.outTargetKind[tsIdx] ?? 0) === SORTER_TARGET_KIND.Slot &&
+              tOutSlot >= 0 &&
+              (targetIncludes === undefined || targetIncludes(tOutSlot));
+            const tStartPos: Vector3 = {
+              x: targetStore.posX[tSlot] ?? 0,
+              y: targetStore.posY[tSlot] ?? 0,
+              z: targetStore.posZ[tSlot] ?? 0,
+            };
+            const tEndPos: Vector3 = {
+              x: targetStore.endPosX[tSlot] ?? 0,
+              y: targetStore.endPosY[tSlot] ?? 0,
+              z: targetStore.endPosZ[tSlot] ?? 0,
+            };
+            const endsToCheck: { readonly pos: Vector3; readonly other: Vector3 }[] = [];
+            if (!tInIsVisibleSlot) endsToCheck.push({ pos: tStartPos, other: tEndPos });
+            if (!tOutIsVisibleSlot) endsToCheck.push({ pos: tEndPos, other: tStartPos });
+            if (endsToCheck.length === 0) continue;
+
+            const tId = targetStore.buildingId[tSlot] ?? 0;
+            for (let ei = 0; ei < endsToCheck.length; ei += 1) {
+              const endEntry = endsToCheck[ei]!;
+              const dirX = endEntry.other.x - endEntry.pos.x;
+              const dirY = endEntry.other.y - endEntry.pos.y;
+              const dirLen = Math.hypot(dirX, dirY);
+
+              let matchedPose: (typeof sSlots)[number] | undefined;
+              let bestDot = Number.NEGATIVE_INFINITY;
+              let allMatchingOccupied = true;
+              let anyMatched = false;
+              let fallbackOccupiedPose: (typeof sSlots)[number] | undefined;
+
+              for (let si = 0; si < sSlots.length; si += 1) {
+                const sPose = sSlots[si]!;
+                if (vec3LengthSq(vec3Sub(endEntry.pos, sPose.gridPos)) <= SORTER_SLOT_COINCIDE_SQ) {
+                  anyMatched = true;
+                  const off = sFIdx * 12 + sPose.index;
+                  const sSorter = srcSlotPool.slotSorterSlots[off] ?? -1;
+                  const slotOccupied =
+                    (srcSlotPool.slotDirs[off] ?? 0) !== SLOT_DIR.None &&
+                    sSorter >= 0 &&
+                    (srcIncludes === undefined || srcIncludes(sSorter));
+                  if (!slotOccupied) allMatchingOccupied = false;
+                  else fallbackOccupiedPose ??= sPose;
+
+                  if (dirLen > 1e-4) {
+                    const dot =
+                      (sPose.outwardNormal.x * dirX + sPose.outwardNormal.y * dirY) / dirLen;
+                    if (
+                      dot > bestDot + 1e-4 ||
+                      (Math.abs(dot - bestDot) <= 1e-4 && !slotOccupied)
+                    ) {
+                      bestDot = dot;
+                      matchedPose = sPose;
+                    }
+                  }
+                }
+              }
+
+              if (!anyMatched) continue;
+
+              if (matchedPose) {
+                const off = sFIdx * 12 + matchedPose.index;
+                const sSorter = srcSlotPool.slotSorterSlots[off] ?? -1;
+                const occupied =
+                  (srcSlotPool.slotDirs[off] ?? 0) !== SLOT_DIR.None &&
+                  sSorter >= 0 &&
+                  (srcIncludes === undefined || srcIncludes(sSorter));
+                if (occupied) {
+                  pushMergeDiag(
+                    out,
+                    DiagnosticCode.SLOT_OCCUPIED,
+                    [slotRef(item.srcId, matchedPose.index)],
+                    [buildingRef(tId)],
+                  );
+                }
+              } else if (allMatchingOccupied && fallbackOccupiedPose) {
+                pushMergeDiag(
+                  out,
+                  DiagnosticCode.SLOT_OCCUPIED,
+                  [slotRef(item.srcId, fallbackOccupiedPose.index)],
+                  [buildingRef(tId)],
+                );
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -2174,11 +2576,6 @@ export function diagnoseMerge(
   }
   const srcEjectors = srcSpacingBuckets[EJECTOR_SPACING_GROUP_INDEX]!;
   const tgtEjectors: SpacingEntry[] = [];
-  let cachedFilteredTargetSlots: number[] | null = null;
-  const getFilteredTargetSlots = (): number[] => {
-    cachedFilteredTargetSlots ??= targetBinding.collectSlots();
-    return cachedFilteredTargetSlots;
-  };
   const tgtSpacingBuckets: SpacingEntry[][] = SPACING_RULE_GROUPS.map(() => []);
 
   if (targetAux !== null) {
@@ -2423,6 +2820,7 @@ export function diagnoseMerge(
   // 5. Unified BELT_OVERLAP (BVH-localized target candidates + transformed source, skipping target-target)
   let hasSourceBelt = false;
   const candidateTargetSlots = new Set<number>();
+  const expandedTargetSlots = new Set<number>();
   for (let i = 0; i < srcItems.length; i += 1) {
     const item = srcItems[i]!;
     if (item.kindCode !== KIND_CODE.ConveyorBelt) continue;
@@ -2444,7 +2842,8 @@ export function diagnoseMerge(
     for (let q = 0; q < queryScratch.length; q += 1) {
       const tSlot = queryScratch[q]!;
       if (targetIncludes !== undefined && !targetIncludes(tSlot)) continue;
-      if (!candidateTargetSlots.has(tSlot)) {
+      if (!expandedTargetSlots.has(tSlot)) {
+        expandedTargetSlots.add(tSlot);
         candidateTargetSlots.add(tSlot);
         const outSlot = targetStore.beltOutSlot[tSlot] ?? -1;
         if (outSlot >= 0 && (targetIncludes === undefined || targetIncludes(outSlot))) {
@@ -2453,6 +2852,17 @@ export function diagnoseMerge(
         const mainIn = resolveMainInputSlot(targetStore, tSlot, targetIncludes);
         if (mainIn >= 0) {
           candidateTargetSlots.add(mainIn);
+        }
+        const bIdx = targetStore.sparseIndex[tSlot] ?? -1;
+        if (bIdx >= 0) {
+          const inPortHost = targetStore.beltPool.inPortBuildingSlot[bIdx] ?? -1;
+          if (inPortHost >= 0 && (targetIncludes === undefined || targetIncludes(inPortHost))) {
+            candidateTargetSlots.add(inPortHost);
+          }
+          const outPortHost = targetStore.beltPool.outPortBuildingSlot[bIdx] ?? -1;
+          if (outPortHost >= 0 && (targetIncludes === undefined || targetIncludes(outPortHost))) {
+            candidateTargetSlots.add(outPortHost);
+          }
         }
       }
     }
@@ -2477,6 +2887,48 @@ export function diagnoseMerge(
       if (pair.b.side === "source") sRefs.push(buildingRef(pair.b.id));
       else tRefs.push(buildingRef(pair.b.id));
       pushMergeDiag(out, DiagnosticCode.BELT_OVERLAP, sRefs, tRefs);
+    }
+  }
+
+  // 6. Aggregated OUT_OF_LATITUDE_BOUNDS & OUT_OF_LONGITUDE_BOUNDS
+  if (outOfLatSrcRefs.length > 0) {
+    pushMergeDiag(out, DiagnosticCode.OUT_OF_LATITUDE_BOUNDS, outOfLatSrcRefs, []);
+  }
+  if (latCtx.active && latCtx.isLongitudeOverflow) {
+    const srcTriggeredOverflow = targetSpanX <= latCtx.zone.longitudeGrids + 1e-4;
+    if (outOfLonSrcRefs.length > 0 || srcTriggeredOverflow) {
+      const outOfLonTgtRefs: DiagnosticRef[] = [];
+      if (targetAux !== null) {
+        for (let tSlot = 0; tSlot < targetStore.count; tSlot += 1) {
+          const outX =
+            latCtx.isOutOfBoundsX(targetStore.posX[tSlot] ?? 0) ||
+            ((targetStore.kind[tSlot] ?? 0) === KIND_CODE.Sorter &&
+              latCtx.isOutOfBoundsX(targetStore.endPosX[tSlot] ?? 0));
+          if (outX) {
+            outOfLonTgtRefs.push(buildingRef(targetStore.buildingId[tSlot] ?? 0));
+          }
+        }
+      } else {
+        const targetSlots = getFilteredTargetSlots();
+        for (let ti = 0; ti < targetSlots.length; ti += 1) {
+          const tSlot = targetSlots[ti]!;
+          const outX =
+            latCtx.isOutOfBoundsX(targetStore.posX[tSlot] ?? 0) ||
+            ((targetStore.kind[tSlot] ?? 0) === KIND_CODE.Sorter &&
+              latCtx.isOutOfBoundsX(targetStore.endPosX[tSlot] ?? 0));
+          if (outX) {
+            outOfLonTgtRefs.push(buildingRef(targetStore.buildingId[tSlot] ?? 0));
+          }
+        }
+      }
+      if (outOfLonSrcRefs.length > 0 || outOfLonTgtRefs.length > 0) {
+        pushMergeDiag(
+          out,
+          DiagnosticCode.OUT_OF_LONGITUDE_BOUNDS,
+          outOfLonSrcRefs,
+          outOfLonTgtRefs,
+        );
+      }
     }
   }
 

@@ -350,7 +350,7 @@ function buildBuildingSpec(
 }
 
 export const ITEMS: Readonly<Record<ItemId, ItemSpec>> = (() => {
-  const out: Record<number, ItemSpec> = {};
+  const out: Record<number, ItemSpec> = Object.create(null) as Record<number, ItemSpec>;
   for (const item of getItems()) {
     out[item.id] = item;
   }
@@ -358,7 +358,7 @@ export const ITEMS: Readonly<Record<ItemId, ItemSpec>> = (() => {
 })();
 
 export const RECIPES: Readonly<Record<RecipeId, RecipeSpec>> = (() => {
-  const out: Record<number, RecipeSpec> = {};
+  const out: Record<number, RecipeSpec> = Object.create(null) as Record<number, RecipeSpec>;
   for (const recipe of getRecipes()) {
     out[recipe.id] = recipe;
   }
@@ -372,7 +372,7 @@ export const EXTRA_PRODUCT_RECIPE_IDS: readonly RecipeId[] = Object.freeze(
 );
 
 export const SIGNAL_ICONS: Readonly<Record<SignalIconId, SignalIconSpec>> = (() => {
-  const out: Record<number, SignalIconSpec> = {};
+  const out: Record<number, SignalIconSpec> = Object.create(null) as Record<number, SignalIconSpec>;
   for (const icon of getSignalIcons()) {
     out[icon.id] = icon;
   }
@@ -380,7 +380,7 @@ export const SIGNAL_ICONS: Readonly<Record<SignalIconId, SignalIconSpec>> = (() 
 })();
 
 export const MONITOR_TONES: Readonly<Record<ToneId, ToneSpec>> = (() => {
-  const out: Record<number, ToneSpec> = {};
+  const out: Record<number, ToneSpec> = Object.create(null) as Record<number, ToneSpec>;
   for (const tone of getTones()) {
     out[tone.id] = tone;
   }
@@ -390,7 +390,10 @@ export const MONITOR_TONES: Readonly<Record<ToneId, ToneSpec>> = (() => {
 export const SPLITTER_MODEL_PORTS: Readonly<Record<SplitterModelIndex, SplitterModelSpec>> =
   (() => {
     const splitter = getPrefab(ItemId.Splitter);
-    const out: Record<number, SplitterModelSpec> = {};
+    const out: Record<number, SplitterModelSpec> = Object.create(null) as Record<
+      number,
+      SplitterModelSpec
+    >;
     for (let i = 0; i < splitter.alternateModels.length; i += 1) {
       const alt = splitter.alternateModels[i];
       if (alt !== undefined) {
@@ -410,7 +413,7 @@ export const SPLITTER_MODEL_PORTS: Readonly<Record<SplitterModelIndex, SplitterM
   })();
 
 export const BUILDING_SPECS: Readonly<Record<BuildingItemId, BuildingSpec>> = (() => {
-  const out: Record<number, BuildingSpec> = {};
+  const out: Record<number, BuildingSpec> = Object.create(null) as Record<number, BuildingSpec>;
   for (const [idStr, kind] of Object.entries(BUILDING_ITEM_ID_TO_KIND)) {
     const itemId = Number(idStr) as BuildingItemId;
     const prefab = getPrefab(itemId);

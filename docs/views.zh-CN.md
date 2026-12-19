@@ -19,6 +19,7 @@ const beltSubset = filterFactory(subset, (id) => subset.buildings.get(id)?.kind 
 ```
 
 - **自动边界屏蔽**：跨越视图边界的连线与堆叠会在句柄读取、懒解析器、规则诊断（`diagnoseFactory` / `diagnoseMerge`）、二进制快照（`encodeFactory`）、蓝图导出（`factoryToBlueprint`）、`cloneFactory` 与 `draft.merge` 中一致屏蔽为 `undefined` 或省略。
+- **四向分流器优先口预设降级**：当 `Splitter` 的优先输入/输出口所连传送带位于 `FactoryView` 边界之外时，`cloneFactory`、`draft.merge`、`encodeFactory` 与 `factoryToBlueprint` 会自动将该优先口降级保留为内部优先/过滤预设，避免裁剪视图后丢失优先配置。
 - **零底层拷贝**：视图直接引用原工厂存储并实时感知其提交更新，不复制任何 TypedArray 列。
 
 ## 2. 稀疏克隆（`cloneFactory`）
@@ -33,3 +34,4 @@ const independentCopy = cloneFactory(subset);
 - 复杂度 `O(k)` 仅与视图内建筑数 `k` 成正比，与原厂总规模无关。
 - 完整保留原 `buildingId`、配置、内部连线与内部堆叠，自动剔除跨边界链接。
 - 常用于选区剪贴板、局部子蓝图导出，以及粘贴前先过滤掉复用接缝传送带再送入 `diagnoseMerge` / `draft.merge`（详见 [事务编辑](./editing.zh-CN.md)）。
+- 在底层工厂存在活跃 `editFactory` 事务期间调用 `cloneFactory` 会抛出 `FactoryError("EDIT_ACTIVE")`。

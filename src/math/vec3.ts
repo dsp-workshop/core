@@ -491,7 +491,8 @@ export function vec3DistanceSq(a: Vector3, b: Vector3): number {
 /** Normalizes `v` in `float32`, returning the zero vector if magnitude is `<= 1e-5`. */
 export function vec3Normalize(v: Vector3): Vector3 {
   const mag = vec3Length(v);
-  if (mag <= 1e-5) {
+  // Match Unity Vector3.Normalize: non-positive and NaN magnitudes collapse to zero.
+  if (!(mag > 1e-5)) {
     return { x: 0, y: 0, z: 0 };
   }
   return {

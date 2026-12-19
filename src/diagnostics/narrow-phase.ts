@@ -306,6 +306,7 @@ export function buildBuildingObbsForSlot(
   store: FactoryStore,
   slot: number,
   scaleX = 1,
+  includesSlot?: (slot: number) => boolean,
 ): readonly ObbBox[] {
   const kindCode = store.kind[slot] ?? 0;
   let inIsSlot = true;
@@ -316,8 +317,16 @@ export function buildBuildingObbsForSlot(
     const sIdx = store.sparseIndex[slot] ?? -1;
     if (sIdx >= 0) {
       const sp = store.sorterPool;
-      inIsSlot = (sp.inTargetKind[sIdx] ?? 0) === 2;
-      outIsSlot = (sp.outTargetKind[sIdx] ?? 0) === 2;
+      const inSlot = sp.inTargetSlot[sIdx] ?? -1;
+      const outSlot = sp.outTargetSlot[sIdx] ?? -1;
+      inIsSlot =
+        (sp.inTargetKind[sIdx] ?? 0) === 2 &&
+        inSlot >= 0 &&
+        (includesSlot === undefined || includesSlot(inSlot));
+      outIsSlot =
+        (sp.outTargetKind[sIdx] ?? 0) === 2 &&
+        outSlot >= 0 &&
+        (includesSlot === undefined || includesSlot(outSlot));
       inRot = {
         x: sp.inRotX[sIdx] ?? 0,
         y: sp.inRotY[sIdx] ?? 0,

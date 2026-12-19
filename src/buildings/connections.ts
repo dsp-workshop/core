@@ -10,6 +10,9 @@
  * - Capacity invariants: a conveyor belt supports at most 1 outgoing link, 3 merging incoming
  *   belts (`BELT_INPUT_CAPACITY`), and 8 sorter endpoints (`BELT_SORTER_CAPACITY`), and cannot
  *   mix port links with conflicting belt links on the same end.
+ * - Native DSP allows any building port to attach a belt in either direction (input or output),
+ *   so `connectBeltToPort`, `connectPortToBelt`, and `reverseBeltChain` intentionally do not
+ *   enforce fixed-direction ports.
  * - Multi-level Lab rule: only the bottom layer of a Lab stack (`stackBottomSlot < 0`) may
  *   connect sorters to its slots; upper layers inherit items vertically from below.
  * - Idempotency & transactionality: connecting an already-identical edge is a no-op, whereas
@@ -1035,10 +1038,9 @@ export function reverseBeltChain(session: EditSession, startBeltId: number): voi
       : null;
 
   const rawTailOutSlot = !isLoop ? (store.beltOutSlot[tailSlot] ?? -1) : -1;
-  const extDownstreamId =
-    rawTailOutSlot >= 0 && !visited.has(rawTailOutSlot)
-      ? (store.buildingId[rawTailOutSlot] ?? 0)
-      : 0;
+  // Disconnect any non-loop tail outgoing edge, including lasso or symmetric-Y back-edges into
+  // `visited` nodes that were not traversed as part of the reversed main chain.
+  const extDownstreamId = rawTailOutSlot >= 0 ? (store.buildingId[rawTailOutSlot] ?? 0) : 0;
 
   // 2. Targeted disconnects ONLY on this chain's internal links, endpoint ports, and external tail merge.
   for (let i = 0; i < n - 1; i += 1) {
@@ -1074,19 +1076,19 @@ export function reverseBeltChain(session: EditSession, startBeltId: number): voi
     connectBeltToBelt(session, headId, tailId);
   }
 
-  // 4. Reconnect flipped endpoint facility ports when allowed by native port rules.
+  // 4. Reconnect flipped endpoint facility ports (native DSP allows any port to flip direction).
   if (oldTailPort && oldTailPort.hostId > 0 && oldTailPort.portIndex >= 0) {
     try {
       connectPortToBelt(session, oldTailPort.hostId, oldTailPort.portIndex, tailId);
     } catch {
-      // Fixed input-only port or side-branch junction conflict: leave cleanly disconnected.
+      // Side-branch junction conflict (belt already has an incoming merge): leave cleanly disconnected.
     }
   }
   if (oldHeadPort && oldHeadPort.hostId > 0 && oldHeadPort.portIndex >= 0) {
     try {
       connectBeltToPort(session, headId, oldHeadPort.hostId, oldHeadPort.portIndex);
     } catch {
-      // Fixed output-only port: leave cleanly disconnected.
+      // Conflicting outgoing/port link on the endpoint belt: leave cleanly disconnected.
     }
   }
 

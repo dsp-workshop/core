@@ -33,13 +33,13 @@ export interface BlueprintExportOptions {
 /**
  * Projects a {@link Factory} or filtered {@link FactoryView} into a native DSP {@link Blueprint} structure.
  *
- * Automatically shifts negative or out-of-bounds areas and validates shifted connection and stack geometry.
+ * Always rebases non-empty layouts by `floor(minX)` / `floor(minY)` so minimum coordinates land in `[0, 1)` (including all-positive layouts), and validates shifted connection and stack geometry.
  * Connections or stacks pointing outside a filtered {@link FactoryView} are omitted cleanly.
  *
  * @param factory - Source factory or filtered ROI view to project.
  * @param options - Optional blueprint header metadata overrides.
  * @returns Validated {@link Blueprint} object.
- * @throws {@link FactoryError} (`INVALID_BLUEPRINT`) if visible state cannot be represented cleanly in a blueprint.
+ * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT` | `INVALID_BLUEPRINT`) if an edit is active, `options` are invalid, X/Y span exceeds `32767` (`INT16_MAX`), or visible state cannot be represented cleanly in a blueprint.
  */
 export declare function factoryToBlueprint(
   factory: FactoryView,
@@ -49,8 +49,8 @@ export declare function factoryToBlueprint(
 /**
  * Projects a decoded native DSP {@link Blueprint} into a new {@link Factory}.
  *
- * Strictly rejects any unsupported or unknown building item ID (such as logistics stations,
- * generators, miners, turrets, signal towers, or battlefield analysis bases) with {@link FactoryError}.
+ * Strictly rejects any unsupported or unknown building item ID (such as non-ground items or
+ * modded/future buildings outside the 48 supported ground kinds) with {@link FactoryError}.
  *
  * @param blueprint - Decoded native blueprint structure.
  * @returns New {@link Factory} populated with all projected buildings, connections, stacks, and settings.

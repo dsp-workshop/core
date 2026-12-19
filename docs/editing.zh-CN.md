@@ -39,17 +39,17 @@ const smelterId = editFactory(factory, (draft) => {
 ```
 
 - **原地反转货物流向（`draft.buildings.reverse`）**：在不改变 `buildingId` 与世界坐标的前提下翻转流向：
-  - `draft.buildings.reverse(belt)`：原地反转所属整条主带（保留标记、挂接分拣器与偏移、空间附属建筑、闭环及中段支路 T 型合流），重算水平 `yaw` 与取反倾角 `tilt`，按原版端口规则翻转两端设施接口，并在反转支路时自动断开外部合流。
+  - `draft.buildings.reverse(belt)`：原地反转所属整条主带（保留标记、挂接分拣器与偏移、空间附属建筑、闭环及中段支路 T 型合流），重算水平 `yaw` 与取反倾角 `tilt`，翻转两端设施端口方向（对齐原版双向端口规则，仅遇汇流冲突时断开），并在反转支路时自动断开外部合流。
   - `draft.buildings.reverse(sorter)`：原地对调分拣器 `input <-> output`（两端四元数绕局部 up 轴旋 `180°`，保持俯仰、`±90°` 滚转与偏斜不变量），同时保留等级、物品过滤与对调后的传送带/槽位连接及偏移。
 - **LIFO 原子回滚**：回调内一旦抛出异常，之前的新增、拆除、连线、反转、堆叠、属性修改与 ID 分配器都会按逆序完整撤销，事务内产生的句柄也会标记为已回滚失效。
 - **`BuildingDraftCollection extends BuildingCollection`**：任何接收只读 `BuildingCollection` 的辅助函数都可以直接接收 `factory.buildings`、`view.buildings` 和事务内的 `draft.buildings`。
 - **生命周期守卫**：
-  - 在 `editFactory` 打开期间对同一工厂重入调用 `editFactory`、`encodeFactory`、`diagnoseFactory` 或 `history.undo()`/`redo()` 会抛出 `FactoryError("EDIT_ACTIVE")`。
+  - 在 `editFactory` 打开期间对同一工厂调用 `editFactory`、`diagnoseFactory`、`diagnoseMerge`、`encodeFactory`、`cloneFactory`、`factoryToBlueprint` 或 `history.undo()`/`redo()` 会抛出 `FactoryError("EDIT_ACTIVE")`。
   - 事务结束或回滚后再操作 `FactoryDraft`、`BuildingDraftCollection` 或 `*Draft` 句柄会抛出 `FactoryError("DRAFT_CLOSED")`。
 
 ## 3. 刚体模块合入（`draft.merge`）
 
-`draft.merge(source, options?: FactoryMergeOptions)` 将独立的 `source`（`Factory` 或 `FactoryView`）中的所有建筑、配置、内部连接与堆叠按 `{ origin, anchor, yaw }` 刚体变换合入当前事务，返回 `FactoryMergeResult`（`{ buildings: ReadonlyMap<number, AnyBuildingDraft> }`）：
+`draft.merge(source, options?: FactoryMergeOptions)` 将 `source`（`Factory` 或 `FactoryView`）中的所有建筑、配置、内部连接与堆叠按 `{ origin, anchor, yaw }` 刚体变换合入当前事务，返回 `FactoryMergeResult`（`{ buildings: ReadonlyMap<number, AnyBuildingDraft> }`）。同时正式支持自合并（`draft.merge(factory)` 或同一工厂的 `filterFactory` 局部视图，适用于画布内复制/粘贴）——内部会在写入目标存储前先完整拍取源快照：
 
 ```ts
 editFactory(target, (draft) => {

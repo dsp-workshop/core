@@ -385,7 +385,7 @@ export function setTankOutputEnabled(session: EditSession, id: number, enabled: 
 export function setDepotBannedCount(session: EditSession, id: number, count: number): void {
   session.assertOpen();
   requireSlot(session.store, id);
-  if (typeof count !== "number") {
+  if (typeof count !== "number" || !Number.isInteger(count)) {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "bannedCount must be an integer.");
   }
   session.setDepotBannedCount(id, count);
@@ -400,7 +400,7 @@ export function setDepotCellFilter(
 ): void {
   session.assertOpen();
   requireSlot(session.store, id);
-  if (typeof index !== "number") {
+  if (typeof index !== "number" || !Number.isInteger(index)) {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Cell index must be an integer.");
   }
   if (filterId !== undefined) {
@@ -748,7 +748,9 @@ function checkFiniteRange(value: number, min: number, max: number, name: string)
   if (typeof value !== "number") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, `${name} must be a number.`);
   }
-  if (!Number.isFinite(value) || value < min || value > max) {
+  const minBound = Math.min(min, Math.fround(min));
+  const maxBound = Math.max(max, Math.fround(max));
+  if (!Number.isFinite(value) || value < minBound || value > maxBound) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
       `${name} (${value}) out of range [${min}..${max}].`,
@@ -1548,7 +1550,13 @@ export function setTurretGroup(session: EditSession, id: number, group: number |
   const slot = requireTurretSlot(session, id);
   let encoded = 0;
   if (group !== undefined) {
-    if (typeof group !== "number" || !Number.isInteger(group) || group < 1 || group > 5) {
+    if (typeof group !== "number" || !Number.isInteger(group)) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `Turret group must be an integer, got ${String(group)}.`,
+      );
+    }
+    if (group < 1 || group > 5) {
       throw new FactoryError(
         FactoryErrorCode.OUT_OF_RANGE,
         `Turret group ${String(group)} out of range [1..5].`,
@@ -1671,20 +1679,30 @@ export function setBattleBaseCombatDroneId(
   itemId: number | undefined,
 ): void {
   const slot = requireBattleBaseSlot(session, id);
-  if (!Number.isInteger(index) || index < 0 || index >= BATTLE_BASE_DRONE_SLOT_COUNT) {
+  if (typeof index !== "number" || !Number.isInteger(index)) {
+    throw new FactoryError(
+      FactoryErrorCode.INVALID_ARGUMENT,
+      `Combat drone slot index must be an integer, got ${String(index)}.`,
+    );
+  }
+  if (index < 0 || index >= BATTLE_BASE_DRONE_SLOT_COUNT) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
       `Combat drone slot index ${String(index)} out of range [0..${BATTLE_BASE_DRONE_SLOT_COUNT - 1}].`,
     );
   }
-  const rawId = itemId === undefined ? 0 : itemId;
-  const code =
-    typeof rawId === "number" && Number.isInteger(rawId) ? encodeBattleBaseDroneId(rawId) : -1;
-  if (code < 0) {
-    throw new FactoryError(
-      FactoryErrorCode.INVALID_ARGUMENT,
-      `Invalid GroundCombatDroneItemId: ${String(itemId)}.`,
-    );
+  let code = 0;
+  if (itemId !== undefined) {
+    code =
+      typeof itemId === "number" && Number.isInteger(itemId) && itemId !== 0
+        ? encodeBattleBaseDroneId(itemId)
+        : -1;
+    if (code < 0) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `Invalid GroundCombatDroneItemId: ${String(itemId)}.`,
+      );
+    }
   }
   const dIdx = session.store.sparseIndex[slot] ?? -1;
   const current = session.store.depotPool.combatDroneMask[dIdx] ?? BATTLE_BASE_DEFAULT_DRONE_MASK;

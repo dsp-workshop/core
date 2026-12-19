@@ -5,6 +5,7 @@ import type { Factory, FactoryView } from "./factory.js";
  *
  * @param factory - Source factory or filtered ROI view to encode.
  * @returns Self-contained binary bytes.
+ * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT`) if an edit is active or `factory` is invalid.
  */
 export declare function encodeFactory(factory: FactoryView): Uint8Array;
 

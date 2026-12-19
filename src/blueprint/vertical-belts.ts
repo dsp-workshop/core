@@ -18,6 +18,9 @@ import { type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
 
 const GRID_RADIANS = (2 * Math.PI) / 1000;
 const POSITION_TOLERANCE = Math.fround(0.00002);
+// Generous upper bound for candidate segment discovery covering opposite-taper reversals at max
+// build height (~50 layers -> ~0.08 grid taper each way); exact 2e-5 fitting rejects non-verticals.
+const MAX_VERTICAL_REVERSAL_DELTA = Math.fround(0.16);
 
 function computeVerticalOffset(
   yawDeg: number,
@@ -49,10 +52,19 @@ function isVerticalSegment(
     return dx === 0 && dy === 0;
   }
   const xyLen = Math.fround(Math.sqrt(Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy))));
-  return xyLen <= Math.fround(Math.abs(dz) * Math.fround(0.01));
+  const limit = Math.max(
+    Math.fround(Math.abs(dz) * Math.fround(0.01)),
+    MAX_VERTICAL_REVERSAL_DELTA,
+  );
+  return xyLen <= limit;
 }
 
-function collectVerticalRuns(store: FactoryStore, native: boolean): number[][] {
+interface VerticalRunGraph {
+  readonly ordered: readonly number[][];
+  readonly runBySource: ReadonlyMap<number, number[]>;
+}
+
+function collectVerticalRuns(store: FactoryStore, native: boolean): VerticalRunGraph {
   const next = new Map<number, number>();
   const prevCount = new Map<number, number>();
   const prevSign = new Map<number, number>();
@@ -67,7 +79,7 @@ function collectVerticalRuns(store: FactoryStore, native: boolean): number[][] {
   }
 
   if (next.size === 0) {
-    return [];
+    return { ordered: [], runBySource: new Map() };
   }
 
   const runs: number[][] = [];
@@ -114,7 +126,67 @@ function collectVerticalRuns(store: FactoryStore, native: boolean): number[][] {
   for (const run of runs) {
     visit(run);
   }
-  return ordered;
+  return { ordered, runBySource };
+}
+
+function runMatchesAnchor(
+  store: FactoryStore,
+  run: readonly number[],
+  anchorX: number,
+  anchorY: number,
+  includeSink: boolean,
+): boolean {
+  const source = run[0] ?? -1;
+  const sink = run[run.length - 1] ?? -1;
+  if (source < 0 || sink < 0) return false;
+  const sinkZ = store.posZ[sink] ?? 0;
+  const sourceZ = store.posZ[source] ?? 0;
+  const dzTotal = Math.fround(sinkZ - sourceZ);
+  if (dzTotal === 0) return false;
+
+  const offset = computeVerticalOffset(store.yaw[source] ?? 0, dzTotal);
+  const offLen = Math.fround(
+    Math.sqrt(Math.fround(Math.fround(offset.x * offset.x) + Math.fround(offset.y * offset.y))),
+  );
+  const maxAbsCoord = Math.max(Math.abs(anchorX), Math.abs(anchorY));
+  const baseTolerance = Math.min(POSITION_TOLERANCE, Math.fround(offLen * Math.fround(0.02)));
+  const tolerance = Math.max(baseTolerance, Math.fround(maxAbsCoord * 1e-6));
+
+  const limit = includeSink ? run.length : run.length - 1;
+  for (let i = 0; i < limit; i += 1) {
+    const belt = run[i] ?? -1;
+    const fraction = Math.fround(Math.fround(sinkZ - (store.posZ[belt] ?? 0)) / dzTotal);
+    const expectedX = Math.fround(anchorX + Math.fround(offset.x * fraction));
+    const expectedY = Math.fround(anchorY + Math.fround(offset.y * fraction));
+    const dx = Math.fround((store.posX[belt] ?? 0) - expectedX);
+    const dy = Math.fround((store.posY[belt] ?? 0) - expectedY);
+    const dist = Math.fround(Math.sqrt(Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy))));
+    if (dist > tolerance) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function snapRunToAnchor(
+  store: FactoryStore,
+  run: readonly number[],
+  anchorX: number,
+  anchorY: number,
+): boolean {
+  let changed = false;
+  for (let i = 0; i < run.length; i += 1) {
+    const belt = run[i] ?? -1;
+    if (belt < 0) continue;
+    if (store.posX[belt] !== anchorX || store.posY[belt] !== anchorY) {
+      changed = true;
+    }
+    store.posX[belt] = anchorX;
+    store.posY[belt] = anchorY;
+    store.endPosX[belt] = anchorX;
+    store.endPosY[belt] = anchorY;
+  }
+  return changed;
 }
 
 /**
@@ -122,64 +194,92 @@ function collectVerticalRuns(store: FactoryStore, native: boolean): number[][] {
  * during blueprint import.
  */
 export function normalizeVerticalBeltsOnImport(store: FactoryStore): void {
-  const runs = collectVerticalRuns(store, true);
+  const { ordered: runs, runBySource } = collectVerticalRuns(store, true);
   if (runs.length === 0) return;
 
+  const normalized = new Set<readonly number[]>();
+
+  // Pass 1: Normalize open chains and direction-reversing chains anchored on an unshifted sink.
   for (const run of runs) {
-    const source = run[0] ?? -1;
     const sink = run[run.length - 1] ?? -1;
-    if (source < 0 || sink < 0) continue;
-
-    const sinkZ = store.posZ[sink] ?? 0;
-    const sourceZ = store.posZ[source] ?? 0;
-    const dzTotal = Math.fround(sinkZ - sourceZ);
-    if (dzTotal === 0) continue;
-
-    const offset = computeVerticalOffset(store.yaw[source] ?? 0, dzTotal);
+    if (sink < 0) continue;
     const anchorX = store.posX[sink] ?? 0;
     const anchorY = store.posY[sink] ?? 0;
-    const offLen = Math.fround(
-      Math.sqrt(Math.fround(Math.fround(offset.x * offset.x) + Math.fround(offset.y * offset.y))),
-    );
-    const maxAbsCoord = Math.max(Math.abs(anchorX), Math.abs(anchorY));
-    const baseTolerance = Math.min(POSITION_TOLERANCE, Math.fround(offLen * Math.fround(0.02)));
-    const tolerance = Math.max(baseTolerance, Math.fround(maxAbsCoord * 1e-6));
+    if (runMatchesAnchor(store, run, anchorX, anchorY, true)) {
+      snapRunToAnchor(store, run, anchorX, anchorY);
+      normalized.add(run);
+    }
+  }
 
-    let matches = true;
-    for (let i = 0; i < run.length; i += 1) {
-      const belt = run[i] ?? -1;
-      const fraction = Math.fround(Math.fround(sinkZ - (store.posZ[belt] ?? 0)) / dzTotal);
-      const expectedX = Math.fround(anchorX + Math.fround(offset.x * fraction));
-      const expectedY = Math.fround(anchorY + Math.fround(offset.y * fraction));
-      const dx = Math.fround((store.posX[belt] ?? 0) - expectedX);
-      const dy = Math.fround((store.posY[belt] ?? 0) - expectedY);
-      const dist = Math.fround(Math.sqrt(Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy))));
-      if (dist > tolerance) {
-        matches = false;
+  // Pass 2: Recover pure vertical cycles (where every run's sink is another run's shifted source)
+  // by solving the common anchor from the cycle's first source and verifying every run in the cycle.
+  const checkedCycleRuns = new Set<readonly number[]>();
+  for (const startRun of runs) {
+    if (normalized.has(startRun) || checkedCycleRuns.has(startRun)) continue;
+    const chain: number[][] = [];
+    const indexByRun = new Map<number[], number>();
+    let cur: number[] | undefined = startRun;
+    while (cur !== undefined && !normalized.has(cur) && !indexByRun.has(cur)) {
+      indexByRun.set(cur, chain.length);
+      chain.push(cur);
+      const sink = cur[cur.length - 1] ?? -1;
+      cur = runBySource.get(sink);
+    }
+    if (cur === undefined || normalized.has(cur)) continue;
+    const cycleStart = indexByRun.get(cur);
+    if (cycleStart === undefined) continue;
+
+    const cycleRuns = chain.slice(cycleStart);
+    for (const r of cycleRuns) {
+      checkedCycleRuns.add(r);
+    }
+    const lead = cycleRuns[0]!;
+    const leadSource = lead[0] ?? -1;
+    const leadSink = lead[lead.length - 1] ?? -1;
+    const leadDz = Math.fround((store.posZ[leadSink] ?? 0) - (store.posZ[leadSource] ?? 0));
+    if (leadDz === 0) continue;
+    const leadOffset = computeVerticalOffset(store.yaw[leadSource] ?? 0, leadDz);
+    const candAnchorX = Math.fround((store.posX[leadSource] ?? 0) - leadOffset.x);
+    const candAnchorY = Math.fround((store.posY[leadSource] ?? 0) - leadOffset.y);
+
+    let allMatch = true;
+    for (const r of cycleRuns) {
+      if (!runMatchesAnchor(store, r, candAnchorX, candAnchorY, false)) {
+        allMatch = false;
         break;
       }
     }
+    if (!allMatch) continue;
 
-    if (!matches) continue;
+    for (const r of cycleRuns) {
+      snapRunToAnchor(store, r, candAnchorX, candAnchorY);
+      normalized.add(r);
+    }
+  }
 
-    for (let i = 0; i < run.length; i += 1) {
-      const belt = run[i] ?? -1;
-      store.posX[belt] = anchorX;
-      store.posY[belt] = anchorY;
-      store.endPosX[belt] = anchorX;
-      store.endPosY[belt] = anchorY;
+  // Pass 3: Re-check any remaining upstream runs whose sink was just normalized by a cycle.
+  for (const run of runs) {
+    if (normalized.has(run)) continue;
+    const sink = run[run.length - 1] ?? -1;
+    if (sink < 0) continue;
+    const anchorX = store.posX[sink] ?? 0;
+    const anchorY = store.posY[sink] ?? 0;
+    if (runMatchesAnchor(store, run, anchorX, anchorY, true)) {
+      snapRunToAnchor(store, run, anchorX, anchorY);
+      normalized.add(run);
     }
   }
 }
 
 /**
- * Re-applies DSP's native vertical-belt micro-slope taper to exported {@link BlueprintBuilding} records.
+ * Re-applies DSP's native vertical-belt micro-slope taper to already origin-rebased
+ * {@link BlueprintBuilding} records.
  */
 export function applyVerticalBeltOffsetsOnExport(
   store: FactoryStore,
   records: readonly BlueprintBuilding[],
 ): void {
-  const runs = collectVerticalRuns(store, false);
+  const { ordered: runs } = collectVerticalRuns(store, false);
   if (runs.length === 0) return;
 
   for (const run of runs) {
@@ -199,8 +299,8 @@ export function applyVerticalBeltOffsetsOnExport(
       const rec = records[belt];
       if (rec === undefined) continue;
       const fraction = Math.fround(Math.fround(sinkZ - (store.posZ[belt] ?? 0)) / dzTotal);
-      rec.localOffsetX = Math.fround((store.posX[belt] ?? 0) + Math.fround(offset.x * fraction));
-      rec.localOffsetY = Math.fround((store.posY[belt] ?? 0) + Math.fround(offset.y * fraction));
+      rec.localOffsetX = Math.fround(rec.localOffsetX + Math.fround(offset.x * fraction));
+      rec.localOffsetY = Math.fround(rec.localOffsetY + Math.fround(offset.y * fraction));
     }
   }
 }

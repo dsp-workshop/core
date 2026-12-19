@@ -17,15 +17,14 @@
 - **独立增量历史记录**：`createHistory(factory, options)` 自动以 `O(Δ)` 增量补丁记录每次已提交的 `editFactory` 事务，支持 `undo()`、`redo()`、`clear()`、`dispose()` 以及 `maxSteps` / `maxBytes` 上限控制。
 - **按需缓存的拓扑与空间解析**：句柄自带基于版本号缓存的解析方法（传送带贝塞尔中心线 `resolvePath()`、主输入带 `resolveMainInputBelt()`、带挂附属建筑 `resolveAttachedTrafficMonitors()` / `resolveAttachedSprayCoaters()` / `resolveAttachedTurrets()`、电网互联与供电覆盖 `resolveConnectedPowerNodes()` / `resolvePoweredBuildings()` / `resolvePowerSuppliers()`、采矿/抽水作业范围等）。
 - **纯 TS 原版规则诊断（`26` 项诊断码）**：`diagnoseFactory` 与 `diagnoseMerge` 完整校验原版蓝图粘贴规则——基于原地快速选择 BVH 的 SAT OBB/球体碰撞、版本号缓存的合入辅助索引、原版 `BELT_OVERLAP` 去重桶、地面/堆叠/储物仓支撑、高度与行星目标经纬度安全带容量、带口/槽位冲突、分拣器几何跨度与偏角、物流站/大矿机/弹射器/电力/风电/地热/等离子/护盾/基站间距、弹射器弹道净空与单星数量上限。
-- **自包含 v1 二进制快照 & 无损蓝图投影**：`encodeFactory` / `decodeFactory` 提供带 CRC-32 校验的 `"DSPW"` 二进制快照；`blueprintToFactory` / `factoryToBlueprint` 支持单区域原生蓝图无损互转。
+- **自包含 v1 二进制快照**：`encodeFactory` / `decodeFactory` 可将完整工厂或过滤视图序列化为带 CRC-32 校验的未压缩 `"DSPW"` 二进制快照。
+- **无损原生蓝图投影**：`blueprintToFactory` 与 `factoryToBlueprint` 支持单区域原生蓝图无损互转，完整保留全部 48 类建筑、垂直传送带微坡度拟合、分拣器双端欧拉角姿态、物流塔/配送器/炮塔/基站/信标/监测器参数、堆叠关系与整数格坐标重定位。
 
 ## 安装
 
 ```bash
 pnpm add @dspws/core @dspws/blueprint @dspws/catalog
 ```
-
-> **独立发布说明**：在多仓工作区中，`core/package.json` 使用 `workspace:*` 引用 `@dspws/blueprint` 与 `@dspws/catalog`。发布时请先发布这两个上游包，再由 `pnpm publish` 自动将 `workspace:*` 改写为对应正式版本号。
 
 ## 支持的建筑类型（`48` 类 / `60` 种物品）
 
@@ -41,16 +40,13 @@ pnpm add @dspws/core @dspws/blueprint @dspws/catalog
 
 ## 快速开始
 
+### 建造、编辑、合并与撤销/重做历史
+
 ```ts
-import { BlueprintLayout, decodeBlueprint, encodeBlueprint } from "@dspws/blueprint";
 import {
-  blueprintToFactory,
-  BuildingKind,
   createFactory,
   createHistory,
-  diagnoseFactory,
   editFactory,
-  factoryToBlueprint,
   ItemId,
   RecipeId,
   SignalIconId,
@@ -70,37 +66,118 @@ editFactory(factory, (draft) => {
   smelter.forceAcceleration = true;
 });
 
-const count = factory.buildings.size;
-const cols = factory.buildings.columns;
-const diagnostics = diagnoseFactory(factory, { maxLatitude: 45 });
-for (const b of factory.buildings) {
-  if (b.kind === BuildingKind.ConveyorBelt) {
-    void b.resolvePath().curves;
-  }
-}
-
-const bpText = encodeBlueprint(
-  factoryToBlueprint(factory, {
-    layout: BlueprintLayout.OneIcon,
-    icon0: SignalIconId.Gear,
-    shortDesc: "熔炉阵列",
-  }),
-);
-const restored = blueprintToFactory(decodeBlueprint(bpText));
-editFactory(factory, (draft) => {
-  const { buildings: merged } = draft.merge(restored, { anchor: { x: 20, y: 0, z: 0 }, yaw: 90 });
-  void merged.size;
-});
-history.undo();
-void count, cols, diagnostics;
+console.log(factory.buildings.size); // 3
+history.undo(); // O(delta) 撤销
+history.redo(); // 干净重做
 ```
 
-## 诊断码（`DiagnosticCode`，共 `26` 项）
+### 零拷贝 ROI 视图（`filterFactory`）、克隆与合入
 
-- **碰撞与重叠**：`COLLIDE`、`BELT_OVERLAP`
-- **支撑与边界**：`NEED_GROUND`、`NEED_DEPOT`、`STACK_LIMIT`、`OUT_OF_HEIGHT`、`OUT_OF_LATITUDE_BOUNDS`、`OUT_OF_LONGITUDE_BOUNDS`
-- **带口、槽位与分拣器**：`PORT_OCCUPIED`、`PORT_CONFLICT`、`SLOT_OCCUPIED`、`SORTER_TOO_CLOSE`、`SORTER_TOO_FAR`、`SORTER_TOO_SKEW`、`SORTER_BELT_TOO_FAR`
-- **设施间距与星球上限**：`STATION_TOO_CLOSE`、`ADVANCED_MINER_TOO_CLOSE`、`EJECTOR_TOO_CLOSE`、`EJECTOR_BLOCKED`、`POWER_TOO_CLOSE`、`WIND_TOO_CLOSE`、`GEOTHERMAL_TOO_CLOSE`、`PLASMA_TOO_CLOSE`、`SHIELD_TOO_CLOSE`、`BATTLE_BASE_TOO_CLOSE`、`EXCEEDED_MAXIMUM`
+```ts
+import { cloneFactory, editFactory, filterFactory } from "@dspws/core";
+
+const fullCopy = cloneFactory(factory);
+const roiView = filterFactory(factory, [...factory.buildings].slice(0, 2));
+const partialCopy = cloneFactory(roiView);
+
+editFactory(fullCopy, (draft) => {
+  const { buildings: merged } = draft.merge(partialCopy, {
+    anchor: { x: 20, y: 0, z: 0 },
+    yaw: 90,
+  });
+  void merged.size;
+});
+```
+
+### 懒解析器与摆放诊断
+
+```ts
+import {
+  BuildingKind,
+  diagnoseFactory,
+  diagnoseMerge,
+} from "@dspws/core";
+
+const issues = diagnoseFactory(factory, { maxLatitude: 45 });
+const mergeIssues = diagnoseMerge(factory, fullCopy, {
+  anchor: { x: 20, y: 0, z: 0 },
+  yaw: 90,
+});
+
+for (const b of factory.buildings) {
+  if (b.kind === BuildingKind.ConveyorBelt) {
+    const path = b.resolvePath();
+    void path.curves;
+  } else if (b.kind === BuildingKind.TeslaTower) {
+    const neighbors = b.resolveConnectedPowerNodes();
+    const covered = b.resolvePoweredBuildings();
+    void neighbors, covered;
+  }
+}
+void issues, mergeIssues;
+```
+
+### 通过 `factory.buildings.columns` 零拷贝线性扫描
+
+```ts
+const cols = factory.buildings.columns;
+for (let slot = 0; slot < cols.count; slot += 1) {
+  const id = cols.buildingId[slot];
+  const item = cols.itemId[slot];
+  const x = cols.posX[slot];
+  const y = cols.posY[slot];
+  const z = cols.posZ[slot];
+  // 直接遍历紧凑 TypedArray 列，零只读句柄分配
+  void id, item, x, y, z;
+}
+
+const slotIndex = cols.slotOf(1);
+```
+
+### 二进制快照编解码与原生蓝图投影
+
+```ts
+import { BlueprintLayout, decodeBlueprint, encodeBlueprint } from "@dspws/blueprint";
+import {
+  blueprintToFactory,
+  decodeFactory,
+  encodeFactory,
+  factoryToBlueprint,
+  SignalIconId,
+} from "@dspws/core";
+
+const bytes = encodeFactory(factory);
+const restoredFromBytes = decodeFactory(bytes);
+
+const decodedBp = decodeBlueprint(
+  encodeBlueprint(
+    factoryToBlueprint(restoredFromBytes, {
+      layout: BlueprintLayout.OneIcon,
+      icon0: SignalIconId.Gear,
+      shortDesc: "熔炉阵列",
+    }),
+  ),
+);
+const restoredFromBlueprint = blueprintToFactory(decodedBp);
+void restoredFromBlueprint;
+```
+
+## 诊断码（`DiagnosticCode`）
+
+`diagnoseFactory` 与 `diagnoseMerge` 覆盖 `26` 项原生 DSP 规则，输出结构化 `Diagnostic` / `MergeDiagnostic` 条目：
+
+| 分类 | 诊断码 |
+| --- | --- |
+| **碰撞与重叠** | `COLLIDE`, `BELT_OVERLAP` |
+| **支撑与边界** | `NEED_GROUND`, `NEED_DEPOT`, `STACK_LIMIT`, `OUT_OF_HEIGHT`, `OUT_OF_LATITUDE_BOUNDS`, `OUT_OF_LONGITUDE_BOUNDS` |
+| **带口、槽位与分拣器** | `PORT_OCCUPIED`, `PORT_CONFLICT`, `SLOT_OCCUPIED`, `SORTER_TOO_CLOSE`, `SORTER_TOO_FAR`, `SORTER_TOO_SKEW`, `SORTER_BELT_TOO_FAR` |
+| **设施间距与星球上限** | `STATION_TOO_CLOSE`, `ADVANCED_MINER_TOO_CLOSE`, `EJECTOR_TOO_CLOSE`, `EJECTOR_BLOCKED`, `POWER_TOO_CLOSE`, `WIND_TOO_CLOSE`, `GEOTHERMAL_TOO_CLOSE`, `PLASMA_TOO_CLOSE`, `SHIELD_TOO_CLOSE`, `BATTLE_BASE_TOO_CLOSE`, `EXCEEDED_MAXIMUM` |
+
+## 错误处理（`FactoryErrorCode`）
+
+所有参数校验、领域约束、历史追踪、快照编解码与蓝图投影失败均抛出携带 `code: FactoryErrorCode` 的 `FactoryError`：
+
+`BUILDING_REMOVED` · `INVALID_ARGUMENT` · `INVALID_STATE` · `OUT_OF_RANGE` · `UNSUPPORTED_BUILDING` · `INVALID_BLUEPRINT` · `INVALID_BYTES` · `EDIT_ACTIVE` · `DRAFT_CLOSED`
 
 ## 详细文档与 Agent Skill
 
@@ -123,7 +200,7 @@ pnpm build
 pnpm check
 ```
 
-`pnpm check` 依次执行 TypeScript 类型检查（`src` 在 `"types": []` 下编译）、Biome 检查、双向 API 契约门禁（`check:spec`）与 Vitest 单元测试。
+`pnpm check` 依次执行 TypeScript 类型检查（`src` 在 `"types": []` 下编译，并检查 `tests`）、Biome 检查、双向 API 契约门禁（`pnpm check:spec`，对照 [spec/index.d.ts](./spec/index.d.ts)）与 Vitest 单元测试。
 
 ## 开源协议与免责声明
 

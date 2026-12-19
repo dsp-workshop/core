@@ -141,7 +141,7 @@ export interface DiagnoseOptions {
   readonly maxLatitude?: number;
   /**
    * East-West latitude compression mode used when `maxLatitude > 0`
-   * (defaults to {@link DiagnosticLatitudeMode.Dynamic}). Ignored when `maxLatitude` is `0` or omitted.
+   * (defaults to {@link DiagnosticLatitudeMode.Dynamic}). Validated unconditionally, with no geometric effect when `maxLatitude` is `0` or omitted.
    */
   readonly latitudeMode?: DiagnosticLatitudeMode;
 }
@@ -159,6 +159,7 @@ export interface DiagnoseMergeOptions extends FactoryMergeOptions, DiagnoseOptio
  * @param factory - Full factory or filtered ROI view to diagnose.
  * @param options - Optional planetary latitude evaluation settings.
  * @returns Structured diagnostics (empty when clean).
+ * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT` | `OUT_OF_RANGE`) if an edit is active or `options` are invalid.
  */
 export declare function diagnoseFactory(
   factory: FactoryView,
@@ -167,8 +168,9 @@ export declare function diagnoseFactory(
 
 /**
  * Diagnoses merging `source` into `target` against native DSP blueprint-paste collision,
- * belt deduplication, support/stack, port-conflict, sorter, and optional planetary latitude rules
- * without mutating either factory.
+ * belt deduplication, support/stack, port/slot conflict (`PORT_OCCUPIED` / `SLOT_OCCUPIED`),
+ * sorter, and post-transform planetary latitude/longitude rules (including rotated `Dynamic` mode
+ * source self-checks) without mutating either factory.
  *
  * Checks both `source`-against-`target` and internal `source`-against-`source` conflicts (such as
  * overlapping tiled copies). Pass filtered ROI views from `filterFactory` to exclude replaced
@@ -178,6 +180,7 @@ export declare function diagnoseFactory(
  * @param source - Incoming source factory or filtered ROI view.
  * @param options - Optional rigid-body placement and planetary latitude evaluation settings.
  * @returns Structured two-sided diagnostics (empty when clean to merge).
+ * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT` | `OUT_OF_RANGE`) if an edit is active on either factory or `options` are invalid.
  */
 export declare function diagnoseMerge(
   target: FactoryView,

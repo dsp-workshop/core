@@ -653,6 +653,7 @@ export interface StationSettingsSnapshot {
   readonly storeSandboxProliferator: Float32Array;
   readonly localModes: Uint8Array;
   readonly remoteModes: Uint8Array;
+  readonly portBindings: Int8Array;
   readonly maxChargePower: number;
   readonly outputStackSize: number;
   readonly droneRange: number;
@@ -3073,6 +3074,7 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
           ? 1
           : 4);
     const base5 = sIdx * STATION_STORAGE_STRIDE;
+    const base12 = sIdx * STATION_PORT_STRIDE;
     return {
       ...base,
       stationSettings: {
@@ -3083,6 +3085,7 @@ export function captureBuildingSnapshot(store: FactoryStore, slot: number): Buil
         storeSandboxProliferator: stp.storeSandboxProliferator.slice(base5, base5 + storageCount),
         localModes: stp.localModes.slice(base5, base5 + storageCount),
         remoteModes: stp.remoteModes.slice(base5, base5 + storageCount),
+        portBindings: stp.portBindings.slice(base12, base12 + STATION_PORT_STRIDE),
         maxChargePower: stp.maxChargePower[sIdx] ?? 12,
         outputStackSize: stp.outputStackSize[sIdx] ?? 0,
         droneRange: stp.droneRange[sIdx] ?? 180,
@@ -3277,6 +3280,7 @@ export function restoreBuildingSnapshotAtSlot(
         stp.storeSandboxProliferator.set(ss.storeSandboxProliferator, base5);
         stp.localModes.set(ss.localModes, base5);
         stp.remoteModes.set(ss.remoteModes, base5);
+        stp.portBindings.set(ss.portBindings, stIdx * STATION_PORT_STRIDE);
         stp.maxChargePower[stIdx] = ss.maxChargePower;
         stp.outputStackSize[stIdx] = ss.outputStackSize;
         stp.droneRange[stIdx] = ss.droneRange;
@@ -3496,6 +3500,7 @@ export function connectEdgeDirect(
   toIndexArg: number,
   offset = 0,
   preferredBeltEndpoint?: number,
+  skipSideEffects = false,
 ): DirectEdgeResult {
   if (fromSlot === toSlot) {
     throw new FactoryError(FactoryErrorCode.INVALID_STATE, "A building cannot connect to itself.");
@@ -3577,7 +3582,11 @@ export function connectEdgeDirect(
           "Expected belt and port building.",
         );
       }
-      if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= portPool.stride) {
+      const toPortCount = Math.min(
+        portPool.stride,
+        BUILDING_SPECS[store.itemId[toSlot] as BuildingItemId]?.portPoses.length ?? 0,
+      );
+      if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= toPortCount) {
         throw new FactoryError(
           FactoryErrorCode.OUT_OF_RANGE,
           `Port index ${toIndex} out of range.`,
@@ -3621,16 +3630,18 @@ export function connectEdgeDirect(
       portPool.portDirs[slotOffset] = PORT_DIR.Input;
       portPool.portEdges[slotOffset] = edgeId;
 
-      const toKind = store.kind[toSlot] ?? 0;
-      if (toKind === KIND_CODE.Splitter) {
-        applySplitterPriorityOnPortAttach(store, toSlot, toIndex, true);
-      } else if (
-        (toKind === KIND_CODE.PlanetaryLogisticsStation ||
-          toKind === KIND_CODE.InterstellarLogisticsStation) &&
-        pIdx >= 0
-      ) {
-        // Native DSP PlanetFactory.ApplyPickTarget clears any stored output binding on input attach.
-        store.stationPool.portBindings[pIdx * STATION_PORT_STRIDE + toIndex] = -1;
+      if (!skipSideEffects) {
+        const toKind = store.kind[toSlot] ?? 0;
+        if (toKind === KIND_CODE.Splitter) {
+          applySplitterPriorityOnPortAttach(store, toSlot, toIndex, true);
+        } else if (
+          (toKind === KIND_CODE.PlanetaryLogisticsStation ||
+            toKind === KIND_CODE.InterstellarLogisticsStation) &&
+          pIdx >= 0
+        ) {
+          // Native DSP PlanetFactory.ApplyPickTarget clears any stored output binding on input attach.
+          store.stationPool.portBindings[pIdx * STATION_PORT_STRIDE + toIndex] = -1;
+        }
       }
       return { edgeId, fromIndex, toIndex };
     }
@@ -3643,7 +3654,11 @@ export function connectEdgeDirect(
           "Expected port building and belt.",
         );
       }
-      if (!Number.isInteger(fromIndex) || fromIndex < 0 || fromIndex >= portPool.stride) {
+      const fromPortCount = Math.min(
+        portPool.stride,
+        BUILDING_SPECS[store.itemId[fromSlot] as BuildingItemId]?.portPoses.length ?? 0,
+      );
+      if (!Number.isInteger(fromIndex) || fromIndex < 0 || fromIndex >= fromPortCount) {
         throw new FactoryError(
           FactoryErrorCode.OUT_OF_RANGE,
           `Port index ${fromIndex} out of range.`,
@@ -3690,7 +3705,7 @@ export function connectEdgeDirect(
       store.beltPool.inPortIndex[toB] = fromIndex;
       store.beltPool.inPortEdgeId[toB] = edgeId;
 
-      if ((store.kind[fromSlot] ?? 0) === KIND_CODE.Splitter) {
+      if (!skipSideEffects && (store.kind[fromSlot] ?? 0) === KIND_CODE.Splitter) {
         applySplitterPriorityOnPortAttach(store, fromSlot, fromIndex, false);
       }
       return { edgeId, fromIndex, toIndex };

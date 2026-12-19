@@ -173,10 +173,18 @@ function transformSnapshot(
       gen: nextGen,
     };
   }
-  const pos = transformGridPoint(snap.posX, snap.posY, snap.posZ, t);
+  const pos = validateFiniteVec3(
+    transformGridPoint(snap.posX, snap.posY, snap.posZ, t),
+    "position",
+  );
   const isSorter = snap.kindCode === KIND_CODE.Sorter;
-  const endPos = isSorter ? transformGridPoint(snap.endPosX, snap.endPosY, snap.endPosZ, t) : pos;
-  const yaw = isSorter ? snap.yaw : transformScalarYaw(snap.yaw, t);
+  const endPos = isSorter
+    ? validateFiniteVec3(
+        transformGridPoint(snap.endPosX, snap.endPosY, snap.endPosZ, t),
+        "output.position",
+      )
+    : pos;
+  const yaw = isSorter ? snap.yaw : validateFiniteAngle(transformScalarYaw(snap.yaw, t), "yaw");
   const sorterInRot =
     isSorter && snap.sorterInRot !== undefined
       ? transformLocalQuat(snap.sorterInRot, t)
@@ -245,7 +253,8 @@ export function mergeIntoDraft(
     return [];
   }
 
-  // Snapshot source data upfront so self-merges (source === target) cannot observe half-written rows
+  // Snapshot source data upfront so officially supported self-merges (e.g. in-canvas copy/paste
+  // via `draft.merge(factory)` or a filtered view of self) never observe half-written rows.
   const srcToIdx = new Int32Array(source.count).fill(-1);
   const snapshots: BuildingSnapshot[] = [];
   for (let i = 0; i < selectedSlots.length; i += 1) {
@@ -362,23 +371,42 @@ export function mergeIntoDraft(
 
   // Commit additions to target store with full LIFO rollback/undo logs
   const target = session.store;
+  if (
+    !Number.isInteger(target.nextId) ||
+    target.nextId < 1 ||
+    target.nextId + snapshots.length - 1 >= 0x7fffffff
+  ) {
+    throw new FactoryError(
+      FactoryErrorCode.OUT_OF_RANGE,
+      `Building ID limit exceeded while merging ${snapshots.length} building(s) from nextId ${target.nextId}.`,
+    );
+  }
+
+  // Validate all transformed coordinates/angles up front before mutating `target`.
+  const preparedSnapshots = new Array<BuildingSnapshot>(snapshots.length);
+  for (let i = 0; i < snapshots.length; i += 1) {
+    preparedSnapshots[i] = transformSnapshot(
+      snapshots[i]!,
+      target.nextId + i,
+      target.nextGen + i,
+      transform,
+    );
+  }
+
   const createdSlots = new Int32Array(snapshots.length);
   const createdIds = new Int32Array(snapshots.length);
   const entries: MergedBuildingEntry[] = [];
 
-  for (let i = 0; i < snapshots.length; i += 1) {
+  for (let i = 0; i < preparedSnapshots.length; i += 1) {
     const snap = snapshots[i]!;
+    const prepared = preparedSnapshots[i]!;
     const prevNextId = target.nextId;
-    const newId = prevNextId;
-    const nextGen = target.nextGen;
+    const newId = prepared.buildingId;
+    const nextGen = prepared.gen;
     target.nextId = newId + 1;
     target.nextGen = nextGen + 1;
 
-    const dstSlot = restoreBuildingSnapshotAtSlot(
-      target,
-      transformSnapshot(snap, newId, nextGen, transform),
-      target.count,
-    );
+    const dstSlot = restoreBuildingSnapshotAtSlot(target, prepared, target.count);
     createdSlots[i] = dstSlot;
     createdIds[i] = newId;
     entries.push({ sourceId: snap.buildingId, targetId: newId });
@@ -421,6 +449,7 @@ export function mergeIntoDraft(
       edge.toIndex,
       edge.offset,
       edge.preferredBeltEndpoint,
+      true,
     );
     let preferred: number | undefined;
     if (edge.kind === EDGE_KIND.BeltToBelt || edge.kind === EDGE_KIND.SorterToBelt) {

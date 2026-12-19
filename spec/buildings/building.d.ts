@@ -252,7 +252,7 @@ export interface UprightBuildingInitOptions {
   readonly yaw?: number;
 }
 
-/** Read-only fixed physical conveyor belt port defined by a building model. */
+/** Read-only fixed physical bidirectional conveyor belt port defined by a building model. */
 export interface Port {
   /** Building owning this port. */
   readonly building: AnyBuilding & HasPorts;

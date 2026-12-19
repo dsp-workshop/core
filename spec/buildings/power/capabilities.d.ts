@@ -19,7 +19,7 @@ export interface CanChargeDraft extends CanCharge {
 export interface CanConnectPower {
   /**
    * Resolves all power nodes directly linked to this node by transmission lines using native DSP
-   * power connection radii within its owning factory or {@link FactoryView}.
+   * power connection radii (2D horizontal planar XY distance, ignoring Z elevation) within its owning factory or {@link FactoryView}.
    *
    * @returns Directly connected {@link PowerNode} handles in dense slot order.
    * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
@@ -41,7 +41,7 @@ export interface CanConnectPower {
  */
 export interface CanSupplyPower extends CanConnectPower {
   /**
-   * Resolves all power-consuming buildings covered by this node's supply radius within its owning
+   * Resolves all power-consuming buildings covered by this node's supply radius (2D horizontal planar XY distance, ignoring Z elevation) within its owning
    * factory or {@link FactoryView}.
    *
    * @returns Covered {@link PowerConsumer} handles in dense slot order.
@@ -53,7 +53,7 @@ export interface CanSupplyPower extends CanConnectPower {
 /** Capability for power-consuming buildings receiving automatic supply from covering power nodes. */
 export interface CanConsumePower {
   /**
-   * Resolves all power-supplying nodes whose local supply coverage area includes this building
+   * Resolves all power-supplying nodes whose local supply coverage area (2D horizontal planar XY distance, ignoring Z elevation) includes this building
    * within its owning factory or {@link FactoryView} (not upstream grid-wide generators).
    *
    * @returns Covering {@link PowerSupplier} handles in dense slot order (empty when unpowered).

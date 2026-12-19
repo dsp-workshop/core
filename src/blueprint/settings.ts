@@ -943,6 +943,11 @@ function importBattleBaseRecord(
   position: Vector3,
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
+  if (params.length > 0 && params.length < BATTLE_BASE_PARAMETER_COUNT) {
+    throw invalidBlueprint(
+      `Native battlefield analysis base ${record.index}: expected 0 or >= ${BATTLE_BASE_PARAMETER_COUNT} parameters, got ${params.length}.`,
+    );
+  }
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const { slot } = addBuildingDirect(store, { itemId: record.itemId, position, yaw });
   if (params.length === 0) {
@@ -955,12 +960,17 @@ function importBattleBaseRecord(
       `Native battlefield analysis base ${record.index}: bannedCount ${bannedCount} out of range [0..60].`,
     );
   }
+  const filterMode = params[1] ?? 0;
+  if (filterMode !== 0 && filterMode !== 9) {
+    throw invalidBlueprint(
+      `Native battlefield analysis base ${record.index}: invalid storage mode ${filterMode}.`,
+    );
+  }
   const dIdx = store.sparseIndex[slot] ?? -1;
   store.depotPool.bannedCount[dIdx] = bannedCount;
   const base60 = dIdx * 60;
   store.depotPool.cellFilters.fill(0, base60, base60 + 60);
 
-  const filterMode = params.length > 1 ? (params[1] ?? 0) : 0;
   let cfgBase = 10;
   if (filterMode !== 0) {
     cfgBase = 70;
@@ -1572,7 +1582,6 @@ export function restoreSplitterSettingsFromRecords(
     }
 
     const recordFilter = readValidItemFilter(record.index, record.filterId);
-    const activeFilter = recordFilter === 0 ? (sp.priorityFilterPresetId[sIdx] ?? 0) : recordFilter;
 
     for (let p = 0; p < 4; p += 1) {
       const flag = params[p] ?? 0;
@@ -1582,7 +1591,17 @@ export function restoreSplitterSettingsFromRecords(
         );
       }
       if (flag === 1) {
-        applyNativePriorityPort(store, record.index, slot, sIdx, p, activeFilter, true);
+        // Only inherit `priorityFilterPresetId` (`params[5]`) when this port itself is in the
+        // preset mask (`params[4]`); an unrelated unconnected preset filter must never leak onto
+        // an unfiltered connected priority output.
+        const isPresetPort = ((sp.priorityPresets[sIdx] ?? 0) & (1 << p)) !== 0;
+        const portFilter =
+          recordFilter !== 0
+            ? recordFilter
+            : isPresetPort
+              ? (sp.priorityFilterPresetId[sIdx] ?? 0)
+              : 0;
+        applyNativePriorityPort(store, record.index, slot, sIdx, p, portFilter, true);
       }
     }
 
@@ -1658,10 +1677,11 @@ export function restoreStationSettingsFromRecords(
 }
 
 function tryEncodeBeltSignalNumber(num: number, index: number): number {
-  const nativeRounded = Math.fround(num + Math.fround(0.5));
-  if (Number.isFinite(nativeRounded) && nativeRounded >= INT32_MIN && nativeRounded <= INT32_MAX) {
-    const encoded = Math.trunc(nativeRounded);
-    return encoded === 0 ? 0 : encoded;
+  if (Number.isFinite(num)) {
+    const encoded = roundToIntAwayFromZero(num);
+    if (encoded >= INT32_MIN && encoded <= INT32_MAX) {
+      return encoded === 0 ? 0 : encoded;
+    }
   }
   throw invalidBlueprint(
     `Factory building ${index}: belt signal number ${num} is outside the native integer range.`,

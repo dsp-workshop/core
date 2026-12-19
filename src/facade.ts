@@ -1058,7 +1058,15 @@ function readSplitterPriorityPort(thisArg: unknown, isInput: boolean): Port | un
   const pIdx = isInput
     ? (store.splitterPool.priorityInputPort[sIdx] ?? -1)
     : (store.splitterPool.priorityOutputPort[sIdx] ?? -1);
-  return pIdx >= 0 ? getPortArray(resolveEndpointOwner(h), 4)[pIdx] : undefined;
+  if (pIdx < 0) return undefined;
+  const view = BaseBuildingHandle.viewBindingOf(h);
+  if (view.isFiltered) {
+    const beltSlot = store.splitterPool.portBeltSlots[sIdx * 4 + pIdx] ?? -1;
+    if (beltSlot < 0 || !view.includesSlot(beltSlot)) {
+      return undefined;
+    }
+  }
+  return getPortArray(resolveEndpointOwner(h), 4)[pIdx];
 }
 
 function writeSplitterPriorityPort(
@@ -1555,7 +1563,17 @@ Object.defineProperties(SplitterReadHandle.prototype, {
     get(this: unknown): ItemId | undefined {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
-      const f = store.filterId[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
+      const slot = BaseBuildingHandle.requireLiveSlot(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
+      if (view.isFiltered) {
+        const sIdx = store.sparseIndex[slot] ?? -1;
+        const pIdx = sIdx >= 0 ? (store.splitterPool.priorityOutputPort[sIdx] ?? -1) : -1;
+        const beltSlot = pIdx >= 0 ? (store.splitterPool.portBeltSlots[sIdx * 4 + pIdx] ?? -1) : -1;
+        if (beltSlot < 0 || !view.includesSlot(beltSlot)) {
+          return undefined;
+        }
+      }
+      const f = store.filterId[slot] ?? 0;
       return f === 0 ? undefined : (f as ItemId);
     },
   },
@@ -4699,7 +4717,24 @@ export function createFactory(): Factory {
 /** Returns a zero-copy filtered ROI view over `source` retaining only buildings matched by `selector`. */
 export function filterFactory(source: FactoryView, selector: BuildingSelector): FactoryView {
   const sourceBinding = requireFactoryViewBinding(source, "source");
-  return wrapFactoryViewBinding(createFilteredViewBinding(sourceBinding, selector));
+  return wrapFactoryViewBinding(
+    createFilteredViewBinding(sourceBinding, selector, (item, index) => {
+      const handle = BaseBuildingHandle.from(item);
+      if (handle === undefined) {
+        throw new FactoryError(
+          FactoryErrorCode.INVALID_ARGUMENT,
+          `Invalid selector entry at index ${index}.`,
+        );
+      }
+      if (BaseBuildingHandle.storeOf(handle) !== sourceBinding.store) {
+        throw new FactoryError(
+          FactoryErrorCode.INVALID_ARGUMENT,
+          `Building handle at selector index ${index} belongs to a different factory.`,
+        );
+      }
+      return BaseBuildingHandle.idOf(handle);
+    }),
+  );
 }
 
 /**
@@ -4765,15 +4800,26 @@ export function editFactory<T>(factory: Factory, fn: (draft: FactoryDraft) => T)
   }
 }
 
+function assertNotEditing(store: FactoryStore, apiName: string): void {
+  if (store.activeEdit !== null) {
+    throw new FactoryError(
+      FactoryErrorCode.EDIT_ACTIVE,
+      `Cannot call ${apiName}() while an editFactory() transaction is active on this factory.`,
+    );
+  }
+}
+
 /** Creates an independent deep copy of `source` (either a full {@link Factory} or a filtered {@link FactoryView}). */
 export function cloneFactory(source: FactoryView): Factory {
   const binding = requireFactoryViewBinding(source, "source");
+  assertNotEditing(binding.store, "cloneFactory");
   return wrapFactoryStore(cloneFactoryStoreView(binding));
 }
 
 /** Encodes a {@link Factory} or {@link FactoryView} into uncompressed v1 binary format (`"DSPW"` + CRC32). */
 export function encodeFactorySnapshot(factory: FactoryView): Uint8Array {
   const binding = requireFactoryViewBinding(factory, "factory");
+  assertNotEditing(binding.store, "encodeFactory");
   return encodeFactoryStoreV1(binding.isFiltered ? cloneFactoryStoreView(binding) : binding.store);
 }
 
@@ -4785,6 +4831,7 @@ export function decodeFactorySnapshot(bytes: Uint8Array): Factory {
 /** Projects a {@link Factory} or {@link FactoryView} into a native DSP blueprint. */
 export function projectFactoryToBlueprint(factory: FactoryView, options?: BlueprintExportOptions) {
   const binding = requireFactoryViewBinding(factory, "factory");
+  assertNotEditing(binding.store, "factoryToBlueprint");
   return factoryStoreToBlueprint(binding, options);
 }
 

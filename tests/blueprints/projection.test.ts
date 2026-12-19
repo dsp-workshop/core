@@ -712,16 +712,13 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     });
     expectFactoryError(() => factoryToBlueprint(farSlotSorter), FactoryErrorCode.INVALID_BLUEPRINT);
 
-    // Span exceeding Int16 max (32767) keeps original coordinates with fallback (size = 1)
+    // Span exceeding Int16 max (32767) throws INVALID_BLUEPRINT instead of silently clamping.
     const oversized = createFactory();
     editFactory(oversized, (d) => {
       d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: -50, y: 0, z: 0 } });
       d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 40000, y: 0, z: 0 } });
     });
-    const oversizedBp = factoryToBlueprint(oversized);
-    expect(mustAt(oversizedBp.areas, 0).width).toBe(1);
-    expect(mustAt(oversizedBp.buildings, 0).localOffsetX).toBe(-50);
-    expect(mustAt(oversizedBp.buildings, 1).localOffsetX).toBe(40000);
+    expectFactoryError(() => factoryToBlueprint(oversized), FactoryErrorCode.INVALID_BLUEPRINT);
   });
 
   it("enforces UNSUPPORTED_BUILDING for non-v1 items, unknown ids, and wrong modelIndex", () => {

@@ -39,17 +39,17 @@ const smelterId = editFactory(factory, (draft) => {
 ```
 
 - **In-place cargo reversal (`draft.buildings.reverse`)**: Reverses cargo flow without changing stable `buildingId`s or world positions:
-  - `draft.buildings.reverse(belt)`: reverses the entire owning main belt chain in place (preserving signals, attached sorters with cargo tick offsets, spatial addons, closed loops, and side-branch T-merges), recomputing horizontal `yaw`, negating bank `tilt`, flipping compatible endpoint facility ports, and detaching external downstream merges on side branches.
+  - `draft.buildings.reverse(belt)`: reverses the entire owning main belt chain in place (preserving signals, attached sorters with cargo tick offsets, spatial addons, closed loops, and side-branch T-merges), recomputing horizontal `yaw`, negating bank `tilt`, flipping endpoint facility ports (aligned with native DSP bidirectional ports, detaching only on junction conflicts), and detaching external downstream merges on side branches.
   - `draft.buildings.reverse(sorter)`: swaps `input <-> output` in place (rotating both endpoint quaternions 180° around local up to preserve pitch, `±90°` roll tilt, and skew invariants) while keeping `itemId`, `filterId`, and swapped belt/slot bindings with offsets.
 - **Atomic LIFO rollback**: If the callback throws at any point, every addition, removal, connection, reversal, stack, setting edit, and ID allocation is undone in reverse order, and any draft handles created during the aborted transaction are invalidated.
 - **`BuildingDraftCollection extends BuildingCollection`**: Read-only helpers typed against `BuildingCollection` accept `factory.buildings`, `view.buildings`, and `draft.buildings` interchangeably.
 - **Session guards**:
-  - Calling `editFactory`, `encodeFactory`, `diagnoseFactory`, or `history.undo()`/`redo()` re-entrantly on a factory with an open draft throws `FactoryError("EDIT_ACTIVE")`.
+  - Calling `editFactory`, `diagnoseFactory`, `diagnoseMerge`, `encodeFactory`, `cloneFactory`, `factoryToBlueprint`, or `history.undo()`/`redo()` while an `editFactory` session is open on the same factory throws `FactoryError("EDIT_ACTIVE")`.
   - Calling mutators on a `FactoryDraft`, `BuildingDraftCollection`, or `*Draft` handle after `editFactory` returns throws `FactoryError("DRAFT_CLOSED")`.
 
 ## 3. Rigid-Body Module Merging (`draft.merge`)
 
-`draft.merge(source, options?: FactoryMergeOptions)` copies all buildings, settings, internal connections, and internal stacks from an independent `source` (`Factory` or `FactoryView`) into the target draft with optional `{ origin, anchor, yaw }` placement:
+`draft.merge(source, options?: FactoryMergeOptions)` copies all buildings, settings, internal connections, and internal stacks from `source` (`Factory` or `FactoryView`) into the target draft with optional `{ origin, anchor, yaw }` placement, returning `FactoryMergeResult` (`{ buildings: ReadonlyMap<number, AnyBuildingDraft> }`). Self-merge (`draft.merge(factory)` or `draft.merge(filterFactory(factory, ...))`) is also officially supported for in-canvas copy/paste—source data is snapshotted upfront before mutating the target store:
 
 ```ts
 editFactory(target, (draft) => {

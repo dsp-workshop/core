@@ -107,17 +107,25 @@ export interface BlueprintExportOptions {
   readonly timeTicks?: bigint;
 }
 
+// Always rebase by floor(min) into [0, 1) — even for all-positive coordinates — so exported
+// blueprint bounding boxes stay compact and cleanly anchored at the area origin.
 function encodeAxisBounds(
   hasEndpoints: boolean,
   min: number,
   max: number,
+  axisLabel: "X" | "Y",
 ): { readonly size: number; readonly origin: number } {
   if (!hasEndpoints) {
     return { size: 1, origin: 0 };
   }
   const origin = Math.floor(min);
   const size = Math.ceil(max) - origin + 1;
-  return size <= INT16_MAX ? { size, origin } : { size: 1, origin: 0 };
+  if (size > INT16_MAX) {
+    throw invalidBlueprint(
+      `Factory ${axisLabel} span (${size}) exceeds blueprint INT16_MAX limit (${INT16_MAX}).`,
+    );
+  }
+  return { size, origin };
 }
 
 function recordPos(rec: BlueprintBuilding): Vector3 {
@@ -338,48 +346,83 @@ export function factoryStoreToBlueprint(
     records[i] = exportBuildingToRecord(store, i, i);
   }
 
-  applyVerticalBeltOffsetsOnExport(store, records);
-
-  let hasEndpoints = false;
-  let minX = 0;
-  let maxX = 0;
-  let minY = 0;
-  let maxY = 0;
-
-  for (let i = 0; i < count; i += 1) {
-    const rec = records[i];
-    if (rec === undefined) continue;
-    const x1 = rec.localOffsetX;
-    const y1 = rec.localOffsetY;
-    const x2 = rec.localOffsetX2 ?? x1;
-    const y2 = rec.localOffsetY2 ?? y1;
-    if (!hasEndpoints) {
-      minX = maxX = x1;
-      minY = maxY = y1;
-      hasEndpoints = true;
-    }
-    minX = Math.min(minX, x1, x2);
-    maxX = Math.max(maxX, x1, x2);
-    minY = Math.min(minY, y1, y2);
-    maxY = Math.max(maxY, y1, y2);
-  }
-
-  const xBounds = encodeAxisBounds(hasEndpoints, minX, maxX);
-  const yBounds = encodeAxisBounds(hasEndpoints, minY, maxY);
-
-  if (xBounds.origin !== 0 || yBounds.origin !== 0) {
+  const measureRecordBounds = (): {
+    readonly hasEndpoints: boolean;
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minY: number;
+    readonly maxY: number;
+  } => {
+    let hasEndpoints = false;
+    let minX = 0;
+    let maxX = 0;
+    let minY = 0;
+    let maxY = 0;
     for (let i = 0; i < count; i += 1) {
       const rec = records[i];
       if (rec === undefined) continue;
-      rec.localOffsetX = Math.fround(rec.localOffsetX - xBounds.origin);
-      rec.localOffsetY = Math.fround(rec.localOffsetY - yBounds.origin);
+      const x1 = rec.localOffsetX;
+      const y1 = rec.localOffsetY;
+      const x2 = rec.localOffsetX2 ?? x1;
+      const y2 = rec.localOffsetY2 ?? y1;
+      if (!hasEndpoints) {
+        minX = maxX = x1;
+        minY = maxY = y1;
+        hasEndpoints = true;
+      }
+      minX = Math.min(minX, x1, x2);
+      maxX = Math.max(maxX, x1, x2);
+      minY = Math.min(minY, y1, y2);
+      maxY = Math.max(maxY, y1, y2);
+    }
+    return { hasEndpoints, minX, maxX, minY, maxY };
+  };
+
+  const shiftRecordsBy = (dx: number, dy: number): void => {
+    if (dx === 0 && dy === 0) return;
+    for (let i = 0; i < count; i += 1) {
+      const rec = records[i];
+      if (rec === undefined) continue;
+      rec.localOffsetX = Math.fround(rec.localOffsetX - dx);
+      rec.localOffsetY = Math.fround(rec.localOffsetY - dy);
       if (rec.localOffsetX2 !== undefined) {
-        rec.localOffsetX2 = Math.fround(rec.localOffsetX2 - xBounds.origin);
+        rec.localOffsetX2 = Math.fround(rec.localOffsetX2 - dx);
       }
       if (rec.localOffsetY2 !== undefined) {
-        rec.localOffsetY2 = Math.fround(rec.localOffsetY2 - yBounds.origin);
+        rec.localOffsetY2 = Math.fround(rec.localOffsetY2 - dy);
       }
     }
+  };
+
+  // Rebase onto small local coordinates BEFORE applying vertical-belt micro-slope offsets
+  // (~0.0016 grid/layer) so float32 ULP at large coordinates (>= 4096) never destroys the taper.
+  const initialBounds = measureRecordBounds();
+  let xBounds = encodeAxisBounds(
+    initialBounds.hasEndpoints,
+    initialBounds.minX,
+    initialBounds.maxX,
+    "X",
+  );
+  let yBounds = encodeAxisBounds(
+    initialBounds.hasEndpoints,
+    initialBounds.minY,
+    initialBounds.maxY,
+    "Y",
+  );
+  const shiftedInitially = xBounds.origin !== 0 || yBounds.origin !== 0;
+  shiftRecordsBy(xBounds.origin, yBounds.origin);
+
+  applyVerticalBeltOffsetsOnExport(store, records);
+
+  // Re-measure after micro-slope taper so slight negative offsets near the origin rebase cleanly
+  // into [0, size - 1] with full float32 precision.
+  const finalBounds = measureRecordBounds();
+  xBounds = encodeAxisBounds(finalBounds.hasEndpoints, finalBounds.minX, finalBounds.maxX, "X");
+  yBounds = encodeAxisBounds(finalBounds.hasEndpoints, finalBounds.minY, finalBounds.maxY, "Y");
+  const shiftedExtra = xBounds.origin !== 0 || yBounds.origin !== 0;
+  shiftRecordsBy(xBounds.origin, yBounds.origin);
+
+  if (shiftedInitially || shiftedExtra) {
     validateShiftedGeometry(store, records);
   }
 

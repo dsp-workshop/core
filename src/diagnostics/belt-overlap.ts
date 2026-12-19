@@ -392,16 +392,26 @@ export function findBeltOverlapPairs(
 
   if (beltCount < 2) return [];
 
+  const hasExplicitInput = new Uint8Array(records.length);
   for (let i = 0; i < records.length; i += 1) {
     const r = records[i]!;
-    incoming[i] = r.inputKey !== undefined ? (byKey.get(r.inputKey) ?? -1) : -1;
+    const inIdx = r.inputKey !== undefined ? (byKey.get(r.inputKey) ?? -1) : -1;
+    incoming[i] = inIdx;
+    if (inIdx >= 0) {
+      hasExplicitInput[i] = 1;
+    }
   }
   for (let i = 0; i < records.length; i += 1) {
     const r = records[i]!;
     if (!isBelt(r.itemId) || r.outputKey === undefined) continue;
     const outIdx = byKey.get(r.outputKey) ?? -1;
-    if (outIdx >= 0 && isBelt(records[outIdx]!.itemId)) {
-      incoming[outIdx] = i;
+    if (outIdx >= 0 && isBelt(records[outIdx]!.itemId) && hasExplicitInput[outIdx] === 0) {
+      // Only fill `incoming` when no deterministic `inputKey` exists, tie-breaking by `key`
+      // so T-junction overlap detection never depends on building insertion order.
+      const prev = incoming[outIdx]!;
+      if (prev < 0 || r.key < records[prev]!.key) {
+        incoming[outIdx] = i;
+      }
     }
   }
 

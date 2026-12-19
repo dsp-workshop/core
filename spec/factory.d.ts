@@ -40,7 +40,7 @@ export interface FactoryDraft {
    * connections or stacking links can be performed freely afterward in the same `editFactory`
    * session using the returned draft handles.
    *
-   * @param source - Independent source factory or ROI view to copy from (never mutated).
+   * @param source - Source factory or ROI view to copy from (including this factory itself for self-merge; source is snapshotted upfront and never mutated).
    * @param options - Optional rigid-body placement into this factory.
    * @returns {@link FactoryMergeResult} containing the ordered map from source building IDs to newly created draft handles.
    */
@@ -120,5 +120,6 @@ export declare function editFactory<T>(factory: Factory, fn: (draft: FactoryDraf
  *
  * @param source - Source factory or filtered ROI view to clone.
  * @returns New independent {@link Factory} instance.
+ * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT`) if an edit is active on `source` or `source` is invalid.
  */
 export declare function cloneFactory(source: FactoryView): Factory;

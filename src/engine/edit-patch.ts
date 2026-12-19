@@ -273,12 +273,25 @@ function estimateOpBytes(op: PatchOp): number {
   switch (op.op) {
     case "removeBuilding":
       return 24;
-    case "restoreBuilding":
+    case "restoreBuilding": {
+      const hb = op.snapshot.holoBeaconSettings;
+      let hbBytes = 0;
+      if (hb !== undefined) {
+        hbBytes =
+          64 +
+          hb.word.length * 2 +
+          hb.name.length * 2 +
+          hb.comment.length * 2 +
+          hb.tags.reduce((acc, t) => acc + t.length * 2 + 8, 0) +
+          (hb.commentColors !== undefined ? hb.commentColors.byteLength : 0);
+      }
       return (
         128 +
         (op.snapshot.depotCellFilters ? op.snapshot.depotCellFilters.byteLength : 0) +
-        (op.snapshot.stationSettings ? 160 : 0)
+        (op.snapshot.stationSettings ? 176 : 0) +
+        hbBytes
       );
+    }
     case "setDenseField":
     case "setMonitorField":
     case "setDepotBannedCount":
@@ -1099,6 +1112,7 @@ function applyOp(
         op.toIndex,
         op.offset,
         op.preferredBeltEndpoint,
+        true,
       );
       if (inverseOut !== null) {
         let preferred: number | undefined;
@@ -1478,7 +1492,13 @@ export class EditSession {
     }
     const dIdx = this.store.sparseIndex[slot] ?? -1;
     const cellCount = this.store.depotPool.cellCount[dIdx] ?? 30;
-    if (!Number.isInteger(bannedCount) || bannedCount < 0 || bannedCount > cellCount) {
+    if (typeof bannedCount !== "number" || !Number.isInteger(bannedCount)) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `bannedCount must be an integer, got ${String(bannedCount)}.`,
+      );
+    }
+    if (bannedCount < 0 || bannedCount > cellCount) {
       throw new FactoryError(
         FactoryErrorCode.OUT_OF_RANGE,
         `bannedCount ${bannedCount} out of range [0..${cellCount}].`,
@@ -1513,7 +1533,13 @@ export class EditSession {
     }
     const dIdx = this.store.sparseIndex[slot] ?? -1;
     const cellCount = this.store.depotPool.cellCount[dIdx] ?? 30;
-    if (!Number.isInteger(cellIndex) || cellIndex < 0 || cellIndex >= cellCount) {
+    if (typeof cellIndex !== "number" || !Number.isInteger(cellIndex)) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_ARGUMENT,
+        `Cell index must be an integer, got ${String(cellIndex)}.`,
+      );
+    }
+    if (cellIndex < 0 || cellIndex >= cellCount) {
       throw new FactoryError(
         FactoryErrorCode.OUT_OF_RANGE,
         `Cell index ${cellIndex} out of range [0..${cellCount - 1}].`,

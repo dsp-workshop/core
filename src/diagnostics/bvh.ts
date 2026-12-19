@@ -36,6 +36,12 @@ export const BVH_MASK_SORTER = 4;
 const FAT_MARGIN = 0.05;
 const NULL_NODE = -1;
 
+// Scale fat margin with coordinate magnitude so float32 rounding at extreme coordinates (>= 2^23 m)
+// still expands leaf AABBs strictly outward instead of shrinking inward.
+function fatMarginFor(coord: number): number {
+  return Math.max(FAT_MARGIN, Math.abs(coord) * 1e-6);
+}
+
 /** Incremental flat TypedArray SoA Dynamic AABB Tree synchronized via `subscribeCommit`. */
 export class FactoryBvh {
   readonly store: FactoryStore;
@@ -338,12 +344,12 @@ export class FactoryBvh {
       const computed = this.computeBuildingBounds(id, slot);
       if (computed === null) continue;
       const leaf = this.allocNode();
-      this.minX[leaf] = computed.aabb.minX - FAT_MARGIN;
-      this.minY[leaf] = computed.aabb.minY - FAT_MARGIN;
-      this.minZ[leaf] = computed.aabb.minZ - FAT_MARGIN;
-      this.maxX[leaf] = computed.aabb.maxX + FAT_MARGIN;
-      this.maxY[leaf] = computed.aabb.maxY + FAT_MARGIN;
-      this.maxZ[leaf] = computed.aabb.maxZ + FAT_MARGIN;
+      this.minX[leaf] = computed.aabb.minX - fatMarginFor(computed.aabb.minX);
+      this.minY[leaf] = computed.aabb.minY - fatMarginFor(computed.aabb.minY);
+      this.minZ[leaf] = computed.aabb.minZ - fatMarginFor(computed.aabb.minZ);
+      this.maxX[leaf] = computed.aabb.maxX + fatMarginFor(computed.aabb.maxX);
+      this.maxY[leaf] = computed.aabb.maxY + fatMarginFor(computed.aabb.maxY);
+      this.maxZ[leaf] = computed.aabb.maxZ + fatMarginFor(computed.aabb.maxZ);
       this.nodeMask[leaf] = computed.mask;
       this.nodeBuildingId[leaf] = id;
       this.idToLeaf.set(id, leaf);
@@ -473,12 +479,12 @@ export class FactoryBvh {
     const computed = this.computeBuildingBounds(id, slot);
     if (computed === null) return;
     const leaf = this.allocNode();
-    this.minX[leaf] = computed.aabb.minX - FAT_MARGIN;
-    this.minY[leaf] = computed.aabb.minY - FAT_MARGIN;
-    this.minZ[leaf] = computed.aabb.minZ - FAT_MARGIN;
-    this.maxX[leaf] = computed.aabb.maxX + FAT_MARGIN;
-    this.maxY[leaf] = computed.aabb.maxY + FAT_MARGIN;
-    this.maxZ[leaf] = computed.aabb.maxZ + FAT_MARGIN;
+    this.minX[leaf] = computed.aabb.minX - fatMarginFor(computed.aabb.minX);
+    this.minY[leaf] = computed.aabb.minY - fatMarginFor(computed.aabb.minY);
+    this.minZ[leaf] = computed.aabb.minZ - fatMarginFor(computed.aabb.minZ);
+    this.maxX[leaf] = computed.aabb.maxX + fatMarginFor(computed.aabb.maxX);
+    this.maxY[leaf] = computed.aabb.maxY + fatMarginFor(computed.aabb.maxY);
+    this.maxZ[leaf] = computed.aabb.maxZ + fatMarginFor(computed.aabb.maxZ);
     this.nodeMask[leaf] = computed.mask;
     this.nodeBuildingId[leaf] = id;
     this.idToLeaf.set(id, leaf);

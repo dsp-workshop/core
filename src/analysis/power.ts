@@ -65,6 +65,7 @@ const EMPTY_NODES: readonly PowerNode[] = Object.freeze([]);
 const EMPTY_SUPPLIERS: readonly PowerSupplier[] = Object.freeze([]);
 const EMPTY_CONSUMERS: readonly PowerConsumer[] = Object.freeze([]);
 
+// Intentionally checks 2D horizontal distance (ignoring Z elevation) to match native DSP power-grid rules.
 function withinPlanarDistance(first: Vector3, second: Vector3, metres: number): boolean {
   const dx = first.x - second.x;
   const dy = first.y - second.y;

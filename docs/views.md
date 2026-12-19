@@ -19,6 +19,7 @@ const beltSubset = filterFactory(subset, (id) => subset.buildings.get(id)?.kind 
 ```
 
 - **Automatic boundary masking**: Any connection or stack pointing outside a `FactoryView` is masked to `undefined` / omitted consistently across handle reads, lazy resolvers, diagnostics (`diagnoseFactory` / `diagnoseMerge`), binary snapshots (`encodeFactory`), blueprint projection (`factoryToBlueprint`), `cloneFactory`, and `draft.merge`.
+- **Splitter priority preset demotion**: When a `Splitter`'s priority input or output port connects to a belt outside the `FactoryView`, that priority is demoted to an internal priority/filter preset on `cloneFactory`, `draft.merge`, `encodeFactory`, and `factoryToBlueprint` so priority intent survives boundary clipping.
 - **Zero backing copy**: Views reference the underlying `Factory` store directly and track its mutations live without duplicating typed arrays.
 
 ## 2. Sparse Cloning (`cloneFactory`)
@@ -33,3 +34,4 @@ const independentCopy = cloneFactory(subset);
 - Runs in `O(k)` time proportional to the matched subset size `k` (not the full source factory size).
 - Preserves original `buildingId`s, settings, internal connections, and internal stacks while omitting cross-boundary links.
 - Useful for clipboard snapshots, isolated sub-blueprint exports, and excluding reused seam belts before calling `diagnoseMerge` or `draft.merge` (see [Editing](./editing.md)).
+- Calling `cloneFactory` while an `editFactory` transaction is active on the underlying factory throws `FactoryError("EDIT_ACTIVE")`.

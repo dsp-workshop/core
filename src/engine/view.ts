@@ -108,6 +108,7 @@ export type BuildingSelector =
 export function createFilteredViewBinding(
   source: FactoryViewBinding,
   selector: BuildingSelector,
+  resolveBuildingHandle?: (item: object, index: number) => number,
 ): FactoryViewBinding {
   const store = source.store;
   let localSet: Set<number> | null = null;
@@ -122,8 +123,17 @@ export function createFilteredViewBinding(
       let id: number;
       if (typeof item === "number") {
         id = item;
-      } else if (item !== null && typeof item === "object" && typeof item.id === "number") {
-        id = item.id;
+      } else if (item !== null && typeof item === "object") {
+        if (resolveBuildingHandle !== undefined) {
+          id = resolveBuildingHandle(item, i);
+        } else if (typeof item.id === "number") {
+          id = item.id;
+        } else {
+          throw new FactoryError(
+            FactoryErrorCode.INVALID_ARGUMENT,
+            `Invalid selector entry at index ${i}.`,
+          );
+        }
       } else {
         throw new FactoryError(
           FactoryErrorCode.INVALID_ARGUMENT,
@@ -143,7 +153,8 @@ export function createFilteredViewBinding(
   } else if (
     selector !== null &&
     typeof selector === "object" &&
-    typeof (selector as { readonly has?: unknown }).has === "function"
+    typeof (selector as { readonly has?: unknown }).has === "function" &&
+    typeof (selector as { readonly [Symbol.iterator]?: unknown })[Symbol.iterator] === "function"
   ) {
     const setSelector = selector as ReadonlySet<number>;
     localSet = new Set<number>();
