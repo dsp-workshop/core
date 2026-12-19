@@ -6,7 +6,18 @@
 
 当且仅当两种可建造物品在游戏内可以原地升级或降级时，才归属同一个 `BuildingKind`（例如传送带 Mk.I–III、制造台 Mk.I–III 与重组式制造台）。所有堆叠、仓储与物流容量均按原版满科技上限计算，不模拟存档科研进度。
 
-## 1. 正交能力混入（Capabilities）
+## 1. 坐标系与角度约定
+
+不同于 `@dspws/catalog` 保留的 Unity 左手 `Y-up` 米制坐标（`x` 东西米、`y` 高度米、`z` 南北米），`@dspws/core` 中所有坐标、贝塞尔曲线与扇区统一采用**工厂网格 + 层高单位**（对齐 `float32`）：
+
+- **`position.x`（`posX`）**：东西向网格格数（`+X` 朝东；赤道 `1` 格 = `GRID_METRES ≈ 1.2579 m`）。
+- **`position.y`（`posY`）**：南北向经线网格格数（`+Y` 朝北；`y = 0` 为赤道或目标纬度安全带中轴）。
+- **`position.z`（`posZ`）**：垂直层高（`+Z` 朝上；`1` 层 = `LAYER_METRES = 4/3 m`，`0` 为地面层，注意单位不是米）。
+- **`yaw`**：水平偏航角（单位：度），以 **`+Y`（正北）为 `0°` 顺时针计量**：`0°` 朝北（`+Y`）、`90°` 朝东（`+X`）、`180°` 朝南（`-Y`）、`270°`（`-90°`）朝西（`-X`）。
+- **`tilt`**（传送带）：绕局部前进方向的滚转倾角（单位：度）。
+- **`Pose.rotation`**（分拣器双端点）：局部 `(东, 北, 上)` 工厂坐标系下的单位四元数（`{ x: 0, y: 0, z: 0, w: 1 }` 朝正北 `+Y`）。
+
+## 2. 正交能力混入（Capabilities）
 
 建筑句柄按能力正交组合：
 
@@ -28,7 +39,47 @@
 
 为贴合原版 UI 滑块与输入行为，`TrafficMonitor` 的草稿写入器会静默钳制越界数值：`offset` 钳制至 `[-5, 5]`，`targetRate` 钳制至上限 `7200` 个/分（`120` 个/秒），量化后 `<= 0.0001 s` 的极小正数 `soundLength` 归零为 `0`。负数、非有限值或 `> INT32_MAX` 仍会抛出 `OUT_OF_RANGE`。
 
-## 2. 句柄绑定的懒解析器
+### 常见复杂设施配置示例
+
+```ts
+import { editFactory, ItemId, SplitterLayout, TransportMode } from "@dspws/core";
+
+editFactory(factory, (draft) => {
+  // 1. 双端点分拣器创建并连接传送带与建筑槽位
+  const belt = draft.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 0, z: 0 } });
+  const depot = draft.buildings.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 2, z: 0 } });
+  const sorter = draft.buildings.add({
+    itemId: ItemId.SorterMkIII,
+    input: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    output: { position: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+  });
+  draft.buildings.connect(belt, sorter.input);
+  draft.buildings.connect(sorter.output, depot.slots[0]!);
+
+  // 2. 四向分流器形态（layout）与优先输出过滤（需先连接对应输出口）
+  const splitter = draft.buildings.add({
+    itemId: ItemId.Splitter,
+    layout: SplitterLayout.B,
+    position: { x: 6, y: 0, z: 0 },
+  });
+  const outBelt = draft.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 6, y: 2, z: 0 } });
+  draft.buildings.connect(splitter.ports[0]!, outBelt);
+  splitter.priorityOutput = splitter.ports[0];
+  splitter.priorityFilterId = ItemId.IronIngot;
+
+  // 3. 物流运输站槽位配置、供需模式与输出端口物料绑定
+  const pls = draft.buildings.add({
+    itemId: ItemId.PlanetaryLogisticsStation,
+    position: { x: 20, y: 0, z: 0 },
+  });
+  pls.storage[0]!.itemId = ItemId.TitaniumIngot;
+  pls.storage[0]!.maxCount = 10000;
+  pls.localModes[0] = TransportMode.Demand;
+  pls.portBindings[0] = 0; // 将 0 号带口绑定输出 0 号仓储槽物料
+});
+```
+
+## 3. 句柄绑定的懒解析器
 
 空间与拓扑派生关系全部按需计算并按工厂版本号缓存（自动遵守 `FactoryView` 视图边界）：
 

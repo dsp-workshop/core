@@ -9,6 +9,7 @@ description: Use when building, editing, analyzing, diagnosing, snapshotting, or
 
 ## Core Mental Model
 
+- **Coordinate & angle conventions**: `Vector3` uses `(x = east grid cells, y = north grid cells, z = vertical height layers)` (`1` equatorial cell = `GRID_METRES ≈ 1.2579 m`, `1` layer = `LAYER_METRES = 4/3 m`—do not confuse with `@dspws/catalog`'s Unity `Y-up` metre frame `(x = east m, y = height m, z = north m)`). `yaw` is in degrees clockwise from `+Y` North (`0°` = `+Y`, `90°` = `+X`); `Pose.rotation` is a unit quaternion in local `(east, north, up)` coordinates.
 - **Read vs. Write separation**:
   - Read via `factory.buildings` (`FactoryBuildingCollection`, exposing `size`, `get(id)`, `has(id)`, iteration, and `columns`) or `view.buildings` (`BuildingCollection`, omitting `columns`).
   - Mutate **only** inside `editFactory(factory, (draft) => { ... })`, using `draft.buildings.{add,remove,connect,disconnect,disconnectAll,reverse,stack,unstack,get,has,size}` and `draft.merge(source, options)`. Self-merge (`draft.merge(factory)` or `draft.merge(filterFactory(factory, ...))`) is supported (source is snapshotted upfront).
@@ -70,7 +71,7 @@ void history, issues, diagnoseMerge, filterFactory, blueprintToFactory, factoryT
 1. **Never pass `draft` or call guarded APIs while `editFactory` is active**: Passing `draft` where a `Factory` / `FactoryView` is expected throws `FactoryError("INVALID_ARGUMENT")`. Calling `editFactory`, `history.undo()`, `history.redo()`, `diagnoseFactory`, `diagnoseMerge`, `encodeFactory`, `cloneFactory`, or `factoryToBlueprint` on the active factory (or a view of it) while `editFactory` is open throws `FactoryError("EDIT_ACTIVE")`.
 2. **Disconnect & unstack before removing**: `draft.buildings.remove(id)` throws `INVALID_STATE` if connections or stacks remain. Call `draft.buildings.disconnectAll(b)` and `draft.buildings.unstack(b)` (and unstack `b.stackTop` if any) first.
 3. **Never wrap building handles with `Object.create()` or object spread**: Handle methods validate private brand/WeakMap identity; passing a copied or prototype-wrapped handle throws `INVALID_ARGUMENT`.
-4. **Use `factory.buildings.columns` for hot loops**: Avoid iterating `factory.buildings` when you only need coordinates/itemIds/recipes on 10k+ buildings; check `cols.geometryRevision` / `cols.topologyRevision` / `cols.revision` to skip redundant rebuilds.
+4. **Use `factory.buildings.columns` for hot loops (single-pass lifetime)**: Avoid iterating `factory.buildings` when scanning 10k+ buildings, and never cache `.subarray()` column slices or `cols.slotOf(id)` indices across `editFactory`, `undo`, or `redo` calls (buffer growth reallocates `ArrayBuffer`s and swap-remove compacts trailing slots). Check `cols.geometryRevision` / `cols.topologyRevision` / `cols.revision` to skip rebuilds, noting that in-place tier changes (`itemId`) bump `revision` without bumping `geometryRevision`.
 5. **Diagnostics & `diagnoseMerge` invariants**:
    - `DiagnoseOptions` validates strictly: non-finite `maxLatitude` throws `INVALID_ARGUMENT`, values outside `[0, 90]` throw `OUT_OF_RANGE`, and unknown `latitudeMode` throws `INVALID_ARGUMENT` even when `maxLatitude` is `0`/omitted.
    - `OUT_OF_LATITUDE_BOUNDS` and `OUT_OF_LONGITUDE_BOUNDS` each emit a single aggregated diagnostic listing all offending building refs.

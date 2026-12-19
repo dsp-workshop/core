@@ -25,11 +25,12 @@ const slot = cols.slotOf(42);
 
 - 所有列访问器均返回精确长度 `[0..count - 1]` 的只读 `.subarray()` 视图，无空洞。
 - 拆除建筑采用 swap-remove 紧缩，确保活跃槽位始终连续排列。
+- **单次遍历生命周期**：列访问器返回的 `.subarray()` 视图以及 `cols.slotOf(id)` 返回的 `slot` 下标**仅在下一次 `editFactory`、`undo` 或 `redo` 调用前有效**。扩容会重新分配底层 `ArrayBuffer`，删除建筑时 swap-remove 也会把末尾建筑移入空槽位，切勿跨事务缓存列切片或槽位号。
 
 ## 2. 三层单调版本号
 
 借助 `BuildingColumns` 上的三层单调版本号，下游可精确跳过不必要的缓存重建：
 
-- `cols.revision`：任何结构、几何或配置改动均递增。
-- `cols.geometryRevision`：仅位置、朝向、倾角、四向形态或堆叠变化时递增（改配方/过滤不变，空间网格、渲染分块与 BVH 可直接跳过重建）。
+- `cols.revision`：任何已提交的变更（结构、几何、原地升降级 `itemId` 或配方/过滤等配置）均会递增。
+- `cols.geometryRevision`：仅位置、朝向、倾角、四向布局（`variant`）、堆叠或建筑总数变化时递增。纯属性修改与**原地升降级 `itemId`**（锚点位姿未变）不会递增 `geometryRevision`；若下游渲染网格或材质依赖建筑等级 `itemId`，应同时检查 `cols.revision`（或比对 `cols.itemId[slot]`）。
 - `cols.topologyRevision`：仅增删建筑或传送带/带口/槽位连线变化时递增。
