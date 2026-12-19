@@ -16,7 +16,7 @@
 import type { ConveyorBelt, ConveyorBeltPath } from "../contracts.js";
 import { BuildingKind, type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
 import type { FactoryViewBinding } from "../engine/view.js";
-import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
+import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade/read.js";
 import {
   type CubicBezier3,
   DEGREES_PER_RADIAN_F32,

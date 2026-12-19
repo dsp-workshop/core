@@ -28,9 +28,10 @@ export interface BeltRecord {
   readonly itemId: number;
   readonly position: readonly [number, number, number];
   readonly endPosition?: readonly [number, number, number];
-  readonly outputKey?: string;
-  readonly inputKey?: string;
-  readonly key: string;
+  /** Signed integer connection keys: `target` uses `+id`, `source` uses `-id`, `0` means none. */
+  readonly outputKey: number;
+  readonly inputKey: number;
+  readonly key: number;
 }
 
 interface BlueprintArea {
@@ -211,7 +212,7 @@ export function collectOverlapRecordsForSlots(
   const store = binding.store;
   const includesFn = binding.isFiltered ? (s: number) => binding.includesSlot(s) : undefined;
   const out: BeltRecord[] = [];
-  const prefix = side === "target" ? "t:" : "s:";
+  const sideSign = side === "target" ? 1 : -1;
 
   for (let i = 0; i < slots.length; i += 1) {
     const slot = slots[i]!;
@@ -243,29 +244,29 @@ export function collectOverlapRecordsForSlots(
       endPosition = [ex, ey, ez];
     }
 
-    let outputKey: string | undefined;
-    let inputKey: string | undefined;
+    let outputKey = 0;
+    let inputKey = 0;
     if (kindCode === KIND_CODE.ConveyorBelt) {
       const outSlot = store.beltOutSlot[slot] ?? -1;
       const bIdx = store.sparseIndex[slot] ?? -1;
       if (outSlot >= 0 && (includesFn === undefined || includesFn(outSlot))) {
-        outputKey = `${prefix}${store.buildingId[outSlot] ?? 0}`;
+        outputKey = sideSign * (store.buildingId[outSlot] ?? 0);
       } else if (bIdx >= 0) {
         const outPortSlot = store.beltPool.outPortBuildingSlot[bIdx] ?? -1;
         if (outPortSlot >= 0 && (includesFn === undefined || includesFn(outPortSlot))) {
-          outputKey = `${prefix}${store.buildingId[outPortSlot] ?? 0}`;
+          outputKey = sideSign * (store.buildingId[outPortSlot] ?? 0);
         }
       }
       if (bIdx >= 0) {
         const inPortSlot = store.beltPool.inPortBuildingSlot[bIdx] ?? -1;
         if (inPortSlot >= 0 && (includesFn === undefined || includesFn(inPortSlot))) {
-          inputKey = `${prefix}${store.buildingId[inPortSlot] ?? 0}`;
+          inputKey = sideSign * (store.buildingId[inPortSlot] ?? 0);
         }
       }
-      if (inputKey === undefined) {
+      if (inputKey === 0) {
         const mainIn = resolveMainInputSlot(store, slot, includesFn);
         if (mainIn >= 0) {
-          inputKey = `${prefix}${store.buildingId[mainIn] ?? 0}`;
+          inputKey = sideSign * (store.buildingId[mainIn] ?? 0);
         }
       }
     }
@@ -278,7 +279,7 @@ export function collectOverlapRecordsForSlots(
       endPosition,
       outputKey,
       inputKey,
-      key: `${prefix}${id}`,
+      key: sideSign * id,
     });
   }
   return out;
@@ -349,7 +350,7 @@ export function findBeltOverlapPairs(
 
   const area = measureArea(records);
   const shiftedPositions: Point[] = new Array(records.length);
-  const byKey = new Map<string, number>();
+  const byKey = new Map<number, number>();
   const buckets = new Map<BeltBucketKey, number[]>();
   const incoming = new Int32Array(records.length).fill(-1);
   let beltCount = 0;
@@ -395,7 +396,7 @@ export function findBeltOverlapPairs(
   const hasExplicitInput = new Uint8Array(records.length);
   for (let i = 0; i < records.length; i += 1) {
     const r = records[i]!;
-    const inIdx = r.inputKey !== undefined ? (byKey.get(r.inputKey) ?? -1) : -1;
+    const inIdx = r.inputKey !== 0 ? (byKey.get(r.inputKey) ?? -1) : -1;
     incoming[i] = inIdx;
     if (inIdx >= 0) {
       hasExplicitInput[i] = 1;
@@ -403,13 +404,17 @@ export function findBeltOverlapPairs(
   }
   for (let i = 0; i < records.length; i += 1) {
     const r = records[i]!;
-    if (!isBelt(r.itemId) || r.outputKey === undefined) continue;
+    if (!isBelt(r.itemId) || r.outputKey === 0) continue;
     const outIdx = byKey.get(r.outputKey) ?? -1;
     if (outIdx >= 0 && isBelt(records[outIdx]!.itemId) && hasExplicitInput[outIdx] === 0) {
-      // Only fill `incoming` when no deterministic `inputKey` exists, tie-breaking by `key`
-      // so T-junction overlap detection never depends on building insertion order.
+      // Only fill `incoming` when no deterministic `inputKey` exists, tie-breaking by
+      // `(side, id)` so T-junction overlap detection never depends on building insertion order.
       const prev = incoming[outIdx]!;
-      if (prev < 0 || r.key < records[prev]!.key) {
+      const prevRec = prev >= 0 ? records[prev]! : undefined;
+      if (
+        prevRec === undefined ||
+        (r.side !== prevRec.side ? r.side === "source" : r.id < prevRec.id)
+      ) {
         incoming[outIdx] = i;
       }
     }
@@ -443,8 +448,8 @@ export function findBeltOverlapPairs(
     const sp = shiftedPositions[later]!;
     const beforeFirst = incoming[earlier]!;
     const beforeSecond = incoming[later]!;
-    const afterFirst = first.outputKey !== undefined ? (byKey.get(first.outputKey) ?? -1) : -1;
-    const afterSecond = second.outputKey !== undefined ? (byKey.get(second.outputKey) ?? -1) : -1;
+    const afterFirst = first.outputKey !== 0 ? (byKey.get(first.outputKey) ?? -1) : -1;
+    const afterSecond = second.outputKey !== 0 ? (byKey.get(second.outputKey) ?? -1) : -1;
     const firstInterior = beforeFirst >= 0 && afterFirst >= 0;
     const secondInterior = beforeSecond >= 0 && afterSecond >= 0;
 

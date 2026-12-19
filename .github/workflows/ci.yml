@@ -48,7 +48,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12.16.1
 
       - name: Install workspace dependencies
         run: pnpm install --no-frozen-lockfile

@@ -32,7 +32,7 @@ import {
   KIND_CODE,
   slotOf,
 } from "../engine/factory-store.js";
-import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
+import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade/read.js";
 import {
   toWorld,
   transformVec3ByQuat,

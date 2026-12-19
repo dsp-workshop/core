@@ -11,7 +11,7 @@
  *   - `diagnoseMerge` evaluates pasting a transformed `source` view onto `target` without
  *     mutating either store, scaling with `O(|source| log |target|)` rather than `O(|target|)`.
  * - Caching & zero-scan fast paths:
- *   - `SOURCE_SELF_DIAG_CACHE` (`WeakMap` keyed by `stateVersion` + `maxLatitude`) reuses
+ *   - `SOURCE_SELF_DIAG_CACHE` (`WeakMap` keyed by `diagnosticRevision` + `maxLatitude`) reuses
  *     rigid-invariant source self-diagnostics across repeated preview drags.
  *   - `STORE_MERGE_AUX_CACHE` (`StoreMergeAuxIndex`, keyed by `geometryRevision`) caches
  *     target Y-bounds, spacing-group slot lists, and HoloBeacon count so `diagnoseMerge`
@@ -849,7 +849,7 @@ function getSlotScaleX(
 }
 
 interface SelfDiagCacheEntry {
-  readonly stateVersion: number;
+  readonly diagnosticRevision: number;
   readonly maxLatKey: number;
   readonly modeKey: DiagnosticLatitudeMode;
   readonly centerYKey: number;
@@ -874,7 +874,7 @@ function runSingleViewDiagnostics(
   const cached = !binding.isFiltered ? SOURCE_SELF_DIAG_CACHE.get(store) : undefined;
   if (
     cached !== undefined &&
-    cached.stateVersion === store.stateVersion &&
+    cached.diagnosticRevision === store.diagnosticRevision &&
     cached.maxLatKey === maxLatKey &&
     cached.modeKey === modeKey &&
     Object.is(cached.centerYKey, centerYKey)
@@ -887,7 +887,7 @@ function runSingleViewDiagnostics(
     const empty: readonly Diagnostic[] = Object.freeze([]);
     if (!binding.isFiltered) {
       SOURCE_SELF_DIAG_CACHE.set(store, {
-        stateVersion: store.stateVersion,
+        diagnosticRevision: store.diagnosticRevision,
         maxLatKey,
         modeKey,
         centerYKey,
@@ -1366,7 +1366,7 @@ function runSingleViewDiagnostics(
   const frozen = Object.freeze(diagnostics);
   if (!binding.isFiltered) {
     SOURCE_SELF_DIAG_CACHE.set(store, {
-      stateVersion: store.stateVersion,
+      diagnosticRevision: store.diagnosticRevision,
       maxLatKey,
       modeKey,
       centerYKey,

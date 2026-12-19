@@ -187,7 +187,7 @@ describe("core spec gate", () => {
       .replace(
         "  createFactory,\n",
         "",
-      )}\nimport { createFactory as _origCreateFactory } from "./facade.js";\nexport function createFactory(extra: number): ReturnType<typeof _origCreateFactory> {\n  void extra;\n  return _origCreateFactory();\n}\n`;
+      )}\nimport { createFactory as _origCreateFactory } from "./facade/read.js";\nexport function createFactory(extra: number): ReturnType<typeof _origCreateFactory> {\n  void extra;\n  return _origCreateFactory();\n}\n`;
     fs.writeFileSync(srcPath, updated, "utf8");
 
     const result = runCheckSpec(tmpDir);

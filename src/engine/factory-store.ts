@@ -563,6 +563,8 @@ export interface FactoryStore {
   revision: number;
   geometryRevision: number;
   topologyRevision: number;
+  /** Monotonic counter bumped only when geometry, topology, or building `itemId` changes. */
+  diagnosticRevision: number;
   activeEdit: EditHook | null;
   commitListeners: Set<CommitListener> | null;
 
@@ -953,6 +955,7 @@ export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryS
     revision: 0,
     geometryRevision: 0,
     topologyRevision: 0,
+    diagnosticRevision: 0,
     activeEdit: null,
     commitListeners: null,
 
@@ -1043,6 +1046,7 @@ export function createFactoryStoreForClone(
     revision: 0,
     geometryRevision: 0,
     topologyRevision: 0,
+    diagnosticRevision: 0,
     activeEdit: null,
     commitListeners: null,
 

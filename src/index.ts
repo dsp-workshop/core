@@ -11,6 +11,10 @@
  * Internal SoA stores, mutation sessions, and spatial indices remain encapsulated behind
  * `WeakMap`-backed handles so callers cannot bypass invariants or mutate outside transactions.
  */
+export {
+  projectBlueprintToFactory as blueprintToFactory,
+  projectFactoryToBlueprint as factoryToBlueprint,
+} from "./blueprint/facade.js";
 export type { BlueprintExportOptions } from "./blueprint/projection.js";
 export {
   type AssemblingMachineItemId,
@@ -254,16 +258,12 @@ export type {
 } from "./engine/columns-view.js";
 export { FactoryError, FactoryErrorCode } from "./engine/error.js";
 export { BuildingKind } from "./engine/factory-store.js";
+export { editFactory } from "./facade/draft.js";
 export {
   cloneFactory,
   createFactory,
-  decodeFactorySnapshot as decodeFactory,
-  editFactory,
-  encodeFactorySnapshot as encodeFactory,
   filterFactory,
-  projectBlueprintToFactory as blueprintToFactory,
-  projectFactoryToBlueprint as factoryToBlueprint,
-} from "./facade.js";
+} from "./facade/read.js";
 export { createHistory } from "./history/index.js";
 export type {
   CircularSector,
@@ -273,3 +273,7 @@ export type {
   Quaternion,
   Vector3,
 } from "./math/vec3.js";
+export {
+  decodeFactorySnapshot as decodeFactory,
+  encodeFactorySnapshot as encodeFactory,
+} from "./snapshot/facade.js";

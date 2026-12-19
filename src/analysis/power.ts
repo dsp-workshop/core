@@ -19,7 +19,7 @@ import type { PowerConsumer, PowerNode, PowerSupplier } from "../contracts.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import { type FactoryStore, KIND_CODE, slotOf } from "../engine/factory-store.js";
-import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade.js";
+import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade/read.js";
 import {
   exchangeRotation,
   GRID_METRES,

@@ -261,6 +261,7 @@ interface FactoryPatchData {
   readonly ops: readonly PatchOp[];
   readonly dirtyGeometry: boolean;
   readonly dirtyTopology: boolean;
+  readonly dirtyDiagnostic: boolean;
 }
 
 /**
@@ -1217,6 +1218,7 @@ export class EditSession {
   closed = false;
   dirtyGeometry = false;
   dirtyTopology = false;
+  dirtyDiagnostic = false;
 
   constructor(store: FactoryStore) {
     this.store = store;
@@ -1306,6 +1308,9 @@ export class EditSession {
     this.delta.onUpdate(buildingId);
     if (markGeometry) {
       this.dirtyGeometry = true;
+    }
+    if (field === "itemId") {
+      this.dirtyDiagnostic = true;
     }
   }
 
@@ -2126,6 +2131,7 @@ export function runEditWithResult<T>(
   const preRevision = store.revision;
   const preGeometryRevision = store.geometryRevision;
   const preTopologyRevision = store.topologyRevision;
+  const preDiagnosticRevision = store.diagnosticRevision;
 
   let result: T;
   try {
@@ -2145,6 +2151,7 @@ export function runEditWithResult<T>(
       store.revision = preRevision;
       store.geometryRevision = preGeometryRevision;
       store.topologyRevision = preTopologyRevision;
+      store.diagnosticRevision = preDiagnosticRevision;
       store.activeEdit = null;
     }
     throw error;
@@ -2158,11 +2165,15 @@ export function runEditWithResult<T>(
   }
 
   store.revision += 1;
+  const dirtyDiagnostic = session.dirtyGeometry || session.dirtyTopology || session.dirtyDiagnostic;
   if (session.dirtyGeometry) {
     store.geometryRevision += 1;
   }
   if (session.dirtyTopology) {
     store.topologyRevision += 1;
+  }
+  if (dirtyDiagnostic) {
+    store.diagnosticRevision += 1;
   }
   store.stateVersion += 1;
 
@@ -2176,6 +2187,7 @@ export function runEditWithResult<T>(
     ops: patchOps,
     dirtyGeometry: session.dirtyGeometry,
     dirtyTopology: session.dirtyTopology,
+    dirtyDiagnostic,
   });
   notifyCommit(store, patch, "edit", session.delta.toDelta());
   return { result, patch };
@@ -2238,6 +2250,9 @@ export function applyPatch(
   if (data.dirtyTopology) {
     store.topologyRevision += 1;
   }
+  if (data.dirtyDiagnostic) {
+    store.diagnosticRevision += 1;
+  }
   store.stateVersion += 1;
 
   const reversedInverse = inverseOps.reverse();
@@ -2250,6 +2265,7 @@ export function applyPatch(
     ops: reversedInverse,
     dirtyGeometry: data.dirtyGeometry,
     dirtyTopology: data.dirtyTopology,
+    dirtyDiagnostic: data.dirtyDiagnostic,
   });
   notifyCommit(store, inversePatch, "replay", delta.toDelta());
   return inversePatch;

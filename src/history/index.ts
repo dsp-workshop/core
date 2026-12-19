@@ -21,7 +21,7 @@ import type { Factory, FactoryHistory, HistoryOptions, HistoryStep } from "../co
 import { applyPatch, type FactoryPatch } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import { subscribeCommit } from "../engine/factory-store.js";
-import { requireFactoryStore } from "../facade.js";
+import { requireFactoryStore } from "../facade/registry.js";
 
 interface HistoryEntry {
   step: HistoryStep;

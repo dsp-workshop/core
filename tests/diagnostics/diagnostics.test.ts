@@ -849,4 +849,72 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
       ),
     ).toBe(true);
   });
+
+  it("reuses cached diagnostics on recipe/filter edits and invalidates on itemId/geometry/topology/replay changes", () => {
+    const factory = createFactory();
+    const history = createHistory(factory);
+    let asmId = 0;
+    let beltAId = 0;
+    let beltBId = 0;
+
+    editFactory(factory, (d) => {
+      asmId = d.buildings.add({
+        itemId: ItemId.AssemblingMachineMkI,
+        position: { x: 0, y: 0, z: 0 },
+      }).id;
+      beltAId = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 10, y: 0, z: 0 },
+      }).id;
+      beltBId = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkI,
+        position: { x: 10.16, y: 0, z: 0 },
+      }).id;
+    });
+
+    const initial = diagnoseFactory(factory);
+    expect(initial.some((d) => d.code === DiagnosticCode.BELT_OVERLAP)).toBe(true);
+
+    // Pure metadata edits (recipeId) must preserve cached diagnostics reference.
+    editFactory(factory, (d) => {
+      const asm = d.buildings.get(asmId);
+      if (asm?.kind !== "AssemblingMachine") throw new Error("Expected assembler");
+      asm.recipeId = 5;
+    });
+    const afterRecipe = diagnoseFactory(factory);
+    expect(afterRecipe).toBe(initial);
+
+    // Changing belt itemId tier changes BELT_OVERLAP and must invalidate the cache.
+    editFactory(factory, (d) => {
+      const belt = d.buildings.get(beltAId);
+      if (belt?.kind !== "ConveyorBelt") throw new Error("Expected belt");
+      belt.itemId = ItemId.ConveyorBeltMkII;
+    });
+    const afterTier = diagnoseFactory(factory);
+    expect(afterTier).not.toBe(initial);
+    expect(afterTier.some((d) => d.code === DiagnosticCode.BELT_OVERLAP)).toBe(false);
+
+    // Undo / redo must also invalidate diagnostics cache for itemId changes.
+    history.undo();
+    const afterUndo = diagnoseFactory(factory);
+    expect(afterUndo).not.toBe(afterTier);
+    expect(afterUndo.some((d) => d.code === DiagnosticCode.BELT_OVERLAP)).toBe(true);
+
+    history.redo();
+    const afterRedo = diagnoseFactory(factory);
+    expect(afterRedo).not.toBe(afterUndo);
+    expect(afterRedo.some((d) => d.code === DiagnosticCode.BELT_OVERLAP)).toBe(false);
+
+    // Topology changes must invalidate cache even when itemId and positions are unchanged.
+    editFactory(factory, (d) => {
+      const a = d.buildings.get(beltAId);
+      const b = d.buildings.get(beltBId);
+      if (a?.kind !== "ConveyorBelt" || b?.kind !== "ConveyorBelt") {
+        throw new Error("Expected belts");
+      }
+      d.buildings.connect(a, b);
+    });
+    const afterConnect = diagnoseFactory(factory);
+    expect(afterConnect).not.toBe(afterRedo);
+  });
 });

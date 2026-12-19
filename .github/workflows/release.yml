@@ -18,16 +18,48 @@ jobs:
         with:
           path: core
 
+      - name: Resolve matching upstream release tags
+        id: resolve-upstream
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
+            echo "::error::Release tag '$TAG' does not match vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          MINOR="${BASH_REMATCH[1]}"
+          resolve_tag() {
+            local repo="$1"
+            local matched
+            matched="$(git ls-remote --tags --refs "https://github.com/${repo}.git" "refs/tags/v${MINOR}.*" \
+              | awk '{print $2}' \
+              | sed 's|^refs/tags/||' \
+              | grep -E "^v${MINOR}\.[0-9]+$" \
+              | sort -V \
+              | tail -n 1 || true)"
+            if [ -z "$matched" ]; then
+              echo "::error::No release tag matching v${MINOR}.* found in ${repo}"
+              exit 1
+            fi
+            echo "$matched"
+          }
+          BP_TAG="$(resolve_tag dsp-workshop/blueprint)"
+          CAT_TAG="$(resolve_tag dsp-workshop/catalog)"
+          echo "Resolved upstream tags: blueprint=${BP_TAG}, catalog=${CAT_TAG}"
+          echo "blueprint_ref=${BP_TAG}" >> "$GITHUB_OUTPUT"
+          echo "catalog_ref=${CAT_TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Checkout upstream blueprint
         uses: actions/checkout@v4
         with:
           repository: dsp-workshop/blueprint
+          ref: ${{ steps.resolve-upstream.outputs.blueprint_ref }}
           path: blueprint
 
       - name: Checkout upstream catalog
         uses: actions/checkout@v4
         with:
           repository: dsp-workshop/catalog
+          ref: ${{ steps.resolve-upstream.outputs.catalog_ref }}
           path: catalog
 
       - name: Synthesize pnpm workspace
@@ -48,7 +80,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12.16.1
 
       - name: Install workspace dependencies
         run: pnpm install --no-frozen-lockfile
