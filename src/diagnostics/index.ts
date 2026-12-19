@@ -788,6 +788,8 @@ function computeQueryScaleX(
   if (latCtx.mode === DiagnosticLatitudeMode.Narrowest) {
     return selfScaleX;
   }
+  // `box` is an `Aabb3` in Unity Y-up world metres (X = east, Y = elevation, Z = north), so
+  // `box.minZ..maxZ` is the meridional north-south span corresponding to factory grid `Y`.
   const reachGrids = maxOtherReachM / GRID_METRES;
   const minY = box.minZ / GRID_METRES - reachGrids;
   const maxY = box.maxZ / GRID_METRES + reachGrids;

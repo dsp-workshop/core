@@ -1,14 +1,18 @@
 /**
- * Zero-copy typed-array column facade (`Factory.buildings.columns`) for renderers and bulk analyzers.
+ * Zero-copy typed-array column facade (`Factory.buildings.columns`) for renderers and bulk
+ * analyzers.
  *
- * Design intent:
+ * Design intent & lifetime invariants:
  * - Exposes only dense `[0..count - 1]` `.subarray()` views over primary SoA columns, hiding
  *   over-allocated capacity slack and stripping mutating typed-array methods (`set`, `fill`,
  *   `copyWithin`, `reverse`, `sort`) from the TypeScript type contract.
- * - Exposes three monotonic dirty counters (`revision`, `geometryRevision`, `topologyRevision`)
- *   so renderers and spatial caches can skip rebuilds when only unrelated metadata changed
- *   (e.g., recipe/filter edits bump `revision` without bumping `geometryRevision` or
- *   `topologyRevision`).
+ * - Ephemeral single-pass lifetime: `.subarray()` slices and `slot` indices returned by `slotOf`
+ *   must not be cached across `editFactory`, `undo`, or `redo` calls; capacity growth reallocates
+ *   backing `ArrayBuffer`s and swap-remove compacts trailing entities into vacated slots.
+ * - Revision semantics: `revision` bumps on every committed mutation (including in-place `itemId`
+ *   tier upgrades and recipe/filter edits), whereas `geometryRevision` bumps only when anchor
+ *   poses, splitter `variant`, stacks, or entity membership change (`itemId` upgrades preserve
+ *   poses and therefore leave `geometryRevision` unchanged).
  */
 import { type FactoryStore, slotOf } from "./factory-store.js";
 

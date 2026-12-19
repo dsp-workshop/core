@@ -19,8 +19,12 @@
  * - Bit-packed `flags` column: Single-uint32 bitfields encode settings for turrets, logistics
  *   distributors, battlefield analysis bases, ray receivers, energy exchangers, ejectors, and
  *   tanks without extra sparse pool overhead.
- * - Three monotonic dirty counters (`revision`, `geometryRevision`, `topologyRevision`) allow
- *   renderers and diagnostic caches to invalidate only the subsystems affected by an edit.
+ * - Four monotonic dirty counters (`revision`, `geometryRevision`, `topologyRevision`,
+ *   `diagnosticRevision`) allow renderers and diagnostic caches to invalidate only affected
+ *   subsystems: `revision` bumps on every committed edit (including `itemId` tier upgrades and
+ *   setting changes); `geometryRevision` bumps on pose, `variant`, stack, or add/remove changes;
+ *   `topologyRevision` bumps on add/remove or edge changes; `diagnosticRevision` bumps whenever
+ *   geometry, topology, or building `itemId` changes.
  */
 import {
   BUILDING_SPECS,

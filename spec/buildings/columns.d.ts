@@ -33,13 +33,27 @@ export type BuildingUint8Column = BuildingColumnView<Uint8Array>;
  * Exposed via `factory.buildings.columns`. Every typed-array slice has exact length `count`
  * covering slots `0..count - 1` without holes so downstreams (instanced 3D renderers, spatial
  * index builders, analytics, simulators) can iterate linearly with zero per-building allocation.
+ *
+ * Lifetime & revision contract:
+ * - `.subarray()` views and `slot` indices returned by `slotOf` are valid only until the next
+ *   `editFactory`, `undo`, or `redo` call (capacity growth reallocates backing `ArrayBuffer`s and
+ *   swap-remove compacts trailing slots).
+ * - In-place building tier changes (`itemId`) increment `revision` without incrementing
+ *   `geometryRevision` because anchor poses remain unchanged; consumers whose visual model or
+ *   collider depends on `itemId` must track `revision` (or compare `itemId` per slot).
  */
 export interface BuildingColumns {
   /** Number of active buildings in the factory. */
   readonly count: number;
-  /** Monotonic revision incremented on any structural, geometric, or setting mutation. */
+  /**
+   * Monotonic revision incremented on any structural, geometric, tier (`itemId`), or setting
+   * mutation.
+   */
   readonly revision: number;
-  /** Monotonic revision incremented when building positions, yaws, tilts, variants, or stacks change. */
+  /**
+   * Monotonic revision incremented when building positions, yaws, tilts, variants, stacks, or
+   * counts change (`itemId` tier changes leave `geometryRevision` unchanged).
+   */
   readonly geometryRevision: number;
   /** Monotonic revision incremented when buildings are added/removed or belt/port/slot connections change. */
   readonly topologyRevision: number;
