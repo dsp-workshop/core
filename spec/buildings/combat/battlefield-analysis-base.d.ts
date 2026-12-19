@@ -4,6 +4,7 @@ import type {
   CanStack,
   FixedArrayDraft,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -50,6 +51,8 @@ export interface BattlefieldAnalysisBase
   readonly kind: typeof BuildingKind.BattlefieldAnalysisBase;
   /** Fixed Battlefield Analysis Base item identifier. */
   readonly itemId: typeof ItemId.BattlefieldAnalysisBase;
+  /** Nine physical sorter slots ordered by native slot index (`0..8`). */
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   /** Always `undefined`; a Battlefield Analysis Base cannot be stacked on top of another building. */
   readonly stackBottom: undefined;
   /** Immediately overlying Mk.II storage depot, or `undefined` if none. */

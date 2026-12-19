@@ -4,6 +4,7 @@ import type {
   BuildingKind,
   CanStack,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -27,6 +28,10 @@ export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce, Ca
   readonly kind: typeof BuildingKind.Lab;
   /** Active lab tier. */
   readonly itemId: LabItemId;
+  /** Twelve physical sorter slots on the ground/base layer (`stackBottom === undefined`), or an empty tuple on stacked upper layers. */
+  readonly slots:
+    | readonly []
+    | readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   /** Whether the lab stack is in technology research mode (`recipeId` is `undefined` when `true`). */
   readonly researchMode: boolean;
   /** Matrix synthesis recipe shared across the stack, or `undefined` when unconfigured or in research mode. */

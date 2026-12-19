@@ -3,6 +3,7 @@ import type { ChemicalPlantRecipeId } from "../../catalog/recipes.js";
 import type {
   BuildingKind,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -21,6 +22,8 @@ export interface ChemicalPlant extends UprightBuilding, HasSlots, CanProduce, Ca
   readonly kind: typeof BuildingKind.ChemicalPlant;
   /** Active chemical plant tier. */
   readonly itemId: ChemicalPlantItemId;
+  /** Eight physical sorter slots ordered by native slot index (`0..7`). */
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   /** Active catalog recipe identifier, or `undefined` if unconfigured. */
   readonly recipeId: ChemicalPlantRecipeId | undefined;
 }

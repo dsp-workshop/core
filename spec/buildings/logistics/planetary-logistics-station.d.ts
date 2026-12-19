@@ -2,6 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type {
   BuildingKind,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -11,6 +12,8 @@ import type {
   CanPlanetaryTransportDraft,
   CanStationStore,
   CanStationStoreDraft,
+  StationStore,
+  StationStoreDraft,
 } from "./capabilities.js";
 
 /** Creation options for adding a {@link PlanetaryLogisticsStation} via {@link BuildingDraftCollection.add}. */
@@ -35,6 +38,10 @@ export interface PlanetaryLogisticsStation
   readonly kind: typeof BuildingKind.PlanetaryLogisticsStation;
   /** Fixed planetary logistics station item identifier. */
   readonly itemId: typeof ItemId.PlanetaryLogisticsStation;
+  /** Twelve physical ground conveyor belt ports ordered by native port index (`0..11`). */
+  readonly ports: readonly [Port, Port, Port, Port, Port, Port, Port, Port, Port, Port, Port, Port];
+  /** Four bulk item storage entries (`0..3`). */
+  readonly storage: readonly [StationStore, StationStore, StationStore, StationStore];
 }
 
 /** Mutable {@link PlanetaryLogisticsStation} handle valid only inside an active `editFactory` session. */
@@ -45,4 +52,12 @@ export interface PlanetaryLogisticsStationDraft
     >,
     CanChargeDraft,
     CanStationStoreDraft,
-    CanPlanetaryTransportDraft {}
+    CanPlanetaryTransportDraft {
+  /** Four mutable bulk item storage handles (`0..3`). */
+  readonly storage: readonly [
+    StationStoreDraft,
+    StationStoreDraft,
+    StationStoreDraft,
+    StationStoreDraft,
+  ];
+}

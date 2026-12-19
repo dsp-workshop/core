@@ -3,6 +3,7 @@ import type { Vector3 } from "../../geometry.js";
 import type {
   BuildingKind,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -20,6 +21,8 @@ export interface WaterPump extends UprightBuilding, HasPorts, CanConsumePower {
   readonly kind: typeof BuildingKind.WaterPump;
   /** Fixed water pump item identifier. */
   readonly itemId: typeof ItemId.WaterPump;
+  /** Single physical conveyor belt output port (`[ports[0]]`). */
+  readonly ports: readonly [Port];
   /**
    * Resolves the four water-intake locations in factory grid coordinates (all four intakes must
    * sit over liquid with sufficient depth in-game).

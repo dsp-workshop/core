@@ -2,6 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type {
   BuildingKind,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -19,6 +20,8 @@ export interface EMRailEjector extends UprightBuilding, HasSlots, CanConsumePowe
   readonly kind: typeof BuildingKind.EMRailEjector;
   /** Fixed EM-Rail Ejector item identifier. */
   readonly itemId: typeof ItemId.EMRailEjector;
+  /** Four physical sorter slots ordered by native slot index (`0..3`). */
+  readonly slots: readonly [Slot, Slot, Slot, Slot];
   /** Target Dyson swarm orbit index (`1..20`), or `undefined` if unassigned (defaults to `undefined`). */
   readonly orbitId: number | undefined;
   /** Whether to automatically switch to another valid Dyson swarm orbit when the target orbit is out of pitch range (defaults to `false`). */

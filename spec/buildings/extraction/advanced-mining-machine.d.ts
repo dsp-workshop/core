@@ -3,6 +3,7 @@ import type { OrientedRect } from "../../geometry.js";
 import type {
   BuildingKind,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -24,6 +25,8 @@ export interface AdvancedMiningMachine extends UprightBuilding, HasPorts, CanCon
   readonly kind: typeof BuildingKind.AdvancedMiningMachine;
   /** Fixed advanced mining machine item identifier. */
   readonly itemId: typeof ItemId.AdvancedMiningMachine;
+  /** Nine physical conveyor belt output ports ordered by native port index (`0..8`). */
+  readonly ports: readonly [Port, Port, Port, Port, Port, Port, Port, Port, Port];
   /** Mining speed percentage in `100..300` (defaults to `100`). */
   readonly miningSpeed: number;
   /** Fixed cargo stack count for belt outputs (`1..4`), or `undefined` to follow researched technology cap (defaults to `undefined`). */

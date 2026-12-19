@@ -2,6 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type {
   BuildingKind,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -32,6 +33,8 @@ export interface EnergyExchanger extends UprightBuilding, HasPorts, CanSupplyPow
   readonly kind: typeof BuildingKind.EnergyExchanger;
   /** Fixed energy exchanger item identifier. */
   readonly itemId: typeof ItemId.EnergyExchanger;
+  /** Four physical conveyor belt ports ordered by native port index (`0..3`). */
+  readonly ports: readonly [Port, Port, Port, Port];
   /** Active operating mode (defaults to {@link EnergyExchangerMode.Idle}). */
   readonly mode: EnergyExchangerMode;
 }

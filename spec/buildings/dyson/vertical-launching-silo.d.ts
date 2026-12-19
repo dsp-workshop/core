@@ -2,6 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type {
   BuildingKind,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -19,6 +20,8 @@ export interface VerticalLaunchingSilo extends UprightBuilding, HasSlots, CanCon
   readonly kind: typeof BuildingKind.VerticalLaunchingSilo;
   /** Fixed vertical launching silo item identifier. */
   readonly itemId: typeof ItemId.VerticalLaunchingSilo;
+  /** Three physical sorter slots ordered by native slot index (`0..2`). */
+  readonly slots: readonly [Slot, Slot, Slot];
   /** Whether sandbox boost mode (rapid launching) is enabled (defaults to `false`). */
   readonly sandboxBoost: boolean;
 }

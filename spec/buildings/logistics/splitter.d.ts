@@ -36,6 +36,8 @@ export interface Splitter extends UprightBuilding, HasPorts, CanStack {
   readonly kind: typeof BuildingKind.Splitter;
   /** Fixed splitter item identifier. */
   readonly itemId: typeof ItemId.Splitter;
+  /** Four physical conveyor belt ports ordered by native port index (`0..3`). */
+  readonly ports: readonly [Port, Port, Port, Port];
   /** Physical port arrangement variant (`A = 0`, `B = 1`, `C = 2`). */
   readonly layout: SplitterLayout;
   /** Active priority input port, or `undefined` if none. */

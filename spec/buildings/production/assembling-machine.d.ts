@@ -3,6 +3,7 @@ import type { AssemblingMachineRecipeId } from "../../catalog/recipes.js";
 import type {
   BuildingKind,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -21,6 +22,8 @@ export interface AssemblingMachine extends UprightBuilding, HasSlots, CanProduce
   readonly kind: typeof BuildingKind.AssemblingMachine;
   /** Active assembling machine tier. */
   readonly itemId: AssemblingMachineItemId;
+  /** Twelve physical sorter slots ordered by native slot index (`0..11`). */
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   /** Active catalog recipe identifier, or `undefined` if unconfigured. */
   readonly recipeId: AssemblingMachineRecipeId | undefined;
 }

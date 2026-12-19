@@ -2,6 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type {
   BuildingKind,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -19,4 +20,6 @@ export interface OilExtractor extends UprightBuilding, HasPorts, CanConsumePower
   readonly kind: typeof BuildingKind.OilExtractor;
   /** Fixed oil extractor item identifier. */
   readonly itemId: typeof ItemId.OilExtractor;
+  /** Single physical conveyor belt output port (`[ports[0]]`). */
+  readonly ports: readonly [Port];
 }

@@ -53,8 +53,8 @@ editFactory(factory, (draft) => {
     input: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
     output: { position: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
   });
-  draft.buildings.connect(belt, sorter.input);
-  draft.buildings.connect(sorter.output, depot.slots[0]!);
+  draft.buildings.connect(belt, sorter);
+  draft.buildings.connect(sorter, depot.slots[0]);
 
   // 2. 四向分流器形态（layout）与优先输出过滤（需先连接对应输出口）
   const splitter = draft.buildings.add({
@@ -63,7 +63,7 @@ editFactory(factory, (draft) => {
     position: { x: 6, y: 0, z: 0 },
   });
   const outBelt = draft.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 6, y: 2, z: 0 } });
-  draft.buildings.connect(splitter.ports[0]!, outBelt);
+  draft.buildings.connect(splitter.ports[0], outBelt);
   splitter.priorityOutput = splitter.ports[0];
   splitter.priorityFilterId = ItemId.IronIngot;
 
@@ -72,8 +72,8 @@ editFactory(factory, (draft) => {
     itemId: ItemId.PlanetaryLogisticsStation,
     position: { x: 20, y: 0, z: 0 },
   });
-  pls.storage[0]!.itemId = ItemId.TitaniumIngot;
-  pls.storage[0]!.maxCount = 10000;
+  pls.storage[0].itemId = ItemId.TitaniumIngot;
+  pls.storage[0].maxCount = 10000;
   pls.localModes[0] = TransportMode.Demand;
   pls.portBindings[0] = 0; // 将 0 号带口绑定输出 0 号仓储槽物料
 });

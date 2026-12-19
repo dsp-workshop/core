@@ -3,6 +3,7 @@ import type {
   BuildingKind,
   CanStack,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -23,6 +24,8 @@ export interface StorageTank extends UprightBuilding, HasPorts, CanStack {
   readonly kind: typeof BuildingKind.StorageTank;
   /** Fixed fluid storage tank item identifier. */
   readonly itemId: typeof ItemId.StorageTank;
+  /** Four physical conveyor belt ports ordered by native port index (`0..3`). */
+  readonly ports: readonly [Port, Port, Port, Port];
   /** Whether fluid input is enabled (defaults to `true`). */
   readonly inputEnabled: boolean;
   /** Whether fluid output is enabled (defaults to `true`). */

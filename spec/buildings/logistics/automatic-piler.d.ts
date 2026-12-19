@@ -3,6 +3,7 @@ import type {
   BuildingKind,
   CanStack,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -28,6 +29,8 @@ export interface AutomaticPiler extends UprightBuilding, HasPorts, CanStack, Can
   readonly kind: typeof BuildingKind.AutomaticPiler;
   /** Fixed automatic piler item identifier. */
   readonly itemId: typeof ItemId.AutomaticPiler;
+  /** Two physical conveyor belt ports ordered by native port index (`0..1`). */
+  readonly ports: readonly [Port, Port];
   /** Immediately underlying automatic piler, or `undefined` if unstacked. */
   readonly stackBottom: AutomaticPiler | undefined;
   /** Immediately overlying automatic piler, or `undefined` if none. */

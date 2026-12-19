@@ -3,6 +3,7 @@ import type { CircularSector } from "../../geometry.js";
 import type {
   BuildingKind,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -20,6 +21,8 @@ export interface MiningMachine extends UprightBuilding, HasPorts, CanConsumePowe
   readonly kind: typeof BuildingKind.MiningMachine;
   /** Fixed mining machine item identifier. */
   readonly itemId: typeof ItemId.MiningMachine;
+  /** Single physical conveyor belt output port (`[ports[0]]`). */
+  readonly ports: readonly [Port];
   /**
    * Resolves this mining machine's horizontal vein-coverage sector in factory grid coordinates
    * (native `7.75 m` radius, `acos(0.73)` half-angle, apex offset `1.2 m` along its mining face).

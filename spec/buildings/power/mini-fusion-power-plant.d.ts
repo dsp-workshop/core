@@ -2,6 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type {
   BuildingKind,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -19,4 +20,6 @@ export interface MiniFusionPowerPlant extends UprightBuilding, HasSlots, CanSupp
   readonly kind: typeof BuildingKind.MiniFusionPowerPlant;
   /** Fixed mini fusion power plant item identifier. */
   readonly itemId: typeof ItemId.MiniFusionPowerPlant;
+  /** Five physical sorter slots ordered by native slot index (`0..4`). */
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot];
 }

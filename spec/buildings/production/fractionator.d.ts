@@ -2,6 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type {
   BuildingKind,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -19,4 +20,6 @@ export interface Fractionator extends UprightBuilding, HasPorts, CanConsumePower
   readonly kind: typeof BuildingKind.Fractionator;
   /** Fixed fractionator item identifier. */
   readonly itemId: typeof ItemId.Fractionator;
+  /** Three physical conveyor belt ports ordered by native port index (`0..2`). */
+  readonly ports: readonly [Port, Port, Port];
 }

@@ -408,6 +408,7 @@ export interface SplitterInitOptions extends UprightBuildingInitOptions {
 export interface Splitter extends UprightBuilding, HasPorts, CanStack {
   readonly kind: typeof BuildingKind.Splitter;
   readonly itemId: typeof ItemId.Splitter;
+  readonly ports: readonly [Port, Port, Port, Port];
   readonly layout: SplitterLayout;
   readonly priorityInput: Port | undefined;
   readonly priorityOutput: Port | undefined;
@@ -497,6 +498,7 @@ export interface FractionatorInitOptions extends UprightBuildingInitOptions {
 export interface Fractionator extends UprightBuilding, HasPorts, CanConsumePower {
   readonly kind: typeof BuildingKind.Fractionator;
   readonly itemId: typeof ItemId.Fractionator;
+  readonly ports: readonly [Port, Port, Port];
 }
 
 /** Creation options for adding an {@link AssemblingMachine} via {@link FactoryDraft.add}. */
@@ -508,6 +510,7 @@ export interface AssemblingMachineInitOptions extends UprightBuildingInitOptions
 export interface AssemblingMachine extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.AssemblingMachine;
   readonly itemId: AssemblingMachineItemId;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly recipeId: AssemblingMachineRecipeId | undefined;
 }
 
@@ -528,6 +531,7 @@ export interface SmelterInitOptions extends UprightBuildingInitOptions {
 export interface Smelter extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.Smelter;
   readonly itemId: SmelterItemId;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly recipeId: SmelterRecipeId | undefined;
 }
 
@@ -546,6 +550,7 @@ export interface ChemicalPlantInitOptions extends UprightBuildingInitOptions {
 export interface ChemicalPlant extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.ChemicalPlant;
   readonly itemId: ChemicalPlantItemId;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly recipeId: ChemicalPlantRecipeId | undefined;
 }
 
@@ -564,6 +569,7 @@ export interface OilRefineryInitOptions extends UprightBuildingInitOptions {
 export interface OilRefinery extends UprightBuilding, HasSlots, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.OilRefinery;
   readonly itemId: typeof ItemId.OilRefinery;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly recipeId: OilRefineryRecipeId | undefined;
 }
 
@@ -585,6 +591,7 @@ export interface MiniatureParticleCollider
     CanConsumePower {
   readonly kind: typeof BuildingKind.MiniatureParticleCollider;
   readonly itemId: typeof ItemId.MiniatureParticleCollider;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly recipeId: MiniatureParticleColliderRecipeId | undefined;
 }
 
@@ -604,6 +611,9 @@ export interface LabInitOptions extends UprightBuildingInitOptions {
 export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.Lab;
   readonly itemId: LabItemId;
+  readonly slots:
+    | readonly []
+    | readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly researchMode: boolean;
   readonly recipeId: LabRecipeId | undefined;
   readonly stackBottom: Lab | undefined;
@@ -670,6 +680,7 @@ export interface ThermalPowerPlantInitOptions extends UprightBuildingInitOptions
 export interface ThermalPowerPlant extends UprightBuilding, HasSlots, CanSupplyPower {
   readonly kind: typeof BuildingKind.ThermalPowerPlant;
   readonly itemId: typeof ItemId.ThermalPowerPlant;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot];
 }
 
 /** Creation options for adding a {@link SolarPanel} via {@link FactoryDraft.add}. */
@@ -703,6 +714,7 @@ export interface RayReceiverInitOptions extends UprightBuildingInitOptions {
 export interface RayReceiver extends UprightBuilding, HasPorts, CanSupplyPower {
   readonly kind: typeof BuildingKind.RayReceiver;
   readonly itemId: typeof ItemId.RayReceiver;
+  readonly ports: readonly [Port, Port];
   readonly mode: RayReceiverMode;
 }
 
@@ -720,6 +732,7 @@ export interface EnergyExchangerInitOptions extends UprightBuildingInitOptions {
 export interface EnergyExchanger extends UprightBuilding, HasPorts, CanSupplyPower {
   readonly kind: typeof BuildingKind.EnergyExchanger;
   readonly itemId: typeof ItemId.EnergyExchanger;
+  readonly ports: readonly [Port, Port, Port, Port];
   readonly mode: EnergyExchangerMode;
 }
 
@@ -737,6 +750,7 @@ export interface ArtificialStarInitOptions extends UprightBuildingInitOptions {
 export interface ArtificialStar extends UprightBuilding, HasSlots, CanSupplyPower {
   readonly kind: typeof BuildingKind.ArtificialStar;
   readonly itemId: typeof ItemId.ArtificialStar;
+  readonly slots: readonly [Slot, Slot, Slot, Slot];
   readonly sandboxBoost: boolean;
 }
 
@@ -754,6 +768,7 @@ export interface MiniFusionPowerPlantInitOptions extends UprightBuildingInitOpti
 export interface MiniFusionPowerPlant extends UprightBuilding, HasSlots, CanSupplyPower {
   readonly kind: typeof BuildingKind.MiniFusionPowerPlant;
   readonly itemId: typeof ItemId.MiniFusionPowerPlant;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot];
 }
 
 /** Creation options for adding a {@link GeothermalPowerStation} via {@link FactoryDraft.add}. */
@@ -785,6 +800,7 @@ export interface DepotMkIInitOptions extends UprightBuildingInitOptions {
 export interface DepotMkI extends UprightBuilding, HasSlots, CanStack, CanGridStore {
   readonly kind: typeof BuildingKind.DepotMkI;
   readonly itemId: typeof ItemId.DepotMkI;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly stackBottom: DepotMkI | Splitter | undefined;
   readonly stackTop: DepotMkI | LogisticsDistributor | undefined;
 }
@@ -801,6 +817,7 @@ export interface DepotMkIIInitOptions extends UprightBuildingInitOptions {
 export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanGridStore {
   readonly kind: typeof BuildingKind.DepotMkII;
   readonly itemId: typeof ItemId.DepotMkII;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly stackBottom: DepotMkII | BattlefieldAnalysisBase | undefined;
   readonly stackTop: DepotMkII | LogisticsDistributor | undefined;
 }
@@ -817,6 +834,7 @@ export interface StorageTankInitOptions extends UprightBuildingInitOptions {
 export interface StorageTank extends UprightBuilding, HasPorts, CanStack {
   readonly kind: typeof BuildingKind.StorageTank;
   readonly itemId: typeof ItemId.StorageTank;
+  readonly ports: readonly [Port, Port, Port, Port];
   readonly inputEnabled: boolean;
   readonly outputEnabled: boolean;
   readonly stackBottom: StorageTank | undefined;
@@ -844,6 +862,8 @@ export interface PlanetaryLogisticsStation
     CanPlanetaryTransport {
   readonly kind: typeof BuildingKind.PlanetaryLogisticsStation;
   readonly itemId: typeof ItemId.PlanetaryLogisticsStation;
+  readonly ports: readonly [Port, Port, Port, Port, Port, Port, Port, Port, Port, Port, Port, Port];
+  readonly storage: readonly [StationStore, StationStore, StationStore, StationStore];
 }
 
 /** Mutable {@link PlanetaryLogisticsStation} handle valid only inside an active `editFactory` session. */
@@ -854,7 +874,14 @@ export interface PlanetaryLogisticsStationDraft
     >,
     CanChargeDraft,
     CanStationStoreDraft,
-    CanPlanetaryTransportDraft {}
+    CanPlanetaryTransportDraft {
+  readonly storage: readonly [
+    StationStoreDraft,
+    StationStoreDraft,
+    StationStoreDraft,
+    StationStoreDraft,
+  ];
+}
 
 /** Creation options for adding an {@link InterstellarLogisticsStation} via {@link FactoryDraft.add}. */
 export interface InterstellarLogisticsStationInitOptions extends UprightBuildingInitOptions {
@@ -872,6 +899,8 @@ export interface InterstellarLogisticsStation
     CanInterstellarTransport {
   readonly kind: typeof BuildingKind.InterstellarLogisticsStation;
   readonly itemId: typeof ItemId.InterstellarLogisticsStation;
+  readonly ports: readonly [Port, Port, Port, Port, Port, Port, Port, Port, Port, Port, Port, Port];
+  readonly storage: readonly [StationStore, StationStore, StationStore, StationStore, StationStore];
 }
 
 /** Mutable {@link InterstellarLogisticsStation} handle valid only inside an active `editFactory` session. */
@@ -886,7 +915,15 @@ export interface InterstellarLogisticsStationDraft
     CanChargeDraft,
     CanStationStoreDraft,
     CanPlanetaryTransportDraft,
-    CanInterstellarTransportDraft {}
+    CanInterstellarTransportDraft {
+  readonly storage: readonly [
+    StationStoreDraft,
+    StationStoreDraft,
+    StationStoreDraft,
+    StationStoreDraft,
+    StationStoreDraft,
+  ];
+}
 
 /** Creation options for adding a {@link MiningMachine} via {@link FactoryDraft.add}. */
 export interface MiningMachineInitOptions extends UprightBuildingInitOptions {
@@ -897,6 +934,7 @@ export interface MiningMachineInitOptions extends UprightBuildingInitOptions {
 export interface MiningMachine extends UprightBuilding, HasPorts, CanConsumePower {
   readonly kind: typeof BuildingKind.MiningMachine;
   readonly itemId: typeof ItemId.MiningMachine;
+  readonly ports: readonly [Port];
   resolveMiningArea(): CircularSector;
 }
 
@@ -909,6 +947,7 @@ export interface WaterPumpInitOptions extends UprightBuildingInitOptions {
 export interface WaterPump extends UprightBuilding, HasPorts, CanConsumePower {
   readonly kind: typeof BuildingKind.WaterPump;
   readonly itemId: typeof ItemId.WaterPump;
+  readonly ports: readonly [Port];
   resolveWaterIntakes(): readonly Vector3[];
 }
 
@@ -921,6 +960,7 @@ export interface OilExtractorInitOptions extends UprightBuildingInitOptions {
 export interface OilExtractor extends UprightBuilding, HasPorts, CanConsumePower {
   readonly kind: typeof BuildingKind.OilExtractor;
   readonly itemId: typeof ItemId.OilExtractor;
+  readonly ports: readonly [Port];
 }
 
 /** Creation options for adding an {@link AdvancedMiningMachine} via {@link FactoryDraft.add}. */
@@ -932,6 +972,7 @@ export interface AdvancedMiningMachineInitOptions extends UprightBuildingInitOpt
 export interface AdvancedMiningMachine extends UprightBuilding, HasPorts, CanConsumePower {
   readonly kind: typeof BuildingKind.AdvancedMiningMachine;
   readonly itemId: typeof ItemId.AdvancedMiningMachine;
+  readonly ports: readonly [Port, Port, Port, Port, Port, Port, Port, Port, Port];
   readonly miningSpeed: number;
   readonly outputStackSize: number | undefined;
   readonly localMode: typeof TransportMode.Storage | typeof TransportMode.Supply;
@@ -956,6 +997,7 @@ export interface EMRailEjectorInitOptions extends UprightBuildingInitOptions {
 export interface EMRailEjector extends UprightBuilding, HasSlots, CanConsumePower {
   readonly kind: typeof BuildingKind.EMRailEjector;
   readonly itemId: typeof ItemId.EMRailEjector;
+  readonly slots: readonly [Slot, Slot, Slot, Slot];
   readonly orbitId: number | undefined;
   readonly autoOrbit: boolean;
   readonly sandboxBoost: boolean;
@@ -977,6 +1019,7 @@ export interface VerticalLaunchingSiloInitOptions extends UprightBuildingInitOpt
 export interface VerticalLaunchingSilo extends UprightBuilding, HasSlots, CanConsumePower {
   readonly kind: typeof BuildingKind.VerticalLaunchingSilo;
   readonly itemId: typeof ItemId.VerticalLaunchingSilo;
+  readonly slots: readonly [Slot, Slot, Slot];
   readonly sandboxBoost: boolean;
 }
 
@@ -994,6 +1037,7 @@ export interface AutomaticPilerInitOptions extends UprightBuildingInitOptions {
 export interface AutomaticPiler extends UprightBuilding, HasPorts, CanStack, CanConsumePower {
   readonly kind: typeof BuildingKind.AutomaticPiler;
   readonly itemId: typeof ItemId.AutomaticPiler;
+  readonly ports: readonly [Port, Port];
   readonly stackBottom: AutomaticPiler | undefined;
   readonly stackTop: AutomaticPiler | undefined;
 }
@@ -1372,6 +1416,7 @@ export interface BattlefieldAnalysisBase
     CanCharge {
   readonly kind: typeof BuildingKind.BattlefieldAnalysisBase;
   readonly itemId: typeof ItemId.BattlefieldAnalysisBase;
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly stackBottom: undefined;
   readonly stackTop: DepotMkII | undefined;
   readonly autoPick: boolean;

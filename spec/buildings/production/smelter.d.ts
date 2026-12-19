@@ -3,6 +3,7 @@ import type { SmelterRecipeId } from "../../catalog/recipes.js";
 import type {
   BuildingKind,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -21,6 +22,8 @@ export interface Smelter extends UprightBuilding, HasSlots, CanProduce, CanConsu
   readonly kind: typeof BuildingKind.Smelter;
   /** Active smelter tier. */
   readonly itemId: SmelterItemId;
+  /** Twelve physical sorter slots ordered by native slot index (`0..11`). */
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   /** Active catalog recipe identifier, or `undefined` if unconfigured. */
   readonly recipeId: SmelterRecipeId | undefined;
 }

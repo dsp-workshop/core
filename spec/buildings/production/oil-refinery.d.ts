@@ -3,6 +3,7 @@ import type { OilRefineryRecipeId } from "../../catalog/recipes.js";
 import type {
   BuildingKind,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -21,6 +22,8 @@ export interface OilRefinery extends UprightBuilding, HasSlots, CanProduce, CanC
   readonly kind: typeof BuildingKind.OilRefinery;
   /** Fixed oil refinery item identifier. */
   readonly itemId: typeof ItemId.OilRefinery;
+  /** Nine physical sorter slots ordered by native slot index (`0..8`). */
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   /** Active catalog recipe identifier, or `undefined` if unconfigured. */
   readonly recipeId: OilRefineryRecipeId | undefined;
 }

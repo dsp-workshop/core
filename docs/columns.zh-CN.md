@@ -11,11 +11,11 @@ const cols = factory.buildings.columns;
 const { count, buildingId, itemId, posX, posY, posZ, yaw, recipeId } = cols;
 
 for (let slot = 0; slot < count; slot += 1) {
-  const id = buildingId[slot]!;
-  const item = itemId[slot]!;
-  const x = posX[slot]!;
-  const y = posY[slot]!;
-  const z = posZ[slot]!;
+  const id = buildingId[slot];
+  const item = itemId[slot];
+  const x = posX[slot];
+  const y = posY[slot];
+  const z = posZ[slot];
   void id, item, x, y, z, yaw[slot], recipeId[slot];
 }
 

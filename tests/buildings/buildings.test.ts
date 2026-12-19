@@ -681,6 +681,75 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
     expect(bottomRead.researchMode).toBe(true);
     expect(topRead.researchMode).toBe(true);
   });
+
+  it("narrows concrete ports, slots, and station storage to fixed-length tuples without non-null assertions", () => {
+    const factory = createFactory();
+    let plsId = 0;
+    let ilsId = 0;
+
+    editFactory(factory, (d) => {
+      const depotPos = { x: 0, y: 2, z: 0 };
+      const depot = d.buildings.add({ itemId: ItemId.DepotMkI, position: depotPos });
+      const depotSlot0Pos = slotWorldPos(ItemId.DepotMkI, depotPos, 0, 0);
+      const belt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: depotSlot0Pos.x, y: depotSlot0Pos.y - 1, z: 0 },
+      });
+      const sorter = d.buildings.add({
+        itemId: ItemId.SorterMkIII,
+        input: {
+          position: { x: depotSlot0Pos.x, y: depotSlot0Pos.y - 1, z: 0 },
+          rotation: { x: 0, y: 0, z: 0, w: 1 },
+        },
+        output: { position: depotSlot0Pos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      });
+      // Direct tuple indexing under noUncheckedIndexedAccess without `!` or `mustAt`:
+      d.buildings.connect(belt, sorter);
+      d.buildings.connect(sorter, depot.slots[0]);
+
+      const splitter = d.buildings.add({
+        itemId: ItemId.Splitter,
+        layout: SplitterLayout.B,
+        position: { x: 10, y: 0, z: 0 },
+      });
+      const outBelt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 10, y: 2, z: 0 },
+      });
+      d.buildings.connect(splitter.ports[0], outBelt);
+      splitter.priorityOutput = splitter.ports[0];
+      splitter.priorityFilterId = ItemId.IronIngot;
+
+      const pls = d.buildings.add({
+        itemId: ItemId.PlanetaryLogisticsStation,
+        position: { x: 30, y: 0, z: 0 },
+      });
+      pls.storage[0].itemId = ItemId.TitaniumIngot;
+      pls.storage[3].itemId = ItemId.CopperIngot;
+      pls.portBindings[0] = 0;
+      plsId = pls.id;
+
+      const ils = d.buildings.add({
+        itemId: ItemId.InterstellarLogisticsStation,
+        position: { x: 70, y: 0, z: 0 },
+      });
+      ils.storage[4].itemId = ItemId.SpaceWarper;
+      ilsId = ils.id;
+    });
+
+    const plsRead = factory.buildings.get(plsId);
+    const ilsRead = factory.buildings.get(ilsId);
+    if (
+      plsRead?.kind !== BuildingKind.PlanetaryLogisticsStation ||
+      ilsRead?.kind !== BuildingKind.InterstellarLogisticsStation
+    ) {
+      throw new Error("Expected logistics stations");
+    }
+    expect(plsRead.storage[0].itemId).toBe(ItemId.TitaniumIngot);
+    expect(plsRead.storage[3].itemId).toBe(ItemId.CopperIngot);
+    expect(plsRead.ports[11].index).toBe(11);
+    expect(ilsRead.storage[4].itemId).toBe(ItemId.SpaceWarper);
+  });
 });
 
 describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, and power resolvers", () => {

@@ -3,6 +3,7 @@ import type {
   BuildingKind,
   CanStack,
   HasSlots,
+  Slot,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -28,6 +29,8 @@ export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanGridS
   readonly kind: typeof BuildingKind.DepotMkII;
   /** Fixed Mk.II storage depot item identifier. */
   readonly itemId: typeof ItemId.DepotMkII;
+  /** Twelve physical sorter slots ordered by native slot index (`0..11`). */
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   /** Immediately underlying Mk.II storage depot or Battlefield Analysis Base, or `undefined` if unstacked. */
   readonly stackBottom: DepotMkII | BattlefieldAnalysisBase | undefined;
   /** Immediately overlying Mk.II storage depot or logistics distributor, or `undefined` if none. */

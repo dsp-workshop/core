@@ -2,6 +2,7 @@ import type { ItemId } from "../../catalog/items.js";
 import type {
   BuildingKind,
   HasPorts,
+  Port,
   UprightBuilding,
   UprightBuildingInitOptions,
 } from "../building.js";
@@ -30,6 +31,8 @@ export interface RayReceiver extends UprightBuilding, HasPorts, CanSupplyPower {
   readonly kind: typeof BuildingKind.RayReceiver;
   /** Fixed ray receiver item identifier. */
   readonly itemId: typeof ItemId.RayReceiver;
+  /** Two physical conveyor belt ports ordered by native port index (`0..1`). */
+  readonly ports: readonly [Port, Port];
   /** Active operating mode (defaults to {@link RayReceiverMode.PowerGeneration}). */
   readonly mode: RayReceiverMode;
 }
