@@ -106,60 +106,65 @@ describe("diagnostics calibration parity", () => {
     }
   });
 
-  it("produces zero false-positive diagnostics across all 94 valid real-game blueprints and expected edge diagnostics for the 6 elevated/negative fixtures", () => {
-    const researchRoot = path.resolve(import.meta.dirname, "..", "..", "..", "research");
-    const manifestPath = path.join(researchRoot, "fixtures", "blueprints", "manifest.json");
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as FixtureManifest;
-    let checked = 0;
-    const validFailures: { readonly id: string; readonly diags: unknown }[] = [];
+  const researchRoot = path.resolve(import.meta.dirname, "..", "..", "..", "research");
+  const manifestPath = path.join(researchRoot, "fixtures", "blueprints", "manifest.json");
 
-    for (const sample of manifest.samples) {
-      if (UNSUPPORTED_FIXTURE_IDS.has(sample.id)) continue;
-      checked += 1;
-      const bpText = fs.readFileSync(path.join(researchRoot, sample.path), "utf8").trim();
-      const factory = blueprintToFactory(decodeBlueprint(bpText));
-      const diags = diagnoseFactory(factory);
-      if (
-        sample.id === "power/power-chain-tesla" ||
-        sample.id === "power/power-chain-wireless" ||
-        sample.id === "power/power-chain-satellite"
-      ) {
-        expect(diags).toEqual([
-          { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 3 }] },
-          { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 4 }] },
-          { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 5 }] },
-        ]);
-        continue;
-      }
-      if (sample.id === "power/detached-lab") {
-        expect(diags).toEqual([
-          { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 2 }] },
-        ]);
-        continue;
-      }
-      if (sample.id === "belts/near-parallel") {
-        expect(diags).toHaveLength(4);
-        expect(diags.every((d) => d.code === "BELT_OVERLAP")).toBe(true);
-        continue;
-      }
-      if (sample.id === "inserters/aligned-copy") {
-        expect(diags).toEqual([
-          {
-            code: "COLLIDE",
-            refs: [
-              { kind: "building", buildingId: 15 },
-              { kind: "building", buildingId: 16 },
-            ],
-          },
-        ]);
-        continue;
-      }
-      if (diags.length > 0) {
-        validFailures.push({ id: sample.id, diags });
-      }
-    }
+  // External blueprint fixture corpus is optional in standalone checkouts and CI.
+  it.skipIf(!fs.existsSync(manifestPath))(
+    "produces zero false-positive diagnostics across all 94 valid real-game blueprints and expected edge diagnostics for the 6 elevated/negative fixtures",
+    () => {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as FixtureManifest;
+      let checked = 0;
+      const validFailures: { readonly id: string; readonly diags: unknown }[] = [];
 
-    expect(checked).toBe(100);
-    expect(validFailures, JSON.stringify(validFailures, null, 2)).toEqual([]);
-  });
+      for (const sample of manifest.samples) {
+        if (UNSUPPORTED_FIXTURE_IDS.has(sample.id)) continue;
+        checked += 1;
+        const bpText = fs.readFileSync(path.join(researchRoot, sample.path), "utf8").trim();
+        const factory = blueprintToFactory(decodeBlueprint(bpText));
+        const diags = diagnoseFactory(factory);
+        if (
+          sample.id === "power/power-chain-tesla" ||
+          sample.id === "power/power-chain-wireless" ||
+          sample.id === "power/power-chain-satellite"
+        ) {
+          expect(diags).toEqual([
+            { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 3 }] },
+            { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 4 }] },
+            { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 5 }] },
+          ]);
+          continue;
+        }
+        if (sample.id === "power/detached-lab") {
+          expect(diags).toEqual([
+            { code: "NEED_GROUND", refs: [{ kind: "building", buildingId: 2 }] },
+          ]);
+          continue;
+        }
+        if (sample.id === "belts/near-parallel") {
+          expect(diags).toHaveLength(4);
+          expect(diags.every((d) => d.code === "BELT_OVERLAP")).toBe(true);
+          continue;
+        }
+        if (sample.id === "inserters/aligned-copy") {
+          expect(diags).toEqual([
+            {
+              code: "COLLIDE",
+              refs: [
+                { kind: "building", buildingId: 15 },
+                { kind: "building", buildingId: 16 },
+              ],
+            },
+          ]);
+          continue;
+        }
+        if (diags.length > 0) {
+          validFailures.push({ id: sample.id, diags });
+        }
+      }
+
+      expect(checked).toBe(100);
+      expect(validFailures, JSON.stringify(validFailures, null, 2)).toEqual([]);
+    },
+  );
 });
