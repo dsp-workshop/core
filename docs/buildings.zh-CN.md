@@ -8,21 +8,21 @@
 
 ## 1. 坐标系与角度约定
 
-不同于 `@dspws/catalog` 保留的 Unity 左手 `Y-up` 米制坐标（`x` 东西米、`y` 高度米、`z` 南北米），`@dspws/core` 中所有坐标、贝塞尔曲线与扇区统一采用**工厂网格 + 层高单位**（对齐 `float32`）：
+不同于 `@dspws/catalog` 保留的 Unity 左手 `Y-up` 米制坐标（`x` 东西米、`y` 高度米、`z` 南北米），`@dspws/core` 中所有坐标、贝塞尔曲线与扇区统一采用标准 `segment = 200` 球面（`R = 200.2 m`、`0.36°/行`）上的**统一行星网格与层高单位**（对齐 `float32`）：
 
-- **`position.x`（`posX`）**：东西向网格格数（`+X` 朝东；赤道 `1` 格 = `GRID_METRES ≈ 1.2579 m`）。
-- **`position.y`（`posY`）**：南北向经线网格格数（`+Y` 朝北；`y = 0` 为赤道或目标纬度安全带中轴）。
-- **`position.z`（`posZ`）**：垂直层高（`+Z` 朝上；`1` 层 = `LAYER_METRES = 4/3 m`，`0` 为地面层，注意单位不是米）。
-- **`yaw`**：水平偏航角（单位：度），以 **`+Y`（正北）为 `0°` 顺时针计量**：`0°` 朝北（`+Y`）、`90°` 朝东（`+X`）、`180°` 朝南（`-Y`）、`270°`（`-90°`）朝西（`-X`）。
-- **`tilt`**（传送带）：绕局部前进方向的滚转倾角（单位：度）。
-- **`Pose.rotation`**（分拣器双端点）：局部 `(东, 北, 上)` 工厂坐标系下的单位四元数（`{ x: 0, y: 0, z: 0, w: 1 }` 朝正北 `+Y`）。
+- `position.x`（`posX`）：东西向赤道角度网格数，按 `1000` 周期环绕（`+X` 朝东；赤道 `1` 格 = `GRID_METRES ≈ 1.2579 m`，常量由 `@dspws/catalog` 导出）。
+- `position.y`（`posY`）：南北向绝对纬度行号（`+Y` 朝北；`y = 0` 为赤道，可建造范围 `[-245, +245]`）。整颗行星按纬度分为 21 个原生纬度带，越靠近两极经度步距越粗（`stepX` 从赤道的 `1` 递增至极区的 `25`，纬度带周长从 `1000` 格递减至 `40` 格）。
+- `position.z`（`posZ`）：垂直层高（`+Z` 朝上；`1` 层 = `LAYER_METRES = 4/3 m`，常量由 `@dspws/catalog` 导出，`0` 为地面层）。
+- `yaw`：水平偏航角（单位：度），以 `+Y`（正北）为 `0°` 顺时针计量：`0°` 朝北（`+Y`）、`90°` 朝东（`+X`）、`180°` 朝南（`-Y`）、`270°`（`-90°`）朝西（`-X`）。
+- `tilt`（传送带）：绕局部前进方向的滚转倾角（单位：度）。
+- `Pose.rotation`（分拣器双端点）：局部 `(东, 北, 上)` 工厂坐标系下的单位四元数（`{ x: 0, y: 0, z: 0, w: 1 }` 朝正北 `+Y`）。
 
 ## 2. 正交能力混入（Capabilities）
 
 建筑句柄按能力正交组合：
 
-- `UprightBuilding`：单点网格坐标与水平 `yaw`（除双端点的 `Sorter` 外所有建筑均实现）。
-- `HasPorts`（`ports: readonly Port[]`）：固定物理传送带端口（四向分流器、分馏塔、储液罐、行星/星际物流站、大/小矿机、抽油/抽水机、能量枢纽、射线接收站等）。与原版玩法一致，所有端口均支持双向连接（既可接输入带也可接输出带）；调用 `draft.buildings.reverse(belt)` 时，除非遇到汇流冲突，两端所连建筑端口会随之自动翻转方向。
+- `UprightBuilding`：单点行星网格坐标与水平 `yaw`（除双端点的 `Sorter` 外所有建筑均实现）。
+- `HasPorts`（`ports: readonly Port[]`）：固定物理传送带端口（四向分流器、分馏塔、储液罐、行星/星际物流站、大/小矿机、抽油/抽水机、能量枢纽、射线接收站等）。在 `@dspws/core` 中，所有端口（包括采集建筑端口）在物理上均为双向——既可接输入带也可接输出带；调用 `draft.buildings.reverse(belt)` 时，除非遇到汇流冲突，两端所连建筑端口会随之自动翻转方向。
 - `HasSlots`（`slots: readonly Slot[]`）：固定物理分拣器槽位（制造台、熔炉、化工厂、精炼厂、粒子对撞机、研究站、储物仓、火力/聚变/人造恒星、电磁轨道弹射器、垂直发射井、战场分析基站等）。堆叠研究站只有底层（`stackBottom === undefined`）允许挂接分拣器。
 - `CanStack`（`stackBottom`、`stackTop`）：`draft.buildings.stack(top, bottom)` 按满科技上限校验以下原版堆叠规则：
   - 四向分流器叠四向分流器（最多 `8` 层，允许任意朝向）
@@ -37,24 +37,34 @@
 - `CanConnectPower` / `CanSupplyPower` / `CanConsumePower` / `CanCharge`：电网互联、区域供电覆盖、用电接收与充能上限。
 - `Turret` / `AmmoTurret` / `CanJoinTurretGroup` / `CanTarget*`：地面/低空/高空/太空目标优先级与炮塔分组。
 
-为贴合原版 UI 滑块与输入行为，`TrafficMonitor` 的草稿写入器会静默钳制越界数值：`offset` 钳制至 `[-5, 5]`，`targetRate` 钳制至上限 `7200` 个/分（`120` 个/秒），量化后 `<= 0.0001 s` 的极小正数 `soundLength` 归零为 `0`。负数、非有限值或 `> INT32_MAX` 仍会抛出 `OUT_OF_RANGE`。
+`TrafficMonitor` 草稿写入器按原版 UI 滑块规则逐项处理越界数值：`offset` 钳制至 `[-5, 5]`（非有限值抛 `INVALID_ARGUMENT`）；`targetRate` 钳制至上限 `7200` 个/分（`120` 个/秒；负数或非有限值抛 `OUT_OF_RANGE` / `INVALID_ARGUMENT`）；量化后 `<= 0.0001 s` 的极小正数 `soundLength` 归零为 `0`（负数、非有限值或 `> INT32_MAX` 抛 `OUT_OF_RANGE` / `INVALID_ARGUMENT`）。
 
 ### 常见复杂设施配置示例
 
+将 `Sorter` 连接到设施 `Slot` 时，分拣器对应端点的世界坐标必须与槽位物理位置（`getPrefab(itemId).slotPoses[slotIndex]`）重合在 `0.01 m` 以内。
+
 ```ts
+import { GRID_METRES, LAYER_METRES } from "@dspws/catalog";
 import { editFactory, ItemId, SplitterLayout, TransportMode } from "@dspws/core";
 
 editFactory(factory, (draft) => {
-  // 1. 双端点分拣器创建并连接传送带与建筑槽位
+  // 1. 双端点分拣器连接传送带与小储物仓南侧中央槽位（slot 7）
   const belt = draft.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 0, z: 0 } });
   const depot = draft.buildings.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 2, z: 0 } });
   const sorter = draft.buildings.add({
     itemId: ItemId.SorterMkIII,
     input: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
-    output: { position: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    output: {
+      position: {
+        x: 0,
+        y: Math.fround(2 - 1 / GRID_METRES),
+        z: Math.fround(-0.006 / LAYER_METRES),
+      },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+    },
   });
   draft.buildings.connect(belt, sorter);
-  draft.buildings.connect(sorter, depot.slots[0]);
+  draft.buildings.connect(sorter, depot.slots[7]);
 
   // 2. 四向分流器形态（layout）与优先输出过滤（需先连接对应输出口）
   const splitter = draft.buildings.add({
@@ -81,7 +91,7 @@ editFactory(factory, (draft) => {
 
 ## 3. 句柄绑定的懒解析器
 
-空间与拓扑派生关系全部按需计算并按工厂版本号缓存（自动遵守 `FactoryView` 视图边界）：
+空间与拓扑派生关系按需计算并按工厂版本号缓存（自动遵守 `FactoryView` 视图边界）：
 
 ```ts
 import { BuildingKind } from "@dspws/core";
@@ -114,5 +124,5 @@ for (const b of factory.buildings) {
 ```
 
 - 读取 `path.curves`、`path.pivotIndex`、`path.stepCount` 不会展开离散货物步进位姿，只有访问 `path.steps` 时才会按需计算。
-- `TrafficMonitor.resolveMonitoredBelt()`、`SprayCoater.resolveCargoBelt()` / `resolveProliferatorBelt()` 与 `AmmoTurret.resolveAmmoBelt()` 还原原版 `AddonPass` 激光探针匹配，底层基于版本号缓存的 3D 空间哈希。
-- `resolveConnectedPowerNodes()`、`resolvePoweredBuildings()` 与 `resolvePowerSuppliers()` 按原版电网规则，仅计算网格 XY 平面二维水平距离（忽略 Z 高度差），并由版本号缓存的 2D 空间哈希加速；堆叠研究站自动通过最底层可见节点共享供电接入点（`resolvePowerPlug()`）。
+- `TrafficMonitor.resolveMonitoredBelt()`、`SprayCoater.resolveCargoBelt()` / `resolveProliferatorBelt()` 与 `AmmoTurret.resolveAmmoBelt()` 在球面三维米制空间下匹配原版 `AddonPass` 激光探针几何。
+- `resolveConnectedPowerNodes()`、`resolvePoweredBuildings()` 与 `resolvePowerSuppliers()` 按原版电网规则计算球面 `z = 0` 地表弦长距离（忽略 `z` 高度差）；堆叠研究站通过最底层可见节点共享供电接入点（`resolvePowerPlug()`）。

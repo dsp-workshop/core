@@ -18,7 +18,7 @@
  *   one lazily allocated BVH that is garbage-collected with the store.
  */
 import { type FactoryStore, KIND_CODE, slotOf, subscribeCommit } from "../engine/factory-store.js";
-import { toMetres } from "../math/vec3.js";
+import { GRID_ANGLE, LAYER_METRES, SURFACE_RADIUS } from "../math/vec3.js";
 import {
   type Aabb3,
   BELT_COLLIDER_OFFSET_Y,
@@ -62,6 +62,8 @@ export class FactoryBvh {
   private right: Int32Array = new Int32Array(0);
   private height: Int32Array = new Int32Array(0);
   private nodeMask: Uint8Array = new Uint8Array(0);
+  // Leaves store immutable buildingId (not dense slot) so the tree stays immune to
+  // FactoryStore swap-remove slot churn and maps back to live slots during queryAabb.
   private nodeBuildingId: Int32Array = new Int32Array(0);
 
   private readonly idToLeaf = new Map<number, number>();
@@ -73,6 +75,7 @@ export class FactoryBvh {
   constructor(store: FactoryStore) {
     this.store = store;
     this.reserveNodes(Math.max(128, store.count * 2));
+    // Subscribe only to committed patches; callers must ensure store.activeEdit === null before sync().
     subscribeCommit(store, (_patch, _origin, delta) => {
       if (this.needsFullRebuild) {
         return;
@@ -97,7 +100,10 @@ export class FactoryBvh {
     });
   }
 
-  /** Ensures the tree matches the current committed state of `store`. */
+  /**
+   * Ensures the tree matches the current committed state of `store`.
+   * Precondition: `store.activeEdit === null` (mid-edit uncommitted mutations are not reflected).
+   */
   sync(): void {
     if (this.needsFullRebuild) {
       this.rebuildAll();
@@ -105,8 +111,33 @@ export class FactoryBvh {
     }
     if (this.dirtyUpdates.size > 0) {
       for (const id of this.dirtyUpdates) {
-        this.removeBuildingById(id);
         const slot = slotOf(this.store, id);
+        const existingLeaf = this.idToLeaf.get(id);
+        if (slot >= 0 && existingLeaf !== undefined) {
+          // Always invalidate obbCache so in-fat-box moves/rotations refresh narrow-phase OBBs.
+          this.obbCache.delete(id);
+          // Conveyor belts use a lightweight sphere bound and bypass computeBuildingBounds (OBB builder).
+          if ((this.store.kind[slot] ?? 0) !== KIND_CODE.ConveyorBelt) {
+            const computed = this.computeBuildingBounds(id, slot);
+            if (computed !== null) {
+              const a = computed.aabb;
+              // Non-geometric updates and tiny moves/rotations whose tight bounds remain inside the
+              // existing fat leaf skip remove + SAH re-insertion while keeping obbCache fresh.
+              if (
+                computed.mask === this.nodeMask[existingLeaf] &&
+                a.minX >= this.minX[existingLeaf]! &&
+                a.minY >= this.minY[existingLeaf]! &&
+                a.minZ >= this.minZ[existingLeaf]! &&
+                a.maxX <= this.maxX[existingLeaf]! &&
+                a.maxY <= this.maxY[existingLeaf]! &&
+                a.maxZ <= this.maxZ[existingLeaf]!
+              ) {
+                continue;
+              }
+            }
+          }
+        }
+        this.removeBuildingById(id);
         if (slot >= 0) {
           this.insertBuildingAtSlot(id, slot);
         }
@@ -140,6 +171,8 @@ export class FactoryBvh {
 
     let stackTop = 0;
     this.stack[stackTop++] = this.root;
+    const idToSlot = this.store.idToSlot;
+    const denseLen = idToSlot.length;
     while (stackTop > 0) {
       const node = this.stack[--stackTop]!;
       if (
@@ -155,8 +188,9 @@ export class FactoryBvh {
       }
       const l = this.left[node]!;
       if (l === NULL_NODE) {
+        // Translate the leaf's immutable buildingId to its current dense slot; skip if removed.
         const bId = this.nodeBuildingId[node]!;
-        const s = slotOf(this.store, bId);
+        const s = bId >= 1 && bId < denseLen ? idToSlot[bId]! : slotOf(this.store, bId);
         if (s >= 0) {
           outSlots.push(s);
         }
@@ -280,32 +314,45 @@ export class FactoryBvh {
     this.nodeCount -= 1;
   }
 
+  private writeBeltLeafBounds(leaf: number, id: number, slot: number): void {
+    const lat = Math.fround((this.store.posY[slot] ?? 0) * GRID_ANGLE);
+    const lon = Math.fround((this.store.posX[slot] ?? 0) * GRID_ANGLE);
+    const cosLat = Math.fround(Math.cos(lat));
+    const sinLat = Math.fround(Math.sin(lat));
+    const sinLon = Math.fround(Math.sin(lon));
+    const cosLon = Math.fround(Math.cos(lon));
+    const radius = Math.fround(
+      SURFACE_RADIUS + Math.fround((this.store.posZ[slot] ?? 0) * LAYER_METRES),
+    );
+    const ux = Math.fround(cosLat * sinLon);
+    const uy = sinLat;
+    const uz = Math.fround(-cosLat * cosLon);
+    const cr = radius + BELT_COLLIDER_OFFSET_Y;
+    const cx = ux * cr;
+    const cy = uy * cr;
+    const cz = uz * cr;
+    const r = BELT_COLLIDER_RADIUS;
+    const loX = cx - r;
+    const loY = cy - r;
+    const loZ = cz - r;
+    const hiX = cx + r;
+    const hiY = cy + r;
+    const hiZ = cz + r;
+    this.minX[leaf] = loX - fatMarginFor(loX);
+    this.minY[leaf] = loY - fatMarginFor(loY);
+    this.minZ[leaf] = loZ - fatMarginFor(loZ);
+    this.maxX[leaf] = hiX + fatMarginFor(hiX);
+    this.maxY[leaf] = hiY + fatMarginFor(hiY);
+    this.maxZ[leaf] = hiZ + fatMarginFor(hiZ);
+    this.nodeMask[leaf] = BVH_MASK_BELT;
+    this.nodeBuildingId[leaf] = id;
+  }
+
   private computeBuildingBounds(
     id: number,
     slot: number,
   ): { readonly aabb: Aabb3; readonly mask: number } | null {
     const kindCode = this.store.kind[slot] ?? 0;
-    if (kindCode === KIND_CODE.ConveyorBelt) {
-      const m = toMetres({
-        x: this.store.posX[slot] ?? 0,
-        y: this.store.posY[slot] ?? 0,
-        z: this.store.posZ[slot] ?? 0,
-      });
-      const cy = m.y + BELT_COLLIDER_OFFSET_Y;
-      const r = BELT_COLLIDER_RADIUS;
-      return {
-        mask: BVH_MASK_BELT,
-        aabb: {
-          minX: m.x - r,
-          minY: cy - r,
-          minZ: m.z - r,
-          maxX: m.x + r,
-          maxY: cy + r,
-          maxZ: m.z + r,
-        },
-      };
-    }
-
     const obbs = buildBuildingObbsForSlot(this.store, slot);
     this.obbCache.set(id, obbs);
     if (obbs.length === 0) {
@@ -314,6 +361,29 @@ export class FactoryBvh {
     let bounds = obbToAabb(obbs[0]!);
     for (let i = 1; i < obbs.length; i += 1) {
       bounds = unionAabb(bounds, obbToAabb(obbs[i]!));
+    }
+    // obbCache stores unfiltered full-store OBBs; filtered views can exclude a sorter's host
+    // building, lengthening that endpoint into a free end (0.35 m center shift + 0.35 m half-extent
+    // = 0.70 m reach). Pad sorter leaf AABBs by 0.72 m when either endpoint is slot-attached
+    // (2 === SORTER_TARGET_KIND.Slot) so broad-phase queries stay conservative when callers rebuild
+    // filtered sorter OBBs with includesFn.
+    if (kindCode === KIND_CODE.Sorter) {
+      const sIdx = this.store.sparseIndex[slot] ?? -1;
+      if (
+        sIdx >= 0 &&
+        (this.store.sorterPool.inTargetKind[sIdx] === 2 ||
+          this.store.sorterPool.outTargetKind[sIdx] === 2)
+      ) {
+        const pad = 0.72;
+        bounds = {
+          minX: bounds.minX - pad,
+          minY: bounds.minY - pad,
+          minZ: bounds.minZ - pad,
+          maxX: bounds.maxX + pad,
+          maxY: bounds.maxY + pad,
+          maxZ: bounds.maxZ + pad,
+        };
+      }
     }
     return {
       mask: kindCode === KIND_CODE.Sorter ? BVH_MASK_SORTER : BVH_MASK_FACILITY,
@@ -338,9 +408,17 @@ export class FactoryBvh {
     this.height[this.nodeCap - 1] = -1;
     this.freeList = 0;
 
-    const leaves: number[] = [];
+    const leaves = new Int32Array(count);
+    let leafCount = 0;
     for (let slot = 0; slot < count; slot += 1) {
       const id = this.store.buildingId[slot] ?? 0;
+      if ((this.store.kind[slot] ?? 0) === KIND_CODE.ConveyorBelt) {
+        const leaf = this.allocNode();
+        this.writeBeltLeafBounds(leaf, id, slot);
+        this.idToLeaf.set(id, leaf);
+        leaves[leafCount++] = leaf;
+        continue;
+      }
       const computed = this.computeBuildingBounds(id, slot);
       if (computed === null) continue;
       const leaf = this.allocNode();
@@ -353,21 +431,40 @@ export class FactoryBvh {
       this.nodeMask[leaf] = computed.mask;
       this.nodeBuildingId[leaf] = id;
       this.idToLeaf.set(id, leaf);
-      leaves.push(leaf);
+      leaves[leafCount++] = leaf;
     }
 
-    if (leaves.length > 0) {
-      this.root = this.buildTopDown(leaves, 0, leaves.length);
+    if (leafCount > 0) {
+      this.root = this.buildTopDown(leaves, 0, leafCount);
     }
     this.needsFullRebuild = false;
   }
 
-  private buildTopDown(leaves: number[], start: number, end: number): number {
+  private buildTopDown(leaves: Int32Array, start: number, end: number): number {
     const n = end - start;
     if (n === 1) {
       const leaf = leaves[start]!;
       this.parentOrNext[leaf] = NULL_NODE;
       return leaf;
+    }
+    if (n === 2) {
+      const leftNode = leaves[start]!;
+      const rightNode = leaves[start + 1]!;
+      const parent = this.allocNode();
+      this.left[parent] = leftNode;
+      this.right[parent] = rightNode;
+      this.parentOrNext[leftNode] = parent;
+      this.parentOrNext[rightNode] = parent;
+      this.parentOrNext[parent] = NULL_NODE;
+      this.height[parent] = 1;
+      this.nodeMask[parent] = this.nodeMask[leftNode]! | this.nodeMask[rightNode]!;
+      this.minX[parent] = Math.min(this.minX[leftNode]!, this.minX[rightNode]!);
+      this.minY[parent] = Math.min(this.minY[leftNode]!, this.minY[rightNode]!);
+      this.minZ[parent] = Math.min(this.minZ[leftNode]!, this.minZ[rightNode]!);
+      this.maxX[parent] = Math.max(this.maxX[leftNode]!, this.maxX[rightNode]!);
+      this.maxY[parent] = Math.max(this.maxY[leftNode]!, this.maxY[rightNode]!);
+      this.maxZ[parent] = Math.max(this.maxZ[leftNode]!, this.maxZ[rightNode]!);
+      return parent;
     }
 
     let bMinX = Number.POSITIVE_INFINITY;
@@ -417,7 +514,7 @@ export class FactoryBvh {
   }
 
   private partitionLeavesAroundMid(
-    leaves: number[],
+    leaves: Int32Array,
     leftInit: number,
     rightInit: number,
     k: number,
@@ -476,6 +573,13 @@ export class FactoryBvh {
   }
 
   private insertBuildingAtSlot(id: number, slot: number): void {
+    if ((this.store.kind[slot] ?? 0) === KIND_CODE.ConveyorBelt) {
+      const leaf = this.allocNode();
+      this.writeBeltLeafBounds(leaf, id, slot);
+      this.idToLeaf.set(id, leaf);
+      this.insertLeaf(leaf);
+      return;
+    }
     const computed = this.computeBuildingBounds(id, slot);
     if (computed === null) return;
     const leaf = this.allocNode();
@@ -489,6 +593,40 @@ export class FactoryBvh {
     this.nodeBuildingId[leaf] = id;
     this.idToLeaf.set(id, leaf);
     this.insertLeaf(leaf);
+  }
+
+  // Box2D-style incremental SAH insertion cost: surface-area growth of subtree `c` plus
+  // inherited expansion cost of ancestors above `c`.
+  private computeChildInsertCost(
+    c: number,
+    lMinX: number,
+    lMinY: number,
+    lMinZ: number,
+    lMaxX: number,
+    lMaxY: number,
+    lMaxZ: number,
+    inheritanceCost: number,
+  ): number {
+    const cArea = boxArea(
+      Math.min(this.minX[c]!, lMinX),
+      Math.min(this.minY[c]!, lMinY),
+      Math.min(this.minZ[c]!, lMinZ),
+      Math.max(this.maxX[c]!, lMaxX),
+      Math.max(this.maxY[c]!, lMaxY),
+      Math.max(this.maxZ[c]!, lMaxZ),
+    );
+    if (this.left[c]! === NULL_NODE) {
+      return cArea + inheritanceCost;
+    }
+    const oldArea = boxArea(
+      this.minX[c]!,
+      this.minY[c]!,
+      this.minZ[c]!,
+      this.maxX[c]!,
+      this.maxY[c]!,
+      this.maxZ[c]!,
+    );
+    return cArea - oldArea + inheritanceCost;
   }
 
   private removeBuildingById(id: number): void {
@@ -537,31 +675,26 @@ export class FactoryBvh {
       const cost = 2 * combinedArea;
       const inheritanceCost = 2 * (combinedArea - area);
 
-      const childCost = (c: number): number => {
-        const cArea = boxArea(
-          Math.min(this.minX[c]!, lMinX),
-          Math.min(this.minY[c]!, lMinY),
-          Math.min(this.minZ[c]!, lMinZ),
-          Math.max(this.maxX[c]!, lMaxX),
-          Math.max(this.maxY[c]!, lMaxY),
-          Math.max(this.maxZ[c]!, lMaxZ),
-        );
-        if (this.left[c]! === NULL_NODE) {
-          return cArea + inheritanceCost;
-        }
-        const oldArea = boxArea(
-          this.minX[c]!,
-          this.minY[c]!,
-          this.minZ[c]!,
-          this.maxX[c]!,
-          this.maxY[c]!,
-          this.maxZ[c]!,
-        );
-        return cArea - oldArea + inheritanceCost;
-      };
-
-      const cost1 = childCost(child1);
-      const cost2 = childCost(child2);
+      const cost1 = this.computeChildInsertCost(
+        child1,
+        lMinX,
+        lMinY,
+        lMinZ,
+        lMaxX,
+        lMaxY,
+        lMaxZ,
+        inheritanceCost,
+      );
+      const cost2 = this.computeChildInsertCost(
+        child2,
+        lMinX,
+        lMinY,
+        lMinZ,
+        lMaxX,
+        lMaxY,
+        lMaxZ,
+        inheritanceCost,
+      );
       if (cost < cost1 && cost < cost2) {
         break;
       }
@@ -748,7 +881,10 @@ function boxArea(
 
 const BVH_MAP = new WeakMap<FactoryStore, FactoryBvh>();
 
-/** Retrieves or creates the incrementally synchronized {@link FactoryBvh} for `store`. */
+/**
+ * Retrieves or creates the incrementally synchronized {@link FactoryBvh} for `store`.
+ * Precondition: `store.activeEdit === null` so the tree only observes committed revisions.
+ */
 export function getSyncedFactoryBvh(store: FactoryStore): FactoryBvh {
   let bvh = BVH_MAP.get(store);
   if (bvh === undefined) {

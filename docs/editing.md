@@ -49,12 +49,14 @@ If the callback throws at any point, every addition, removal, connection, revers
 
 Session guards prevent re-entrant or stale access:
 
+- `editFactory` is strictly synchronous; returning a promise or mutating asynchronously after the callback returns is not supported.
+- Before removing a building with `draft.buildings.remove()`, disconnect all links (`draft.buildings.disconnectAll(b)`) and unstack both `b` and `b.stackTop` if present; otherwise `remove()` throws `FactoryError("INVALID_STATE")`.
 - Calling `editFactory`, `diagnoseFactory`, `diagnoseMerge`, `encodeFactory`, `cloneFactory`, `factoryToBlueprint`, or `history.undo()`/`redo()` while an `editFactory` session is open on the same factory throws `FactoryError("EDIT_ACTIVE")`.
-- Calling mutators on a `FactoryDraft`, `BuildingDraftCollection`, or `*Draft` handle after `editFactory` returns throws `FactoryError("DRAFT_CLOSED")`.
+- After `editFactory` returns or throws, `*Draft` handles become read-only for identity checks and mutating through `FactoryDraft`, `BuildingDraftCollection`, or `*Draft` throws `FactoryError("DRAFT_CLOSED")`.
 
-## 3. Rigid-Body Module Merging (`draft.merge`)
+## 3. Planetary Module Merging (`draft.merge`)
 
-`draft.merge(source, options?: FactoryMergeOptions)` copies all buildings, settings, internal connections, and internal stacks from `source` (`Factory` or `FactoryView`) into the target draft, with optional `{ origin, anchor, yaw }` placement. It returns `FactoryMergeResult` (`{ buildings: ReadonlyMap<number, AnyBuildingDraft> }`). Self-merge (`draft.merge(factory)` or `draft.merge(filterFactory(factory, ...))`) is also supported for in-canvas copy/paste; source data is snapshotted upfront before mutating the target store.
+`draft.merge(source, options?: FactoryMergeOptions)` copies all buildings, settings, internal connections, and internal stacks from `source` (`Factory` or `FactoryView`) into the target draft using planetary placement (`origin` defaults to `{ x: 0, y: 0, z: 0 }`, `anchor` defaults to `{ x: 0, y: 0, z: 0 }`, `yaw` defaults to `0`). Placement applies cross-latitude longitude pitch rescaling, `[0, 1000)` longitude wraparound, and automatic slot-sorter re-snapping. It returns `FactoryMergeResult` (`{ buildings: ReadonlyMap<number, AnyBuildingDraft> }`). Self-merge (`draft.merge(factory)` or `draft.merge(filterFactory(factory, ...))`) is also supported for in-canvas copy/paste; source data is snapshotted upfront before mutating the target store.
 
 ```ts
 editFactory(target, (draft) => {

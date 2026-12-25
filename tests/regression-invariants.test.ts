@@ -5,7 +5,6 @@ import {
   createFactory,
   createHistory,
   DiagnosticCode,
-  DiagnosticLatitudeMode,
   decodeFactory,
   diagnoseFactory,
   diagnoseMerge,
@@ -552,17 +551,17 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
     if (rtBelt.kind !== BuildingKind.ConveyorBelt) throw new Error("Expected belt");
     expect(rtBelt.signal?.number).toBe(-5);
 
-    // Vertical belt at large coordinates (>= 100000) preserves micro-slope taper and normalizes cleanly
+    // Vertical belt at large wrapped longitude & high latitude preserves micro-slope taper
     const farVert = createFactory();
     editFactory(farVert, (d) => {
       const b0 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
-        position: { x: 100000, y: 100000, z: 0 },
+        position: { x: 100000, y: 140, z: 0 },
         yaw: 0,
       });
       const b1 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
-        position: { x: 100000, y: 100000, z: 1 },
+        position: { x: 100000, y: 140, z: 1 },
         yaw: 0,
       });
       d.buildings.connect(b0, b1);
@@ -748,74 +747,64 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
   });
 
   it("maintains diagnostic parity for Narrowest rotation, eccentric BVH expansion, Dynamic spacing order, stack support, T-junction overlap, filtered views, and AdvancedMiningMachine ejector blocking", () => {
-    // 1. Narrowest rotated merge self-diagnostics
+    // 1. Rotated merge self-diagnostics at high latitude (Band 7, y = 230, ~82.8°)
     const windSrc = createFactory();
     editFactory(windSrc, (d) => {
       d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
       d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 9, z: 0 } });
     });
     const emptyTarget = createFactory();
-    const rotNarrowDiags = diagnoseMerge(emptyTarget, windSrc, {
+    const rotHighLatDiags = diagnoseMerge(emptyTarget, windSrc, {
+      anchor: { x: 0, y: 230, z: 0 },
       yaw: 90,
-      maxLatitude: 82.8,
-      latitudeMode: DiagnosticLatitudeMode.Narrowest,
     });
-    expect(rotNarrowDiags.some((d) => d.code === DiagnosticCode.WIND_TOO_CLOSE)).toBe(true);
+    expect(rotHighLatDiags.some((d) => d.code === DiagnosticCode.WIND_TOO_CLOSE)).toBe(true);
 
-    // 2. Eccentric AdvancedMiningMachine BVH expansion at high latitude
+    // 2. Eccentric AdvancedMiningMachine collision at high latitude (Band 7, stepX = 6.25)
     const minerCollide = createFactory();
     editFactory(minerCollide, (d) => {
       d.buildings.add({
         itemId: ItemId.AdvancedMiningMachine,
-        position: { x: 0, y: 0, z: 0 },
+        position: { x: 0, y: 230, z: 0 },
         yaw: 90,
       });
       d.buildings.add({
         itemId: ItemId.AdvancedMiningMachine,
-        position: { x: -34, y: 0, z: 0 },
+        position: { x: -212.5, y: 230, z: 0 },
         yaw: 270,
       });
     });
-    expect(
-      diagnoseFactory(minerCollide, {
-        maxLatitude: 82.8,
-        latitudeMode: DiagnosticLatitudeMode.Narrowest,
-      }).some((d) => d.code === DiagnosticCode.COLLIDE),
-    ).toBe(true);
+    expect(diagnoseFactory(minerCollide).some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(true);
 
-    // 3. Dynamic spacing self-check must be independent of insertion order
+    // 3. Spherical spacing self-check must be independent of insertion order
     const shieldAB = createFactory();
     editFactory(shieldAB, (d) => {
       d.buildings.add({
         itemId: ItemId.PlanetaryShieldGenerator,
-        position: { x: 31.3, y: -2, z: 0 },
+        position: { x: 0, y: 230, z: 0 },
       });
       d.buildings.add({
         itemId: ItemId.PlanetaryShieldGenerator,
-        position: { x: 60.1, y: 5, z: 0 },
+        position: { x: 180, y: 230, z: 0 },
       });
     });
     const shieldBA = createFactory();
     editFactory(shieldBA, (d) => {
       d.buildings.add({
         itemId: ItemId.PlanetaryShieldGenerator,
-        position: { x: 60.1, y: 5, z: 0 },
+        position: { x: 180, y: 230, z: 0 },
       });
       d.buildings.add({
         itemId: ItemId.PlanetaryShieldGenerator,
-        position: { x: 31.3, y: -2, z: 0 },
+        position: { x: 0, y: 230, z: 0 },
       });
     });
-    const diagsAB = diagnoseFactory(shieldAB, {
-      maxLatitude: 82.8,
-      latitudeMode: DiagnosticLatitudeMode.Dynamic,
-    });
-    const diagsBA = diagnoseFactory(shieldBA, {
-      maxLatitude: 82.8,
-      latitudeMode: DiagnosticLatitudeMode.Dynamic,
-    });
-    expect(diagsAB.some((d) => d.code === DiagnosticCode.SHIELD_TOO_CLOSE)).toBe(true);
-    expect(diagsBA.some((d) => d.code === DiagnosticCode.SHIELD_TOO_CLOSE)).toBe(true);
+    expect(diagnoseFactory(shieldAB).some((d) => d.code === DiagnosticCode.SHIELD_TOO_CLOSE)).toBe(
+      true,
+    );
+    expect(diagnoseFactory(shieldBA).some((d) => d.code === DiagnosticCode.SHIELD_TOO_CLOSE)).toBe(
+      true,
+    );
 
     // 4. findMergeStackSupport enforces yaw match and grounded base; no duplicate STACK_LIMIT
     const labTarget = createFactory();
@@ -923,28 +912,24 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
     const sortersOnly = filterFactory(viewFac, [s1Id, s2Id]);
     expect(diagnoseFactory(sortersOnly).some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(true);
 
-    // 6. AdvancedMiningMachine EJECTOR_BLOCKED keeps rigid -10m local offset unscaled by scaleX
+    // 6. AdvancedMiningMachine EJECTOR_BLOCKED keeps rigid -10m local offset on the sphere
     const ejBlocked = createFactory();
     editFactory(ejBlocked, (d) => {
-      // Miner at (0,0,0), yaw=90 -> local (0,0,-10) rotates to (-10m, 0, 0) physical X offset.
-      // At 82.8° Narrowest (scaleX ≈ 0.7833), GRID_METRES * scaleX ≈ 0.9854 m/grid.
-      // At e.x = -24: correct unscaled dx = -24 * 0.9854 - (-10) = -13.65 m (< 14.6 m -> blocked),
-      // whereas scaling the rigid -10m offset by scaleX gives -15.81 m (> 14.6 m -> missed).
+      // Miner at (0, 230, 0), yaw=90 -> local (0,0,-10) rotates to (-10m, 0, 0) east-west offset.
+      // At y = 230 (stepX = 6.25, ~0.9854 m per local cell), e.x = -150 (-24 local cells) sits
+      // ~13.6 m from the miner center (< 14.6 m -> blocked).
       d.buildings.add({
         itemId: ItemId.AdvancedMiningMachine,
-        position: { x: 0, y: 0, z: 0 },
+        position: { x: 0, y: 230, z: 0 },
         yaw: 90,
       });
       d.buildings.add({
         itemId: ItemId.EMRailEjector,
-        position: { x: -24, y: 0, z: 0 },
+        position: { x: -150, y: 230, z: 0 },
       });
     });
-    expect(
-      diagnoseFactory(ejBlocked, {
-        maxLatitude: 82.8,
-        latitudeMode: DiagnosticLatitudeMode.Narrowest,
-      }).some((d) => d.code === DiagnosticCode.EJECTOR_BLOCKED),
-    ).toBe(true);
+    expect(diagnoseFactory(ejBlocked).some((d) => d.code === DiagnosticCode.EJECTOR_BLOCKED)).toBe(
+      true,
+    );
   });
 });

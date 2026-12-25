@@ -7,7 +7,8 @@
  *   the freed slot and updating all cross-references (`idToSlot`, sparse pool `ownerSlot`,
  *   edges, belt/port/slot back-pointers, and stack links).
  * - Generational liveness: Every slot carries a monotonic `slotGen[slot]` bumped on allocation
- *   so public handles detect stale or recycled slots in O(1).
+ *   (skipping `0`, the cleared/empty sentinel checked by handle liveness) so public handles detect
+ *   stale or recycled slots in O(1).
  * - Hybrid ID lookup: `idToSlot` is a dense `Int32Array` up to `MAX_DENSE_ID_CAPACITY` (2M)
  *   for O(1) array indexing, spilling transparently to `overflowIdToSlot` (`Map`) only when
  *   sparse/huge explicit IDs exceed the dense heuristic.
@@ -19,6 +20,9 @@
  * - Bit-packed `flags` column: Single-uint32 bitfields encode settings for turrets, logistics
  *   distributors, battlefield analysis bases, ray receivers, energy exchangers, ejectors, and
  *   tanks without extra sparse pool overhead.
+ * - Optimistic concurrency (`stateVersion`): Internal monotonic counter incremented by every
+ *   committed edit and patch replay, allowing `FactoryPatch`/`FactoryHistory` to detect
+ *   out-of-band mutations independently of the public `revision` counter.
  * - Four monotonic dirty counters (`revision`, `geometryRevision`, `topologyRevision`,
  *   `diagnosticRevision`) allow renderers and diagnostic caches to invalidate only affected
  *   subsystems: `revision` bumps on every committed edit (including `itemId` tier upgrades and
@@ -207,11 +211,36 @@ export const CODE_TO_KIND: readonly BuildingKind[] = Object.freeze([
 
 export const KIND_TO_CODE: Readonly<Record<BuildingKind, KindCode>> = KIND_CODE;
 
+/** Dense O(1) lookup table from `BuildingItemId` (`0..4095`) to its `BUILDING_SPECS` entry. Sized to `4096` to cover all native DSP item IDs without hashing. */
+export const SPEC_BY_ITEM_ID: readonly ((typeof BUILDING_SPECS)[BuildingItemId] | undefined)[] =
+  (() => {
+    const arr = new Array<(typeof BUILDING_SPECS)[BuildingItemId] | undefined>(4096);
+    for (const spec of Object.values(BUILDING_SPECS)) {
+      if (spec.itemId >= 0 && spec.itemId < 4096) {
+        arr[spec.itemId] = spec;
+      }
+    }
+    return arr;
+  })();
+
+/** Dense O(1) lookup table from `BuildingItemId` (`0..4095`) to `KindCode` (`255` = invalid). */
+export const KIND_CODE_BY_ITEM_ID: Uint8Array = (() => {
+  const arr = new Uint8Array(4096);
+  arr.fill(255);
+  for (const spec of Object.values(BUILDING_SPECS)) {
+    if (spec.itemId >= 0 && spec.itemId < 4096) {
+      arr[spec.itemId] = KIND_TO_CODE[spec.kind];
+    }
+  }
+  return arr;
+})();
+
 /**
  * Per-building bit-packed flag layout stored in the primary `flags: Uint32Array` column.
  *
- * Bits are disjoint per `BuildingKind` family (production/tank/power flags vs. distributor
- * vs. turret vs. battlefield analysis base) so common scalar settings avoid sparse pools.
+ * Uses bits `0..30` (sign-safe across JS signed bitwise ops; always read multi-bit shifted fields
+ * with unsigned `>>>`). Bits are disjoint per `BuildingKind` family (production/tank/power flags
+ * vs. distributor vs. turret vs. battlefield analysis base) so common scalar settings avoid sparse pools.
  */
 export const BUILDING_FLAGS = Object.freeze({
   FORCE_ACCELERATION: 1 << 0,
@@ -268,6 +297,7 @@ export const BUILDING_FLAGS = Object.freeze({
 
 export const BATTLE_BASE_DRONE_SLOT_COUNT = 12;
 export const BATTLE_BASE_DRONE_CODE_TO_ID: readonly number[] = Object.freeze([0, 5101, 5102, 5103]);
+/** Default 12-slot combat drone mask (`12 × 2-bit` item codes, `1` = Prototype `5101`). */
 export const BATTLE_BASE_DEFAULT_DRONE_MASK = 0x555555;
 
 export const HOLO_BEACON_DEFAULT_COLOR = 83;
@@ -390,6 +420,7 @@ export interface BeltPool {
   count: number;
   capacity: number;
   ownerSlot: Int32Array;
+  /** 12-bit endpoint occupancy mask (`0` = out, `1..3` = in belts, `4..11` = sorters; sorter side `0` = output, `1` = input). */
   occupiedEndpoints: Uint16Array;
   signalIconId: Uint16Array;
   signalNumber: Float32Array;
@@ -446,7 +477,9 @@ export interface PortPool {
 export interface SplitterPool extends PortPool {
   priorityInputPort: Int8Array;
   priorityOutputPort: Int8Array;
+  /** Bitmask of preferred input/output ports preserved when a connected belt is absent or filtered out. */
   priorityPresets: Uint8Array;
+  /** Filter item ID preserved for a preset priority output port until a belt attaches to it. */
   priorityFilterPresetId: Uint16Array;
 }
 
@@ -459,6 +492,7 @@ export interface SlotPool {
   slotEdges: Int32Array;
 }
 
+/** Sparse pool shared by slot-bearing storage buildings (`DepotMkI`, `DepotMkII`, `BattlefieldAnalysisBase`). */
 export interface DepotPool extends SlotPool {
   bannedCount: Uint8Array;
   cellCount: Uint8Array;
@@ -512,6 +546,7 @@ export interface HoloBeaconPool {
 export const STATION_PORT_STRIDE = 12;
 export const STATION_STORAGE_STRIDE = 5;
 
+/** Sparse pool shared by `PlanetaryLogisticsStation`, `InterstellarLogisticsStation`, and `AdvancedMiningMachine`. */
 export interface StationPool extends PortPool {
   storageCount: Uint8Array;
   storeItemId: Uint16Array;
@@ -520,6 +555,7 @@ export interface StationPool extends PortPool {
   storeSandboxProliferator: Float32Array;
   localModes: Uint8Array;
   remoteModes: Uint8Array;
+  /** Bound storage slot per port (`0..4` = normal item slots, `5` = ILS dedicated Space Warper slot, `-1` = unbound). */
   portBindings: Int8Array;
   maxChargePower: Float32Array;
   outputStackSize: Uint8Array;
@@ -563,6 +599,7 @@ export interface FactoryStore {
   capacity: number;
   nextId: number;
   nextGen: number;
+  /** Internal optimistic-concurrency token for `FactoryPatch`/`FactoryHistory` (distinct from public `revision`). */
   stateVersion: number;
   revision: number;
   geometryRevision: number;
@@ -945,6 +982,136 @@ function createSprayCoaterPool(capacity: number): SprayCoaterPool {
   };
 }
 
+/**
+ * Allocates a non-zero `Uint32` slot generation counter, skipping `0` because `0` is the
+ * cleared/empty slot sentinel checked by handle liveness.
+ */
+export function allocateNextGen(store: FactoryStore): number {
+  const gen = store.nextGen >>> 0 || 1;
+  const next = (gen + 1) >>> 0;
+  store.nextGen = next === 0 ? 1 : next;
+  return gen;
+}
+
+/**
+ * Creates a {@link FactoryStore} shell sized for bulk binary decoding without redundant fills
+ * on columns overwritten directly from the snapshot dense block or default 16-slot pools.
+ */
+export function createFactoryStoreForDecode(
+  count: number,
+  nextId: number,
+  counts: {
+    readonly edges: number;
+    readonly sorters: number;
+    readonly splitters: number;
+    readonly labs: number;
+    readonly monitors: number;
+    readonly sprayCoaters: number;
+    readonly depots: number;
+    readonly tanks: number;
+    readonly stations: number;
+  },
+): FactoryStore {
+  const cap = Math.max(INITIAL_CAPACITY, count);
+  const edgeCap = Math.max(INITIAL_CAPACITY, counts.edges);
+  const idMapCap = Math.max(INITIAL_CAPACITY * 2, Math.min(Math.max(nextId, cap), 1 << 21));
+
+  const beltOutSlot = createInt32Filled(cap, -1);
+  const stackBottomSlot = new Int32Array(cap);
+  const stackTopSlot = new Int32Array(cap);
+  if (count < cap) {
+    stackBottomSlot.fill(-1, count);
+    stackTopSlot.fill(-1, count);
+  }
+  const sparseIndex = createInt32Filled(cap, -1);
+
+  return {
+    token: Symbol("FactoryStore"),
+    count,
+    capacity: cap,
+    nextId,
+    nextGen: (count + 1) >>> 0 || 1,
+    stateVersion: 0,
+    revision: 0,
+    geometryRevision: 0,
+    topologyRevision: 0,
+    diagnosticRevision: 0,
+    activeEdit: null,
+    commitListeners: null,
+
+    idToSlot: createInt32Filled(idMapCap, -1),
+    overflowIdToSlot: null,
+
+    buildingId: new Int32Array(cap),
+    slotGen: new Uint32Array(cap),
+    kind: new Uint8Array(cap),
+    itemId: new Uint16Array(cap),
+    variant: new Uint8Array(cap),
+    posX: new Float32Array(cap),
+    posY: new Float32Array(cap),
+    posZ: new Float32Array(cap),
+    endPosX: new Float32Array(cap),
+    endPosY: new Float32Array(cap),
+    endPosZ: new Float32Array(cap),
+    yaw: new Float32Array(cap),
+    tilt: new Float32Array(cap),
+    flags: new Uint32Array(cap),
+    recipeId: new Uint16Array(cap),
+    filterId: new Uint16Array(cap),
+    beltOutSlot,
+    stackBottomSlot,
+    stackTopSlot,
+    sparseIndex,
+
+    edgeCount: 0,
+    edgeCapacity: edgeCap,
+    edgeKind: new Uint8Array(edgeCap),
+    edgeFromSlot: createInt32Filled(edgeCap, -1),
+    edgeToSlot: createInt32Filled(edgeCap, -1),
+    edgeFromIndex: new Uint8Array(edgeCap),
+    edgeToIndex: new Uint8Array(edgeCap),
+    edgeOffset: new Int8Array(edgeCap),
+
+    beltPool: createBeltPool(0),
+    sorterPool: createSorterPool(counts.sorters),
+    splitterPool: createSplitterPool(counts.splitters),
+    labPool: createSlotPool(counts.labs),
+    monitorPool: createMonitorPool(counts.monitors),
+    sprayCoaterPool: createSprayCoaterPool(counts.sprayCoaters),
+    depotPool: createDepotPool(counts.depots),
+    tankPool: createPortPool(counts.tanks, 4),
+    port4Pool: createPortPool(0, 4),
+    productionPool: createSlotPool(0),
+    fractionatorPool: createPortPool(0, 3),
+    stationPool: createStationPool(counts.stations),
+    holoBeaconPool: createHoloBeaconPool(0),
+  };
+}
+
+/** Pre-sizes sparse pools whose exact counts are only known after dense kind scanning. */
+export function reserveRemainingDecodedPools(
+  store: FactoryStore,
+  counts: {
+    readonly production: number;
+    readonly port4: number;
+    readonly fractionators: number;
+    readonly holoBeacons: number;
+  },
+): void {
+  if (counts.production > store.productionPool.capacity) {
+    store.productionPool = createSlotPool(counts.production);
+  }
+  if (counts.port4 > store.port4Pool.capacity) {
+    store.port4Pool = createPortPool(counts.port4, 4);
+  }
+  if (counts.fractionators > store.fractionatorPool.capacity) {
+    store.fractionatorPool = createPortPool(counts.fractionators, 3);
+  }
+  if (counts.holoBeacons > store.holoBeaconPool.capacity) {
+    store.holoBeaconPool = createHoloBeaconPool(counts.holoBeacons);
+  }
+}
+
 /** Creates an empty dense SoA {@link FactoryStore}. */
 export function createFactoryStore(initialCapacity = INITIAL_CAPACITY): FactoryStore {
   const cap = Math.max(INITIAL_CAPACITY, initialCapacity);
@@ -1199,52 +1366,115 @@ export function reserveBeltPoolCapacity(store: FactoryStore, needed: number): vo
   ensureBeltPoolCapacity(store.beltPool, needed);
 }
 
-/** Allocates the default sparse pool entry for a decoded building slot without temporary objects. */
+/**
+ * Allocates the default sparse pool entry for a decoded building slot on freshly pre-filled pools.
+ * Precondition: pools must be pre-reserved exactly via `createFactoryStoreForDecode` +
+ * `reserveRemainingDecodedPools`; avoids redundant `-1`/`0` inner fill loops.
+ */
 export function allocDecodedSparseEntry(
   store: FactoryStore,
   slot: number,
   kindCode: KindCode,
 ): void {
   switch (kindCode) {
-    case KIND_CODE.Sorter:
-      allocSorterEntryValues(store, slot, 0, 0, 0, 1, 0, 0, 0, 1);
+    case KIND_CODE.Sorter: {
+      const pool = store.sorterPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      pool.inRotW[idx] = 1;
+      pool.outRotW[idx] = 1;
+      store.sparseIndex[slot] = idx;
       return;
-    case KIND_CODE.Splitter:
-      allocSplitterEntry(store, slot);
+    }
+    case KIND_CODE.Splitter: {
+      const pool = store.splitterPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      store.sparseIndex[slot] = idx;
       return;
-    case KIND_CODE.Lab:
-      allocSlotEntry(store.labPool, store, slot);
+    }
+    case KIND_CODE.Lab: {
+      const pool = store.labPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      store.sparseIndex[slot] = idx;
       return;
-    case KIND_CODE.TrafficMonitor:
-      allocMonitorEntry(store, slot);
+    }
+    case KIND_CODE.TrafficMonitor: {
+      const pool = store.monitorPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      pool.periodTicks[idx] = 360;
+      pool.comparison[idx] = 5;
+      pool.passColor[idx] = 113;
+      pool.failColor[idx] = 13;
+      pool.toneId[idx] = 20;
+      pool.volume[idx] = 80;
+      pool.soundPitch[idx] = 35;
+      pool.repeatSound[idx] = 1;
+      pool.soundLength[idx] = 40000;
+      pool.warningIconId[idx] = 402;
+      pool.innerFalloff[idx] = 240;
+      pool.outerFalloff[idx] = 720;
+      store.sparseIndex[slot] = idx;
       return;
-    case KIND_CODE.HoloBeacon:
+    }
+    case KIND_CODE.HoloBeacon: {
       allocHoloBeaconEntry(store, slot);
       return;
-    case KIND_CODE.SprayCoater:
-      allocSprayCoaterEntry(store, slot);
+    }
+    case KIND_CODE.SprayCoater: {
+      const pool = store.sprayCoaterPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      store.sparseIndex[slot] = idx;
       return;
+    }
     case KIND_CODE.DepotMkI:
-    case KIND_CODE.DepotMkII:
-      allocDepotEntry(store, slot, kindCode === KIND_CODE.DepotMkI ? 30 : 60, 0, 0);
+    case KIND_CODE.DepotMkII: {
+      const pool = store.depotPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      pool.cellCount[idx] = kindCode === KIND_CODE.DepotMkI ? 30 : 60;
+      store.sparseIndex[slot] = idx;
       return;
-    case KIND_CODE.BattlefieldAnalysisBase:
-      allocDepotEntry(store, slot, 60, 10, BATTLE_BASE_DEFAULT_DRONE_MASK);
+    }
+    case KIND_CODE.BattlefieldAnalysisBase: {
+      const pool = store.depotPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      pool.bannedCount[idx] = 10;
+      pool.cellCount[idx] = 60;
+      pool.combatDroneMask[idx] = BATTLE_BASE_DEFAULT_DRONE_MASK;
+      store.sparseIndex[slot] = idx;
       return;
-    case KIND_CODE.StorageTank:
-      allocPortEntry(store.tankPool, store, slot);
+    }
+    case KIND_CODE.StorageTank: {
+      const pool = store.tankPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      store.sparseIndex[slot] = idx;
       return;
+    }
     case KIND_CODE.RayReceiver:
     case KIND_CODE.EnergyExchanger:
     case KIND_CODE.MiningMachine:
     case KIND_CODE.WaterPump:
     case KIND_CODE.OilExtractor:
-    case KIND_CODE.AutomaticPiler:
-      allocPortEntry(store.port4Pool, store, slot);
+    case KIND_CODE.AutomaticPiler: {
+      const pool = store.port4Pool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      store.sparseIndex[slot] = idx;
       return;
-    case KIND_CODE.Fractionator:
-      allocPortEntry(store.fractionatorPool, store, slot);
+    }
+    case KIND_CODE.Fractionator: {
+      const pool = store.fractionatorPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      store.sparseIndex[slot] = idx;
       return;
+    }
     case KIND_CODE.PlanetaryLogisticsStation:
       allocStationEntry(store, slot, "planetary");
       return;
@@ -1263,9 +1493,13 @@ export function allocDecodedSparseEntry(
     case KIND_CODE.ArtificialStar:
     case KIND_CODE.MiniFusionPowerPlant:
     case KIND_CODE.EMRailEjector:
-    case KIND_CODE.VerticalLaunchingSilo:
-      allocSlotEntry(store.productionPool, store, slot);
+    case KIND_CODE.VerticalLaunchingSilo: {
+      const pool = store.productionPool;
+      const idx = pool.count++;
+      pool.ownerSlot[idx] = slot;
+      store.sparseIndex[slot] = idx;
       return;
+    }
     default:
       return;
   }
@@ -1309,6 +1543,7 @@ export function indexBuildingId(store: FactoryStore, id: number, slot: number): 
       nextLen *= 2;
     }
     store.idToSlot = growInt32(store.idToSlot, Math.min(nextLen, MAX_DENSE_ID_CAPACITY), -1);
+    // Drain entries newly covered by the grown dense array so `slotOf` keeps dense and overflow lookups disjoint.
     const existingOverflow = store.overflowIdToSlot;
     if (existingOverflow !== null) {
       const denseLen = store.idToSlot.length;
@@ -1351,7 +1586,7 @@ export function ensurePrimaryCapacity(store: FactoryStore, needed: number): void
   if (needed <= store.capacity) {
     return;
   }
-  let cap = store.capacity;
+  let cap = Math.max(INITIAL_CAPACITY, store.capacity);
   while (cap < needed) {
     cap *= 2;
   }
@@ -1382,7 +1617,7 @@ function ensureEdgeCapacity(store: FactoryStore, needed: number): void {
   if (needed <= store.edgeCapacity) {
     return;
   }
-  let cap = store.edgeCapacity;
+  let cap = Math.max(INITIAL_CAPACITY, store.edgeCapacity);
   while (cap < needed) {
     cap *= 2;
   }
@@ -1399,7 +1634,7 @@ function ensureBeltPoolCapacity(pool: BeltPool, needed: number): void {
   if (needed <= pool.capacity) {
     return;
   }
-  let cap = pool.capacity;
+  let cap = Math.max(16, pool.capacity);
   while (cap < needed) {
     cap *= 2;
   }
@@ -1426,7 +1661,7 @@ function ensureSorterPoolCapacity(pool: SorterPool, needed: number): void {
   if (needed <= pool.capacity) {
     return;
   }
-  let cap = pool.capacity;
+  let cap = Math.max(16, pool.capacity);
   while (cap < needed) {
     cap *= 2;
   }
@@ -1457,7 +1692,7 @@ function ensurePortPoolCapacity(pool: PortPool, needed: number): void {
   if (needed <= pool.capacity) {
     return;
   }
-  let cap = pool.capacity;
+  let cap = Math.max(16, pool.capacity);
   while (cap < needed) {
     cap *= 2;
   }
@@ -1486,7 +1721,7 @@ function ensureSlotPoolCapacity(pool: SlotPool, needed: number): void {
   if (needed <= pool.capacity) {
     return;
   }
-  let cap = pool.capacity;
+  let cap = Math.max(16, pool.capacity);
   while (cap < needed) {
     cap *= 2;
   }
@@ -1514,7 +1749,7 @@ function ensureMonitorPoolCapacity(pool: MonitorPool, needed: number): void {
   if (needed <= pool.capacity) {
     return;
   }
-  let cap = pool.capacity;
+  let cap = Math.max(16, pool.capacity);
   while (cap < needed) {
     cap *= 2;
   }
@@ -1544,7 +1779,7 @@ function ensureHoloBeaconPoolCapacity(pool: HoloBeaconPool, needed: number): voi
   if (needed <= pool.capacity) {
     return;
   }
-  let cap = pool.capacity;
+  let cap = Math.max(16, pool.capacity);
   while (cap < needed) {
     cap *= 2;
   }
@@ -1603,7 +1838,7 @@ function ensureSprayCoaterPoolCapacity(pool: SprayCoaterPool, needed: number): v
   if (needed <= pool.capacity) {
     return;
   }
-  let cap = pool.capacity;
+  let cap = Math.max(16, pool.capacity);
   while (cap < needed) {
     cap *= 2;
   }
@@ -2707,8 +2942,7 @@ export function addBuildingDirect(
     const outputPose = validatePose(options.output as Pose, "output");
     const slot = store.count;
     ensurePrimaryCapacity(store, slot + 1);
-    const gen = store.nextGen;
-    store.nextGen = gen + 1;
+    const gen = allocateNextGen(store);
     store.nextId = nextNextId;
     store.count = slot + 1;
     store.buildingId[slot] = id;
@@ -2758,8 +2992,7 @@ export function addBuildingDirect(
 
   const slot = store.count;
   ensurePrimaryCapacity(store, slot + 1);
-  const gen = store.nextGen;
-  store.nextGen = gen + 1;
+  const gen = allocateNextGen(store);
   store.nextId = nextNextId;
   store.count = slot + 1;
   store.buildingId[slot] = id;
@@ -2939,7 +3172,10 @@ export function removeBuildingSlotDirect(store: FactoryStore, slot: number): voi
   clearPrimarySlot(store, lastSlot);
 }
 
-/** Captures a full standalone snapshot of the building at `slot` (must have no connections/stacks). */
+/**
+ * Captures standalone per-building state at `slot` into a {@link BuildingSnapshot}.
+ * Omits edges and stack links, which callers copy or restore separately.
+ */
 export function captureBuildingSnapshot(store: FactoryStore, slot: number): BuildingSnapshot {
   const kindCode = (store.kind[slot] ?? 0) as KindCode;
   const sIdx = store.sparseIndex[slot] ?? -1;
@@ -3497,7 +3733,104 @@ export interface DirectEdgeResult {
 }
 
 /**
+ * Void-returning edge connector for snapshot decode with an inlined `BeltToBelt` fast path.
+ * Avoids per-edge `{ edgeId, fromIndex, toIndex }` allocations and capacity checks when the
+ * caller has pre-reserved edge and belt pool capacities.
+ */
+export function connectDecodedEdge(
+  store: FactoryStore,
+  kind: EdgeKind,
+  fromSlot: number,
+  fromIndexArg: number,
+  toSlot: number,
+  toIndexArg: number,
+  offset: number,
+  preferredBeltEndpoint: number | undefined,
+): void {
+  if (kind === EDGE_KIND.BeltToBelt) {
+    if (fromSlot === toSlot) {
+      throw new FactoryError(
+        FactoryErrorCode.INVALID_STATE,
+        "A building cannot connect to itself.",
+      );
+    }
+    if (
+      (store.kind[fromSlot] ?? 0) !== KIND_CODE.ConveyorBelt ||
+      (store.kind[toSlot] ?? 0) !== KIND_CODE.ConveyorBelt
+    ) {
+      throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Expected two conveyor belts.");
+    }
+    const bp = store.beltPool;
+    let fromB = store.sparseIndex[fromSlot] ?? -1;
+    if (fromB < 0) {
+      if (bp.count < bp.capacity) {
+        fromB = bp.count++;
+        bp.ownerSlot[fromB] = fromSlot;
+        store.sparseIndex[fromSlot] = fromB;
+      } else {
+        fromB = ensureBeltPoolEntry(store, fromSlot);
+      }
+    }
+    let toB = store.sparseIndex[toSlot] ?? -1;
+    if (toB < 0) {
+      if (bp.count < bp.capacity) {
+        toB = bp.count++;
+        bp.ownerSlot[toB] = toSlot;
+        store.sparseIndex[toSlot] = toB;
+      } else {
+        toB = ensureBeltPoolEntry(store, toSlot);
+      }
+    }
+    if ((store.beltOutSlot[fromSlot] ?? -1) >= 0 || (bp.outPortBuildingSlot[fromB] ?? -1) >= 0) {
+      throw new FactoryError(FactoryErrorCode.INVALID_STATE, "Belt output is already connected.");
+    }
+    const idxIn = bp.inBeltCount[toB] ?? 0;
+    if ((bp.inPortBuildingSlot[toB] ?? -1) >= 0 || idxIn >= BELT_INPUT_CAPACITY) {
+      throw new FactoryError(FactoryErrorCode.INVALID_STATE, "Target belt has no available input.");
+    }
+    const toIndex = findAvailableBeltEndpoint(
+      bp.occupiedEndpoints[toB] ?? 0,
+      BELT_FIRST_INPUT_ENDPOINT,
+      BELT_INPUT_CAPACITY,
+      preferredBeltEndpoint,
+    );
+    const edgeId = store.edgeCount++;
+    store.edgeKind[edgeId] = kind;
+    store.edgeFromSlot[edgeId] = fromSlot;
+    store.edgeToSlot[edgeId] = toSlot;
+    store.edgeFromIndex[edgeId] = BELT_OUTPUT_ENDPOINT;
+    store.edgeToIndex[edgeId] = toIndex;
+    store.edgeOffset[edgeId] = 0;
+
+    store.beltOutSlot[fromSlot] = toSlot;
+    bp.occupiedEndpoints[fromB] = (bp.occupiedEndpoints[fromB] ?? 0) | 1;
+    bp.outEdgeId[fromB] = edgeId;
+
+    const b3 = toB * 3;
+    bp.inBeltCount[toB] = idxIn + 1;
+    bp.inBeltSlots[b3 + idxIn] = fromSlot;
+    bp.inBeltEndIndices[b3 + idxIn] = toIndex;
+    bp.inBeltEdges[b3 + idxIn] = edgeId;
+    bp.occupiedEndpoints[toB] = (bp.occupiedEndpoints[toB] ?? 0) | (1 << toIndex);
+    return;
+  }
+  connectEdgeDirect(
+    store,
+    kind,
+    fromSlot,
+    fromIndexArg,
+    toSlot,
+    toIndexArg,
+    offset,
+    preferredBeltEndpoint,
+    false,
+  );
+}
+
+/**
  * Structurally connects two endpoints in `store` and attaches all dense & sparse references.
+ * When `skipSideEffects` is `true`, skips automatic Splitter priority and Station `portBindings`
+ * updates so patch replay and merge can restore exact saved state separately.
  */
 export function connectEdgeDirect(
   store: FactoryStore,
@@ -4313,7 +4646,7 @@ export function stackDirect(store: FactoryStore, topSlot: number, bottomSlot: nu
     }
   }
 
-  // Walk upward from topSlot to count upper non-distributor layers and detect cycles
+  // LogisticsDistributor mounts atop an 8-layer depot stack as a 9th physical entity without taking a depot layer.
   let upperCount = topKind === KIND_CODE.LogisticsDistributor ? 0 : 1;
   let cursor = store.stackTopSlot[topSlot] ?? -1;
   while (cursor >= 0) {

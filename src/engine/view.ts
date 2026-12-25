@@ -24,6 +24,7 @@ export interface FactoryViewBinding {
   includesSlot(slot: number): boolean;
   collectSlots(): number[];
   collectIds(): number[];
+  countSlots(): number;
 }
 
 const VIEW_BINDINGS = new WeakMap<FactoryView, FactoryViewBinding>();
@@ -78,6 +79,9 @@ export function createRootViewBinding(store: FactoryStore): FactoryViewBinding {
       }
       return ids;
     },
+    countSlots(): number {
+      return store.count;
+    },
   };
 }
 
@@ -108,6 +112,7 @@ export type BuildingSelector =
 export function createFilteredViewBinding(
   source: FactoryViewBinding,
   selector: BuildingSelector,
+  // Injected callback preserves the one-way engine -> facade boundary when resolving building handles.
   resolveBuildingHandle?: (item: object, index: number) => number,
 ): FactoryViewBinding {
   const store = source.store;
@@ -176,6 +181,7 @@ export function createFilteredViewBinding(
     );
   }
 
+  // `localSet` is already intersected with `source.allowedIds` during selector collection above.
   let nextAllowedIds: ReadonlySet<number> | null = null;
   if (localSet !== null) {
     nextAllowedIds = localSet;
@@ -253,6 +259,24 @@ export function createFilteredViewBinding(
         }
       }
       return ids;
+    },
+    countSlots(): number {
+      if (nextAllowedIds !== null && nextAllowedIds.size * 4 < store.count) {
+        let count = 0;
+        for (const id of nextAllowedIds) {
+          if (slotOf(store, id) >= 0 && (nextPredicate === null || nextPredicate(id))) {
+            count += 1;
+          }
+        }
+        return count;
+      }
+      let count = 0;
+      for (let i = 0; i < store.count; i += 1) {
+        if (includesId(store.buildingId[i] ?? 0)) {
+          count += 1;
+        }
+      }
+      return count;
     },
   };
 }

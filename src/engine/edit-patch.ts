@@ -13,8 +13,9 @@
  * - Symmetric replay (`applyPatch`): Applying a `FactoryPatch` records its own reverse ops to
  *   produce the symmetric redo/undo patch in O(Δ) time, guarded by `WeakMap`-stored metadata
  *   (`PATCH_DATA`) verifying both `factoryToken` ownership and `expectedStateVersion`.
- * - Granular revision tracking: Edits set `dirtyGeometry` and/or `dirtyTopology` only when
- *   positions/stacks/variants or edges change, letting downstream caches skip unnecessary work.
+ * - Granular revision tracking: Edits set `dirtyGeometry`, `dirtyTopology`, and/or
+ *   `dirtyDiagnostic` only when the corresponding subsystem is affected (e.g., `itemId` tier
+ *   changes set `dirtyDiagnostic` without `dirtyGeometry`), letting downstream caches skip work.
  */
 import { validateFiniteAngle } from "../math/vec3.js";
 import { FactoryError, FactoryErrorCode } from "./error.js";
@@ -694,39 +695,44 @@ function findEdgeId(
   return -1;
 }
 
+const EMPTY_IDS: readonly number[] = Object.freeze([]);
+
 /** Tracks net building ID additions, removals, and updates within a committed edit or replay. */
 export class DeltaTracker {
-  private readonly added = new Set<number>();
-  private readonly removed = new Set<number>();
-  private readonly updated = new Set<number>();
+  private added: Set<number> | null = null;
+  private removed: Set<number> | null = null;
+  private updated: Set<number> | null = null;
 
   onAdd(id: number): void {
-    this.removed.delete(id);
-    this.updated.delete(id);
+    this.removed?.delete(id);
+    this.updated?.delete(id);
+    if (this.added === null) this.added = new Set();
     this.added.add(id);
   }
 
   onRemove(id: number): void {
-    if (this.added.has(id)) {
+    if (this.added?.has(id)) {
       this.added.delete(id);
-      this.updated.delete(id);
+      this.updated?.delete(id);
     } else {
-      this.updated.delete(id);
+      this.updated?.delete(id);
+      if (this.removed === null) this.removed = new Set();
       this.removed.add(id);
     }
   }
 
   onUpdate(id: number): void {
-    if (!this.added.has(id) && !this.removed.has(id)) {
+    if (!this.added?.has(id) && !this.removed?.has(id)) {
+      if (this.updated === null) this.updated = new Set();
       this.updated.add(id);
     }
   }
 
   toDelta(): CommitDelta {
     return {
-      addedIds: [...this.added],
-      removedIds: [...this.removed],
-      updatedIds: [...this.updated],
+      addedIds: this.added !== null && this.added.size > 0 ? [...this.added] : EMPTY_IDS,
+      removedIds: this.removed !== null && this.removed.size > 0 ? [...this.removed] : EMPTY_IDS,
+      updatedIds: this.updated !== null && this.updated.size > 0 ? [...this.updated] : EMPTY_IDS,
     };
   }
 }
@@ -744,6 +750,7 @@ function applyOp(
       if (inverseOut !== null) {
         const snapshot = captureBuildingSnapshot(store, slot);
         const curNextId = store.nextId;
+        // `nextNextId` is non-null only when the original add/remove altered `store.nextId`, avoiding clobbering later allocations.
         inverseOut.push({
           op: "restoreBuilding",
           snapshot,
@@ -1113,6 +1120,7 @@ function applyOp(
         op.toIndex,
         op.offset,
         op.preferredBeltEndpoint,
+        // Skip attach side effects because Splitter priorities and Station bindings are replayed by separate ops.
         true,
       );
       if (inverseOut !== null) {
@@ -1309,6 +1317,7 @@ export class EditSession {
     if (markGeometry) {
       this.dirtyGeometry = true;
     }
+    // Tier changes (`itemId`) keep anchor pose intact, so they invalidate diagnostics without bumping geometry.
     if (field === "itemId") {
       this.dirtyDiagnostic = true;
     }
@@ -1854,6 +1863,7 @@ export class EditSession {
     } else if (edgeKind === EDGE_KIND.BeltToSorter) {
       preferred = res.fromIndex;
     }
+    // LIFO order: push `disconnectEdge` before snapshots so rollback restores Splitter/Station state first, then disconnects.
     this.undoOps.push({
       op: "disconnectEdge",
       edgeKind,
@@ -1920,6 +1930,7 @@ export class EditSession {
       preferred = fromIndex;
     }
 
+    // Opposite LIFO order from `connect()`: push snapshot before `connectEdge` so rollback reconnects first, then restores priority.
     if (splitterSnapshot !== null) {
       this.undoOps.push(splitterSnapshot);
     }
@@ -1949,6 +1960,7 @@ export class EditSession {
     if (edgeIds.length === 0) {
       return;
     }
+    // Materialize value descriptors upfront because swap-remove invalidates remaining `edgeId` indices.
     const descriptors = edgeIds.map((e) => ({
       edgeKind: (this.store.edgeKind[e] ?? 0) as EdgeKind,
       fromId: this.store.buildingId[this.store.edgeFromSlot[e] ?? 0] ?? 0,
@@ -1985,6 +1997,7 @@ export class EditSession {
 
     stackDirect(this.store, topSlot, bottomSlot);
 
+    // LIFO order: push `unstackLink` before Lab snapshots so rollback restores upper-lab settings before unstacking.
     this.undoOps.push({
       op: "unstackLink",
       topId,
@@ -2206,6 +2219,8 @@ export function runEdit(
 
 /**
  * Replays an incremental {@link FactoryPatch} against `store` in `O(Δ)` time, returning its symmetric inverse patch.
+ * Pass `skipVersionCheck = true` only when the caller (`FactoryHistory`) enforces state synchronization itself,
+ * because each `applyPatch` advances `store.stateVersion` during multi-step undo/redo.
  */
 export function applyPatch(
   store: FactoryStore,

@@ -8,21 +8,21 @@ Two buildable items share a `BuildingKind` if and only if they can be upgraded o
 
 ## 1. Coordinate & Angle Conventions
 
-Unlike `@dspws/catalog` (which preserves raw Unity left-handed `Y-up` metres `(x = east m, y = height m, z = north m)`), all positions, curves, and sectors in `@dspws/core` use **factory grid and height-layer units** (`float32`-aligned):
+Unlike `@dspws/catalog` (which preserves raw Unity left-handed `Y-up` metres `(x = east m, y = height m, z = north m)`), all positions, curves, and sectors in `@dspws/core` use **unified planetary grid and height-layer units** (`float32`-aligned) on DSP's `segment = 200` sphere (`R = 200.2 m`, `0.36°/row`):
 
-- **`position.x` (`posX`)**: East–west coordinate in equatorial grid cells (`+X` = East; `1` cell = `GRID_METRES ≈ 1.2579 m` at the equator).
-- **`position.y` (`posY`)**: North–south meridional coordinate in grid cells (`+Y` = North; `y = 0` is the equator / target latitude-zone centerline).
-- **`position.z` (`posZ`)**: Vertical elevation in **height layers** (`+Z` = Up; `1` layer = `LAYER_METRES = 4/3 m`, `0` = ground level).
-- **`yaw`**: Horizontal orientation in degrees, measured **clockwise from `+Y` (North)**: `0°` = North (`+Y`), `90°` = East (`+X`), `180°` = South (`-Y`), `270°` (`-90°`) = West (`-X`).
-- **`tilt`** (conveyor belts): Roll bank angle in degrees around the local forward direction.
-- **`Pose.rotation`** (`Sorter` endpoints): Unit `Quaternion` in the local `(east, north, up)` factory frame (`{ x: 0, y: 0, z: 0, w: 1 }` faces `+Y` North).
+- `position.x` (`posX`): East–west equatorial angle coordinate in grid units, periodic modulo `1000` (`+X` = East; `1` equatorial cell = `GRID_METRES ≈ 1.2579 m` from `@dspws/catalog`).
+- `position.y` (`posY`): North–south absolute latitude row coordinate (`+Y` = North; `y = 0` at the equator, buildable range `[-245, +245]`). As latitude moves toward the poles, the planet is divided into 21 native latitude bands with coarser longitude steps (`stepX` increases from `1` at the equator up to `25` near the poles, reducing circumference from `1000` down to `40` grids).
+- `position.z` (`posZ`): Vertical elevation in height layers (`+Z` = Up; `1` layer = `LAYER_METRES = 4/3 m` from `@dspws/catalog`, `0` = ground level).
+- `yaw`: Horizontal orientation in degrees, measured clockwise from `+Y` (North): `0°` = North (`+Y`), `90°` = East (`+X`), `180°` = South (`-Y`), `270°` (`-90°`) = West (`-X`).
+- `tilt` (conveyor belts): Roll bank angle in degrees around the local forward direction.
+- `Pose.rotation` (`Sorter` endpoints): Unit `Quaternion` in the local `(east, north, up)` factory frame (`{ x: 0, y: 0, z: 0, w: 1 }` faces `+Y` North).
 
 ## 2. Capability Mixins
 
 Building handles compose orthogonal capabilities:
 
-- `UprightBuilding`: single-pose grid position and horizontal `yaw` (every building except dual-endpoint `Sorter`).
-- `HasPorts` (`ports: readonly Port[]`): fixed physical conveyor ports (`Splitter`, `Fractionator`, `StorageTank`, `PlanetaryLogisticsStation`, `InterstellarLogisticsStation`, `AdvancedMiningMachine`, `MiningMachine`, `OilExtractor`, `WaterPump`, `EnergyExchanger`, `RayReceiver`, etc.). Matching native DSP gameplay, ports are bidirectional—any port can connect as either an input or an output belt, and `draft.buildings.reverse(belt)` flips connected endpoint ports unless blocked by a junction conflict.
+- `UprightBuilding`: single-pose planetary position and horizontal `yaw` (every building except dual-endpoint `Sorter`).
+- `HasPorts` (`ports: readonly Port[]`): fixed physical conveyor ports (`Splitter`, `Fractionator`, `StorageTank`, `PlanetaryLogisticsStation`, `InterstellarLogisticsStation`, `AdvancedMiningMachine`, `MiningMachine`, `OilExtractor`, `WaterPump`, `EnergyExchanger`, `RayReceiver`, etc.). In `@dspws/core`, all ports (including extractor ports) are physically bidirectional—any port can connect as either an input or an output belt, and `draft.buildings.reverse(belt)` flips connected endpoint ports unless blocked by a junction conflict.
 - `HasSlots` (`slots: readonly Slot[]`): fixed physical sorter slots (`AssemblingMachine`, `Smelter`, `ChemicalPlant`, `OilRefinery`, `MiniatureParticleCollider`, `Lab`, `DepotMkI`, `DepotMkII`, `ThermalPowerPlant`, `MiniFusionPowerPlant`, `ArtificialStar`, `EMRailEjector`, `VerticalLaunchingSilo`, `BattlefieldAnalysisBase`, etc.). Stacked `Lab` layers only expose sorter slots on the bottom layer (`stackBottom === undefined`).
 - `CanStack` (`stackBottom`, `stackTop`): valid native stacking pairs enforced by `draft.buildings.stack(top, bottom)` at max-tech caps:
   - `Splitter` on `Splitter` (max `8`, arbitrary yaw)
@@ -37,24 +37,34 @@ Building handles compose orthogonal capabilities:
 - `CanConnectPower` / `CanSupplyPower` / `CanConsumePower` / `CanCharge`: power network participation and charging limits.
 - `Turret` / `AmmoTurret` / `CanJoinTurretGroup` / `CanTarget*`: per-altitude target priorities (`groundPriority`, `lowAirPriority`, `highAirPriority`, `spacePriority` using `TurretTargetPriority`) and turret groups.
 
-To mirror native DSP UI slider/input semantics, `TrafficMonitor` draft setters silently clamp out-of-range numeric values: `offset` to `[-5, 5]`, `targetRate` to `7200` items/min (`120` items/s), and tiny positive `soundLength` values quantizing to `<= 0.0001 s` to `0`. Negative, non-finite, or `> INT32_MAX` values still throw `OUT_OF_RANGE`.
+`TrafficMonitor` draft setters follow native DSP UI clamping rules per property: `offset` clamps to `[-5, 5]` (non-finite throws `INVALID_ARGUMENT`), `targetRate` clamps to `7200` items/min (`120` items/s; negative or non-finite throws `OUT_OF_RANGE` / `INVALID_ARGUMENT`), and tiny positive `soundLength` values that quantize to `<= 0.0001 s` clamp to `0` (negative, non-finite, or `> INT32_MAX` throw `OUT_OF_RANGE` / `INVALID_ARGUMENT`).
 
 ### Common Facility Configuration Examples
 
+When connecting a `Sorter` to a facility `Slot`, the sorter's endpoint pose must lie within `0.01 m` in world space of that slot's physical pose (`getPrefab(itemId).slotPoses[slotIndex]`).
+
 ```ts
+import { GRID_METRES, LAYER_METRES } from "@dspws/catalog";
 import { editFactory, ItemId, SplitterLayout, TransportMode } from "@dspws/core";
 
 editFactory(factory, (draft) => {
-  // 1. Dual-endpoint Sorter connecting a belt to a facility slot
+  // 1. Dual-endpoint Sorter connecting a belt to DepotMkI south-center slot 7
   const belt = draft.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x: 0, y: 0, z: 0 } });
   const depot = draft.buildings.add({ itemId: ItemId.DepotMkI, position: { x: 0, y: 2, z: 0 } });
   const sorter = draft.buildings.add({
     itemId: ItemId.SorterMkIII,
     input: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
-    output: { position: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    output: {
+      position: {
+        x: 0,
+        y: Math.fround(2 - 1 / GRID_METRES),
+        z: Math.fround(-0.006 / LAYER_METRES),
+      },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+    },
   });
   draft.buildings.connect(belt, sorter);
-  draft.buildings.connect(sorter, depot.slots[0]);
+  draft.buildings.connect(sorter, depot.slots[7]);
 
   // 2. Splitter layout variant + priority output filter (requires a connected output port)
   const splitter = draft.buildings.add({
@@ -114,5 +124,5 @@ for (const b of factory.buildings) {
 ```
 
 - Reading `path.curves`, `path.pivotIndex`, or `path.stepCount` does not allocate discrete `path.steps` poses until `path.steps` is accessed.
-- `TrafficMonitor.resolveMonitoredBelt()`, `SprayCoater.resolveCargoBelt()` / `resolveProliferatorBelt()`, and `AmmoTurret.resolveAmmoBelt()` mirror DSP's exact `AddonPass` laser-probe geometry using a revision-cached 3D spatial hash.
-- `resolveConnectedPowerNodes()`, `resolvePoweredBuildings()`, and `resolvePowerSuppliers()` evaluate 2D horizontal planar distance in grid XY (ignoring Z elevation) via a revision-cached 2D spatial hash, matching native DSP power-grid rules. Stacked Labs inherit power coverage through their lowest visible base layer (`resolvePowerPlug()`).
+- `TrafficMonitor.resolveMonitoredBelt()`, `SprayCoater.resolveCargoBelt()` / `resolveProliferatorBelt()`, and `AmmoTurret.resolveAmmoBelt()` match DSP's `AddonPass` laser-probe geometry in 3D planetary metre space.
+- `resolveConnectedPowerNodes()`, `resolvePoweredBuildings()`, and `resolvePowerSuppliers()` evaluate spherical `z = 0` surface chord distance (ignoring `z` elevation), matching native DSP power-grid rules. Stacked Labs inherit power coverage through their lowest visible base layer (`resolvePowerPlug()`).

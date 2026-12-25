@@ -109,6 +109,10 @@ export type ToneId = CatalogToneId;
 export const StandardPaletteColor: typeof CatalogStandardPaletteColor = CatalogStandardPaletteColor;
 export type StandardPaletteColor = CatalogStandardPaletteColor;
 
+/**
+ * Local mirror of `BuildingKind` kept here to break a circular import with
+ * `engine/factory-store.ts`. Must stay in sync with the engine enum.
+ */
 export type BuildingKind =
   | "ConveyorBelt"
   | "Sorter"
@@ -387,6 +391,10 @@ export const MONITOR_TONES: Readonly<Record<ToneId, ToneSpec>> = (() => {
   return Object.freeze(out) as Readonly<Record<ToneId, ToneSpec>>;
 })();
 
+/**
+ * Splitter alternate model specs indexed by `modelIndex` (`38 | 39 | 40`).
+ * Relies on `alternateModels[0..2]` matching `SplitterLayout` `0 | 1 | 2` (`modelIndex = 38 + layout`).
+ */
 export const SPLITTER_MODEL_PORTS: Readonly<Record<SplitterModelIndex, SplitterModelSpec>> =
   (() => {
     const splitter = getPrefab(ItemId.Splitter);

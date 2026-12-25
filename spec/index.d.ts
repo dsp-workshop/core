@@ -303,11 +303,8 @@ export {
 } from "./catalog/index.js";
 export { decodeFactory, encodeFactory } from "./codec.js";
 export {
-  type DiagnoseMergeOptions,
-  type DiagnoseOptions,
   type Diagnostic,
   DiagnosticCode,
-  DiagnosticLatitudeMode,
   type DiagnosticRef,
   diagnoseFactory,
   diagnoseMerge,

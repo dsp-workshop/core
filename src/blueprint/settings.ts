@@ -61,6 +61,7 @@ const HOLO_BEACON_PARAMETER_COUNT = 2048;
 const HOLO_BEACON_COMMENT_COLOR_OFFSET = 47;
 const TANK_PARAMETER_COUNT = 2;
 const SPLITTER_PARAMETER_COUNT = 6;
+// Native DSP logistics station parameter array offsets and fixed-point scaling constants.
 const STATION_PARAMETER_COUNT = 2048;
 const STATION_PORT_PARAM_OFFSET = 192;
 const STATION_SETTINGS_PARAM_OFFSET = 320;
@@ -119,6 +120,7 @@ function isSorterItemId(itemId: number): boolean {
   return itemId > 2010 && itemId < 2020;
 }
 
+// Sorters carry their own full 3D start/end poses in blueprint records, so they bypass legacy pose checks.
 function needsLegacyPose(record: BlueprintBuilding): boolean {
   if (isSorterItemId(record.itemId)) {
     return false;
@@ -227,12 +229,13 @@ function importSorterRecord(
   store: FactoryStore,
   record: BlueprintBuilding,
   position: Vector3,
+  endPositionOverride?: Vector3,
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
   const inYaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const inPitch = checkFiniteF32(record.pitch ?? 0, record.index, "pitch");
   const inTilt = checkFiniteF32(record.tilt ?? 0, record.index, "tilt");
-  const outPos = readSecondPosition(record);
+  const outPos = endPositionOverride ?? readSecondPosition(record);
   const outYaw = checkFiniteF32(record.yaw2 ?? record.yaw, record.index, "yaw2");
   const outPitch = checkFiniteF32(record.pitch2 ?? 0, record.index, "pitch2");
   const outTilt = checkFiniteF32(record.tilt2 ?? 0, record.index, "tilt2");
@@ -241,6 +244,7 @@ function importSorterRecord(
   const outRot = eulerYawPitchTiltToQuat(outYaw, outPitch, outTilt);
   const filterId = readValidItemFilter(record.index, record.filterId);
 
+  // Sorter `params.length === 0` defaults to span 1; length 1 holds the explicit span; length >= 2 matches slot count.
   const count = params.length;
   const rawSpan = count === 0 ? 1 : count === 1 ? (params[0] ?? 1) : count;
   const span = Math.max(1, Math.min(4, rawSpan));
@@ -520,6 +524,7 @@ function importStorageTankRecord(
   return slot;
 }
 
+// Matches C# `Math.Round` / half-away-from-zero for negative values (unlike JS `Math.round`).
 function roundToIntAwayFromZero(d: number): number {
   return d > 0 ? Math.trunc(d + 0.5) : Math.trunc(d - 0.5);
 }
@@ -1211,7 +1216,12 @@ function importHoloBeaconRecord(
   return slot;
 }
 
-export function importBuildingFromRecord(store: FactoryStore, record: BlueprintBuilding): number {
+export function importBuildingFromRecord(
+  store: FactoryStore,
+  record: BlueprintBuilding,
+  positionOverride?: Vector3,
+  endPositionOverride?: Vector3,
+): number {
   const rawItemId = record.itemId;
   const rawModelIndex = record.modelIndex;
 
@@ -1232,7 +1242,7 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
       );
     }
     requireSafeBuildingPosAndParams(record);
-    const position = readPosition(record);
+    const position = positionOverride ?? readPosition(record);
     const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
     const { slot } = addBuildingDirect(store, {
       itemId: ItemId.Splitter,
@@ -1263,7 +1273,7 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
     );
   }
 
-  const position = readPosition(record);
+  const position = positionOverride ?? readPosition(record);
   switch (rawItemId) {
     case ItemId.ConveyorBeltMkI:
     case ItemId.ConveyorBeltMkII:
@@ -1274,7 +1284,7 @@ export function importBuildingFromRecord(store: FactoryStore, record: BlueprintB
     case ItemId.SorterMkII:
     case ItemId.SorterMkIII:
     case ItemId.PileSorter:
-      return importSorterRecord(store, record, position);
+      return importSorterRecord(store, record, position, endPositionOverride);
 
     case ItemId.AssemblingMachineMkI:
     case ItemId.AssemblingMachineMkII:
@@ -1651,6 +1661,7 @@ export function restoreStationSettingsFromRecords(
     if (stIdx < 0) continue;
 
     const isInterstellar = record.itemId === ItemId.InterstellarLogisticsStation;
+    // `storageIdx` `6` addresses the ILS dedicated Space Warper slot (`1..5` are normal item slots).
     const maxStorageIdx = isInterstellar ? 6 : 4;
     const stp = store.stationPool;
     const base12 = stIdx * STATION_PORT_STRIDE;

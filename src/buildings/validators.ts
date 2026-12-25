@@ -3,7 +3,7 @@
  *
  * Design intent:
  * - Separates DSP domain validation from `EditSession` storage primitives so every draft setter
- *   in `facade.ts` validates types, enum ranges, catalog membership, and cross-field coupling
+ *   in `facade/draft.ts` validates types, enum ranges, catalog membership, and cross-field coupling
  *   before writing to `EditSession`.
  * - Cross-building & cross-field invariants enforced here:
  *   - Stacked `Lab` synchronization: changing `recipeId`, `forceAcceleration`, or `researchMode`
@@ -82,6 +82,7 @@ function requireValidUpgradeItemId(
     const spec = (BUILDING_SPECS as Record<number, (typeof BUILDING_SPECS)[BuildingItemId]>)[
       itemId
     ];
+    // Unknown itemIds throw UNSUPPORTED_BUILDING; known buildings of the wrong family throw INVALID_ARGUMENT.
     throw new FactoryError(
       spec === undefined
         ? FactoryErrorCode.UNSUPPORTED_BUILDING
@@ -126,6 +127,7 @@ export function setConveyorBeltItemId(session: EditSession, id: number, itemId: 
   session.assertOpen();
   requireSlot(session.store, id);
   const valid = requireValidUpgradeItemId(itemId, BELT_ITEM_IDS, "conveyor belt");
+  // Changing itemId automatically sets dirtyDiagnostic inside EditSession (e.g. belt tier affects BELT_OVERLAP).
   session.setDenseField(id, "itemId", valid, false);
 }
 
@@ -466,6 +468,7 @@ export function setMonitorOffset(session: EditSession, id: number, offset: numbe
   if (typeof offset !== "number" || !Number.isInteger(offset)) {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "offset must be an integer.");
   }
+  // Intentionally clamp monitor probe offset to DSP's native [-5, 5] belt-node range instead of throwing.
   const clamped = Math.max(-5, Math.min(5, offset));
   session.setMonitorField(id, "offset", clamped);
 }
@@ -748,6 +751,8 @@ function checkFiniteRange(value: number, min: number, max: number, name: string)
   if (typeof value !== "number") {
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, `${name} must be a number.`);
   }
+  // Widen bounds to include float32 representations so reading back a stored float32 value and
+  // writing it again never triggers a spurious OUT_OF_RANGE error.
   const minBound = Math.min(min, Math.fround(min));
   const maxBound = Math.max(max, Math.fround(max));
   if (!Number.isFinite(value) || value < minBound || value > maxBound) {
@@ -1103,6 +1108,7 @@ export function setStationPortBinding(
     return;
   }
 
+  // ILS reserves binding slot 5 for the Space Warper buffer (slots 0..4 are normal storages; PLS uses 0..3).
   const maxBinding = isInterstellar ? 5 : 3;
   const validBinding = checkIntRange(binding, 0, maxBinding, "portBinding");
   const stp = session.store.stationPool;
@@ -1455,6 +1461,7 @@ export function setDistributorPlayerMode(session: EditSession, id: number, mode:
   }
   const current = session.store.flags[slot] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
   let next = (current & ~BUILDING_FLAGS.DIST_PLAYER_MODE_MASK) | mode;
+  // recycleAll is mutually exclusive with non-Recycle player modes and non-zero delivery modes.
   if (mode !== 1) {
     next &= ~BUILDING_FLAGS.DIST_RECYCLE_ALL;
   }
@@ -1529,6 +1536,7 @@ export function setDistributorMaxChargePower(session: EditSession, id: number, m
   const rounded = checkFiniteRange(mw, 0.9, 9, "maxChargePower");
   const watts = Math.max(900_000, Math.min(9_000_000, Math.round(rounded * 1_000_000)));
   const current = session.store.flags[slot] ?? BUILDING_FLAGS.DIST_DEFAULT_FLAGS;
+  // 0x3f preserves the lower 6 mode/toggle bits before packing power watts into the upper bits.
   const next = (current & 0x3f) | (watts << BUILDING_FLAGS.DIST_POWER_WATTS_SHIFT);
   session.setDenseField(id, "flags", next, false);
 }
@@ -1605,6 +1613,7 @@ export function setJammerPhaseShift(session: EditSession, id: number, seconds: n
     throw new FactoryError(FactoryErrorCode.INVALID_ARGUMENT, "Building is not a jammer tower.");
   }
   const checked = checkFiniteRange(seconds, 0, 5, "phaseShift");
+  // Quantize to 0.1 s (6-tick) steps matching DSP's jammer phase-shift slider at 60 ticks/s.
   const ticks = Math.max(0, Math.min(300, Math.round(checked * 10) * 6));
   const current = session.store.flags[slot] ?? 0;
   const next =
@@ -1668,6 +1677,7 @@ export function setBattleBaseMaxChargePower(session: EditSession, id: number, mw
   const rounded = checkFiniteRange(mw, 1.2, 12, "maxChargePower");
   const watts = Math.max(1_200_000, Math.min(12_000_000, Math.round(rounded * 1_000_000)));
   const current = session.store.flags[slot] ?? BUILDING_FLAGS.BB_DEFAULT_FLAGS;
+  // 0x7f preserves the lower 7 mode/priority bits; >>> 0 keeps packed flags unsigned uint32.
   const next = (current & 0x7f) | (watts << BUILDING_FLAGS.BB_POWER_WATTS_SHIFT);
   session.setDenseField(id, "flags", next >>> 0, false);
 }
@@ -1836,6 +1846,7 @@ export function setHoloBeaconTags(session: EditSession, id: number, tags: readon
         `tags[${i}] must be a non-empty string.`,
       );
     }
+    // Reject ASCII/full-width semicolons and line breaks because DSP serializes beacon tags delimited by them.
     if (t.includes(";") || t.includes("；") || t.includes("\n") || t.includes("\r")) {
       throw new FactoryError(
         FactoryErrorCode.INVALID_ARGUMENT,

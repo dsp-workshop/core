@@ -14,6 +14,7 @@ import { BuildingKind, type FactoryStore, SORTER_TARGET_KIND } from "../engine/f
 import { requireLiveHandleInfo } from "../facade/read.js";
 import { GRID_ANGLE, toWorld, vec3Length, vec3Normalize, vec3Sub } from "../math/vec3.js";
 
+// DSP expresses inserterSTT in scaled tick units (60 ticks/s * 5000 = 300_000 per round-trip).
 const SORTER_ROUND_TRIP_NUMERATOR = 300_000;
 const PILE_SORTER_ITEM_RATE = 120;
 
@@ -40,6 +41,7 @@ export function computeSorterReach(store: FactoryStore, slot: number): number {
   if (sIdx >= 0 && (store.sorterPool.nativeSpan[sIdx] ?? 0) > 0) {
     return store.sorterPool.nativeSpan[sIdx] ?? 1;
   }
+  // Project onto z: 0 so reach uses spherical surface angular chord length independent of elevation.
   const from = vec3Normalize(toWorld({ x: store.posX[slot] ?? 0, y: store.posY[slot] ?? 0, z: 0 }));
   const to = vec3Normalize(
     toWorld({ x: store.endPosX[slot] ?? 0, y: store.endPosY[slot] ?? 0, z: 0 }),

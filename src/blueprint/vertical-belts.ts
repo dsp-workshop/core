@@ -15,7 +15,9 @@
  */
 import type { BlueprintBuilding } from "@dspws/blueprint";
 import { type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
+import { EQUATORIAL_GRIDS, shortestLongitudeDelta } from "../math/planet.js";
 
+// Float64 angular step matching DSP's vertical-belt micro-slope formula; trig values within 1e-12 snap to exact 0.
 const GRID_RADIANS = (2 * Math.PI) / 1000;
 const POSITION_TOLERANCE = Math.fround(0.00002);
 // Generous upper bound for candidate segment discovery covering opposite-taper reversals at max
@@ -46,7 +48,9 @@ function isVerticalSegment(
 ): boolean {
   const dz = Math.fround((store.posZ[targetSlot] ?? 0) - (store.posZ[sourceSlot] ?? 0));
   if (dz === 0) return false;
-  const dx = Math.fround((store.posX[targetSlot] ?? 0) - (store.posX[sourceSlot] ?? 0));
+  const dx = Math.fround(
+    shortestLongitudeDelta(store.posX[sourceSlot] ?? 0, store.posX[targetSlot] ?? 0),
+  );
   const dy = Math.fround((store.posY[targetSlot] ?? 0) - (store.posY[sourceSlot] ?? 0));
   if (!native) {
     return dx === 0 && dy === 0;
@@ -150,6 +154,7 @@ function runMatchesAnchor(
   );
   const maxAbsCoord = Math.max(Math.abs(anchorX), Math.abs(anchorY));
   const baseTolerance = Math.min(POSITION_TOLERANCE, Math.fround(offLen * Math.fround(0.02)));
+  // Floor tolerance by `maxAbsCoord * 1e-6` so float32 ULP rounding near `x ≈ 1000` does not reject valid vertical runs.
   const tolerance = Math.max(baseTolerance, Math.fround(maxAbsCoord * 1e-6));
 
   const limit = includeSink ? run.length : run.length - 1;
@@ -158,7 +163,7 @@ function runMatchesAnchor(
     const fraction = Math.fround(Math.fround(sinkZ - (store.posZ[belt] ?? 0)) / dzTotal);
     const expectedX = Math.fround(anchorX + Math.fround(offset.x * fraction));
     const expectedY = Math.fround(anchorY + Math.fround(offset.y * fraction));
-    const dx = Math.fround((store.posX[belt] ?? 0) - expectedX);
+    const dx = Math.fround(shortestLongitudeDelta(expectedX, store.posX[belt] ?? 0));
     const dy = Math.fround((store.posY[belt] ?? 0) - expectedY);
     const dist = Math.fround(Math.sqrt(Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy))));
     if (dist > tolerance) {
@@ -243,6 +248,7 @@ export function normalizeVerticalBeltsOnImport(store: FactoryStore): void {
     const candAnchorY = Math.fround((store.posY[leadSource] ?? 0) - leadOffset.y);
 
     let allMatch = true;
+    // Pass 2 (`includeSink = false`): cycle sinks may themselves be tilted, so test against the candidate anchor.
     for (const r of cycleRuns) {
       if (!runMatchesAnchor(store, r, candAnchorX, candAnchorY, false)) {
         allMatch = false;
@@ -272,12 +278,14 @@ export function normalizeVerticalBeltsOnImport(store: FactoryStore): void {
 }
 
 /**
- * Re-applies DSP's native vertical-belt micro-slope taper to already origin-rebased
- * {@link BlueprintBuilding} records.
+ * Re-applies DSP's native vertical-belt micro-slope taper to already area-local
+ * {@link BlueprintBuilding} records. Single-area exports omit `areaStepXByIndex` (pitch `1`),
+ * whereas multi-area exports pass per-band `areaStepX` so offsets convert from equatorial grids (`x_eq`).
  */
 export function applyVerticalBeltOffsetsOnExport(
   store: FactoryStore,
   records: readonly BlueprintBuilding[],
+  areaStepXByIndex?: readonly number[],
 ): void {
   const { ordered: runs } = collectVerticalRuns(store, false);
   if (runs.length === 0) return;
@@ -298,8 +306,16 @@ export function applyVerticalBeltOffsetsOnExport(
       const belt = run[i] ?? -1;
       const rec = records[belt];
       if (rec === undefined) continue;
+      const stepX = areaStepXByIndex?.[rec.areaIndex] ?? 1;
+      const dxLocal = stepX === 1 ? offset.x : Math.fround(offset.x / stepX);
       const fraction = Math.fround(Math.fround(sinkZ - (store.posZ[belt] ?? 0)) / dzTotal);
-      rec.localOffsetX = Math.fround(rec.localOffsetX + Math.fround(offset.x * fraction));
+      let nextX = Math.fround(rec.localOffsetX + Math.fround(dxLocal * fraction));
+      const areaMax = EQUATORIAL_GRIDS / stepX;
+      // `-0.5001` keeps a half-cell west overhang plus float32 epsilon aligned with `projection.ts`.
+      if (nextX < -0.5001) {
+        nextX = Math.fround(nextX + areaMax);
+      }
+      rec.localOffsetX = nextX;
       rec.localOffsetY = Math.fround(rec.localOffsetY + Math.fround(offset.y * fraction));
     }
   }

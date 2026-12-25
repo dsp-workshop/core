@@ -17,15 +17,16 @@ export interface AdvancedMiningMachineInitOptions extends UprightBuildingInitOpt
 }
 
 /**
- * Read-only advanced mining machine with nine conveyor belt output ports, configurable mining
- * speed (`100`–`300%`), stacked belt output, and a single built-in drone-supply storage buffer.
+ * Read-only advanced mining machine with nine conveyor belt ports (outputs in-game; physically
+ * bidirectional in `@dspws/core`), configurable mining speed (`100`–`300%`), stacked belt output,
+ * and a single built-in drone-supply storage buffer.
  */
 export interface AdvancedMiningMachine extends UprightBuilding, HasPorts, CanConsumePower {
   /** Fixed building kind tag (`"AdvancedMiningMachine"`). */
   readonly kind: typeof BuildingKind.AdvancedMiningMachine;
   /** Fixed advanced mining machine item identifier. */
   readonly itemId: typeof ItemId.AdvancedMiningMachine;
-  /** Nine physical conveyor belt output ports ordered by native port index (`0..8`). */
+  /** Nine physical conveyor belt ports ordered by native port index (`0..8`, physically bidirectional in `@dspws/core`). */
   readonly ports: readonly [Port, Port, Port, Port, Port, Port, Port, Port, Port];
   /** Mining speed percentage in `100..300` (defaults to `100`). */
   readonly miningSpeed: number;

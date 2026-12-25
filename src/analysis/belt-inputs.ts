@@ -45,6 +45,7 @@ function compareBeltsForRouting(store: FactoryStore, a: number, b: number): numb
 }
 
 function flattenBeltDelta(delta: Vector3, up: Vector3): Vector3 {
+  // 0.8 damping preserves gentle ramp elevation while projecting deltas mostly onto the tangent plane.
   const scale = Math.fround(0.8 * vec3Dot(delta, up));
   return vec3Normalize(vec3Sub(delta, vec3Scale(up, scale)));
 }
@@ -145,6 +146,7 @@ export function classifyBeltInputs(
     const sideB = vec3Dot(lateral, b);
     const alongB = vec3Dot(forward, b);
     if (third < 0) {
+      // along > -0.5 excludes inputs angled >= 120° behind (cos 120° = -0.5), treating opposing sides as a Y-junction.
       if (Math.fround(sideA * sideB) <= Math.fround(-0.001) && Math.min(alongA, alongB) > -0.5) {
         return sideA > 0 ? [-1, second, first] : [-1, first, second];
       }
@@ -200,7 +202,11 @@ export function classifyBeltInputs(
   return assignThreeSides(second, b, first, a, third, c, up);
 }
 
-/** Resolves the primary upstream belt slot using DSP routing heuristics. */
+/**
+ * Resolves the primary upstream belt slot using DSP routing heuristics.
+ * Intentionally returns `-1` for symmetric Y-junctions (`back === -1` with both `left` and `right`
+ * present), which `belt-path`, `belt-overlap`, and `reverseBeltChain` rely on to treat neither branch as primary.
+ */
 export function resolveMainInputSlot(
   store: FactoryStore,
   beltSlot: number,

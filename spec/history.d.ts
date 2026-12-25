@@ -9,7 +9,9 @@ export interface HistoryOptions {
   readonly maxSteps?: number;
   /**
    * Soft maximum cumulative byte budget of retained steps before discarding oldest steps.
-   * Must be a positive integer when provided; unbounded when omitted.
+   * Always retains at least one step even if that single step exceeds `maxBytes`; eviction may
+   * also run during {@link undo} and {@link redo}. Must be a positive integer when provided;
+   * unbounded when omitted.
    */
   readonly maxBytes?: number;
 }
@@ -26,6 +28,7 @@ export interface HistoryStep {
  * Attached undo/redo history tracker bound to a {@link Factory}.
  *
  * Automatically records every committed `editFactory` session in contiguous revision order.
+ * Committing a new edit after {@link undo} truncates any redo steps past {@link cursor}.
  */
 export interface FactoryHistory {
   /** Underlying factory tracked by this history instance. */
@@ -63,7 +66,8 @@ export interface FactoryHistory {
   redo(): boolean;
 
   /**
-   * Discards all retained undo and redo steps while keeping this tracker attached.
+   * Discards all retained undo and redo steps while keeping this tracker attached, and resyncs
+   * the tracker with the current revision of {@link factory} if it was out of sync.
    *
    * @throws {@link FactoryError} (`INVALID_STATE`) if disposed.
    */

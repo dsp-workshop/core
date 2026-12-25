@@ -1507,7 +1507,7 @@ export interface HoloBeaconDraft extends HoloBeacon {
   commentColors: readonly (number | undefined)[];
 }
 
-/** Discriminated union of all 37 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
+/** Discriminated union of all 48 concrete read-only building handle interfaces keyed by {@link Building.kind}. */
 export type AnyBuilding =
   | ConveyorBelt
   | Sorter
@@ -1558,7 +1558,7 @@ export type AnyBuilding =
   | SRPlasmaTurret
   | HoloBeacon;
 
-/** Discriminated union of all 37 concrete building handles returned inside {@link FactoryDraft}. */
+/** Discriminated union of all 48 concrete building handles returned inside {@link FactoryDraft}. */
 export type AnyBuildingDraft =
   | ConveyorBeltDraft
   | SorterDraft
@@ -1609,7 +1609,7 @@ export type AnyBuildingDraft =
   | SRPlasmaTurretDraft
   | HoloBeaconDraft;
 
-/** Discriminated union of all 37 building creation option objects keyed by `itemId`. */
+/** Discriminated union of all 48 building creation option objects keyed by `itemId`. */
 export type BuildingInitOptions =
   | ConveyorBeltInitOptions
   | SorterInitOptions
@@ -1660,10 +1660,18 @@ export type BuildingInitOptions =
   | SRPlasmaTurretInitOptions
   | HoloBeaconInitOptions;
 
-/** Rigid-body placement options for merging or diagnosing a `source` factory view onto a `target`. */
+/**
+ * Planetary placement options for merging or diagnosing a `source` factory view onto a `target`.
+ *
+ * Cross-latitude placements rescale local longitude pitch to the destination latitude band,
+ * wrap longitudes into `[0, 1000)`, and re-snap facility slots on the sphere.
+ */
 export interface FactoryMergeOptions {
+  /** Pivot origin in `source` planetary coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
   readonly origin?: Vector3;
+  /** Destination anchor in `target` planetary coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
   readonly anchor?: Vector3;
+  /** Clockwise horizontal yaw around the local surface normal in degrees (defaults to `0`). */
   readonly yaw?: number;
 }
 
@@ -1836,8 +1844,13 @@ export const DiagnosticCode = Object.freeze({
   NEED_DEPOT: "NEED_DEPOT",
   STACK_LIMIT: "STACK_LIMIT",
   OUT_OF_HEIGHT: "OUT_OF_HEIGHT",
+  /** Building north-south position lies outside buildable planetary latitude rows (`[-245, +245]`). */
   OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS",
   OUT_OF_LONGITUDE_BOUNDS: "OUT_OF_LONGITUDE_BOUNDS",
+  BLUEPRINT_AREA_CROSS_TROPIC: "BLUEPRINT_AREA_CROSS_TROPIC",
+  BLUEPRINT_AREA_NOT_ENOUGH_SPACE: "BLUEPRINT_AREA_NOT_ENOUGH_SPACE",
+  BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR: "BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR",
+  BLUEPRINT_WRONG_TROPIC_RATIO: "BLUEPRINT_WRONG_TROPIC_RATIO",
   PORT_OCCUPIED: "PORT_OCCUPIED",
   PORT_CONFLICT: "PORT_CONFLICT",
   SLOT_OCCUPIED: "SLOT_OCCUPIED",
@@ -1857,27 +1870,6 @@ export const DiagnosticCode = Object.freeze({
   BATTLE_BASE_TOO_CLOSE: "BATTLE_BASE_TOO_CLOSE",
   EXCEEDED_MAXIMUM: "EXCEEDED_MAXIMUM",
 } as const);
-
-/** East-West planetary latitude compression strategy for `DiagnoseOptions`. */
-export const DiagnosticLatitudeMode = Object.freeze({
-  Dynamic: "dynamic",
-  Narrowest: "narrowest",
-} as const);
-
-/** Discriminated string literal union of all {@link DiagnosticLatitudeMode} values. */
-export type DiagnosticLatitudeMode =
-  (typeof DiagnosticLatitudeMode)[keyof typeof DiagnosticLatitudeMode];
-
-/** Optional planetary latitude evaluation settings for `diagnoseFactory`. */
-export interface DiagnoseOptions {
-  /** Maximum target planetary latitude in degrees (`0` to `90`, clamped to `88.2°`). */
-  readonly maxLatitude?: number;
-  /** East-West latitude compression strategy when `maxLatitude > 0` (defaults to `Dynamic`). */
-  readonly latitudeMode?: DiagnosticLatitudeMode;
-}
-
-/** Combined placement and latitude diagnostic options for `diagnoseMerge`. */
-export interface DiagnoseMergeOptions extends FactoryMergeOptions, DiagnoseOptions {}
 
 /** Discriminated string literal union of all {@link DiagnosticCode} values. */
 export type DiagnosticCode = (typeof DiagnosticCode)[keyof typeof DiagnosticCode];

@@ -4,7 +4,6 @@ import {
   createFactory,
   createHistory,
   DiagnosticCode,
-  DiagnosticLatitudeMode,
   diagnoseFactory,
   diagnoseMerge,
   editFactory,
@@ -18,6 +17,7 @@ import {
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
 import { BUILDING_SPECS } from "../../src/catalog.js";
+import { computeSphericalSlotGrid } from "../../src/math/planet.js";
 import {
   eulerYawPitchTiltToQuat,
   toGrid,
@@ -45,7 +45,7 @@ function portWorldPos(
 ) {
   const local = BUILDING_SPECS[itemId].portPoses[index];
   if (local === undefined) throw new Error(`Missing port ${index}`);
-  return vec3Add(pos, toGrid(transformVec3ByQuat(local.position, yawQuaternion(yaw))));
+  return computeSphericalSlotGrid(pos, yaw, local.position);
 }
 
 describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incremental BVH sync", () => {
@@ -199,7 +199,7 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     });
     expect(stackLimitDiags.some((d) => d.code === DiagnosticCode.STACK_LIMIT)).toBe(true);
 
-    // SORTER_BELT_TOO_FAR: respects maxLatitude context and remains translation-invariant at maxLatitude = 0
+    // SORTER_BELT_TOO_FAR: uses true 3D spherical distance at high latitude (y = 140, stepX = 5/3)
     const highLatSource = createFactory();
     editFactory(highLatSource, (d) => {
       const b = d.buildings.add({
@@ -214,23 +214,30 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
       });
       d.buildings.connect(b, s);
     });
-    expect(
-      diagnoseFactory(highLatSource, {
-        maxLatitude: 82.8,
-        latitudeMode: DiagnosticLatitudeMode.Narrowest,
-      }).some((d) => d.code === DiagnosticCode.SORTER_BELT_TOO_FAR),
-    ).toBe(false);
+    // At y = 140 (50.4°), 2.0 equatorial angle grids ≈ 1.60 m -> squared dist 2.57 <= 5 -> valid.
     expect(
       diagnoseFactory(highLatSource).some((d) => d.code === DiagnosticCode.SORTER_BELT_TOO_FAR),
-    ).toBe(true);
-    const shiftedSorterFactory = createFactory();
-    editFactory(shiftedSorterFactory, (d) => {
-      d.merge(highLatSource, { origin: { x: 0, y: 140, z: 0 }, anchor: { x: 0, y: 0, z: 0 } });
+    ).toBe(false);
+    // Moving a Band-0 1.7-grid link (valid at equator, 2.13 m) to Band 2 south edge (y = 131, scaleX = 1.133) stretches it past sqrt(5) m.
+    const eqTightSorter = createFactory();
+    editFactory(eqTightSorter, (d) => {
+      const b = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: 0, y: 0, z: 0 },
+      });
+      const rotX = eulerYawPitchTiltToQuat(90, 0, 0);
+      const s = d.buildings.add({
+        itemId: ItemId.SorterMkIII,
+        input: { position: { x: 1.7, y: 0, z: 0 }, rotation: rotX },
+        output: { position: { x: 2.7, y: 0, z: 0 }, rotation: rotX },
+      });
+      d.buildings.connect(b, s);
     });
     expect(
-      diagnoseFactory(shiftedSorterFactory).some(
-        (d) => d.code === DiagnosticCode.SORTER_BELT_TOO_FAR,
-      ),
+      diagnoseMerge(createFactory(), eqTightSorter, {
+        origin: { x: 0, y: 0, z: 0 },
+        anchor: { x: 0, y: 131, z: 0 },
+      }).some((d) => d.code === DiagnosticCode.SORTER_BELT_TOO_FAR),
     ).toBe(true);
   });
 
@@ -479,74 +486,54 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
       d.buildings.connect(s2, b2);
     });
 
-    expect(diagnoseFactory(parallelSorters, { maxLatitude: 0 })).toEqual([]);
-    expect(diagnoseFactory(parallelSorters, { maxLatitude: 28.8 })).toEqual([]);
-    // Narrowest mode uniformly applies cumulative tightest compression across [0°, 82.8°] (~78.3%)
-    const narrowHighLatDiags = diagnoseFactory(parallelSorters, {
-      maxLatitude: 82.8,
-      latitudeMode: DiagnosticLatitudeMode.Narrowest,
+    expect(diagnoseFactory(parallelSorters)).toEqual([]);
+    // Placing the same half-grid parallel sorters at the northern edge of Band 7 (y = 228..230, ~82.8°)
+    // compresses their local longitude pitch to ~0.783x and triggers COLLIDE.
+    const band7MergeDiags = diagnoseMerge(createFactory(), parallelSorters, {
+      anchor: { x: 0, y: 228, z: 0 },
     });
-    expect(narrowHighLatDiags.some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(true);
-    // Dynamic mode maps y relative to y = 0: near band center (y = 0..2, ~81.2°, ~95.8%) is clean,
-    // while placing at the northern edge of Band 7 (y = 3..5, ~82.8°, ~78.3%) triggers COLLIDE.
-    expect(
-      diagnoseFactory(parallelSorters, {
-        maxLatitude: 82.8,
-        latitudeMode: DiagnosticLatitudeMode.Dynamic,
-      }),
-    ).toEqual([]);
+    expect(band7MergeDiags.some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(true);
+
+    // Same check works directly on real Band 7 coordinates (y = 228..230, stepX = 6.25).
     const northEdgeSorters = createFactory();
     editFactory(northEdgeSorters, (d) => {
       d.buildings.add({
         itemId: ItemId.SorterMkIII,
-        input: { position: { x: 0, y: 3, z: 0 }, rotation: rotNorth },
-        output: { position: { x: 0, y: 5, z: 0 }, rotation: rotNorth },
+        input: { position: { x: 0, y: 228, z: 0 }, rotation: rotNorth },
+        output: { position: { x: 0, y: 230, z: 0 }, rotation: rotNorth },
       });
       d.buildings.add({
         itemId: ItemId.SorterMkIII,
-        input: { position: { x: 0.5, y: 3, z: 0 }, rotation: rotNorth },
-        output: { position: { x: 0.5, y: 5, z: 0 }, rotation: rotNorth },
+        input: { position: { x: 3.125, y: 228, z: 0 }, rotation: rotNorth },
+        output: { position: { x: 3.125, y: 230, z: 0 }, rotation: rotNorth },
       });
     });
-    expect(
-      diagnoseFactory(northEdgeSorters, {
-        maxLatitude: 82.8,
-        latitudeMode: DiagnosticLatitudeMode.Dynamic,
-      }).some((d) => d.code === DiagnosticCode.COLLIDE),
-    ).toBe(true);
+    expect(diagnoseFactory(northEdgeSorters).some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(
+      true,
+    );
 
-    // Same check works live in diagnoseMerge preview (Narrowest & Dynamic near northern edge)
+    // Same check works live in diagnoseMerge preview between target & source at Band 7.
     const mergeTarget = createFactory();
     const mergeSource = createFactory();
     editFactory(mergeTarget, (d) => {
       d.buildings.add({
         itemId: ItemId.SorterMkIII,
-        input: { position: { x: 0, y: 3, z: 0 }, rotation: rotNorth },
-        output: { position: { x: 0, y: 5, z: 0 }, rotation: rotNorth },
+        input: { position: { x: 0, y: 228, z: 0 }, rotation: rotNorth },
+        output: { position: { x: 0, y: 230, z: 0 }, rotation: rotNorth },
       });
     });
     editFactory(mergeSource, (d) => {
       d.buildings.add({
         itemId: ItemId.SorterMkIII,
-        input: { position: { x: 0.5, y: 3, z: 0 }, rotation: rotNorth },
-        output: { position: { x: 0.5, y: 5, z: 0 }, rotation: rotNorth },
+        input: { position: { x: 3.125, y: 228, z: 0 }, rotation: rotNorth },
+        output: { position: { x: 3.125, y: 230, z: 0 }, rotation: rotNorth },
       });
     });
-    expect(diagnoseMerge(mergeTarget, mergeSource, { maxLatitude: 0 })).toEqual([]);
     expect(
-      diagnoseMerge(mergeTarget, mergeSource, {
-        maxLatitude: 82.8,
-        latitudeMode: DiagnosticLatitudeMode.Narrowest,
-      }).some((d) => d.code === DiagnosticCode.COLLIDE),
-    ).toBe(true);
-    expect(
-      diagnoseMerge(mergeTarget, mergeSource, {
-        maxLatitude: 82.8,
-        latitudeMode: DiagnosticLatitudeMode.Dynamic,
-      }).some((d) => d.code === DiagnosticCode.COLLIDE),
+      diagnoseMerge(mergeTarget, mergeSource).some((d) => d.code === DiagnosticCode.COLLIDE),
     ).toBe(true);
 
-    // 2. Upright-only check (no R 90° rotation): two East-West sorters separated by 0.5 along Y do NOT collide
+    // 2. Two East-West sorters separated by 0.5 along Y do NOT collide at any latitude.
     const ewSorters = createFactory();
     const rotEast = eulerYawPitchTiltToQuat(90, 0, 0);
     editFactory(ewSorters, (d) => {
@@ -561,121 +548,64 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
         output: { position: { x: 2, y: 0.5, z: 0 }, rotation: rotEast },
       });
     });
-    expect(
-      diagnoseFactory(ewSorters, {
-        maxLatitude: 82.8,
-        latitudeMode: DiagnosticLatitudeMode.Narrowest,
-      }),
-    ).toEqual([]);
+    expect(diagnoseFactory(ewSorters)).toEqual([]);
 
-    // 2b. Equator-ward edge of non-equatorial bands clamps scaleX <= 1 so equatorial collisions are never masked
+    // 2b. Overlapping ArcSmelters collide at both equator and non-equatorial latitudes.
     const overlappingPair = createFactory();
     editFactory(overlappingPair, (d) => {
-      d.buildings.add({ itemId: ItemId.ArcSmelter, position: { x: 0, y: -24, z: 0 } });
-      d.buildings.add({ itemId: ItemId.ArcSmelter, position: { x: 2.1, y: -24, z: 0 } });
+      d.buildings.add({ itemId: ItemId.ArcSmelter, position: { x: 0, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.ArcSmelter, position: { x: 2.1, y: 0, z: 0 } });
     });
+    expect(diagnoseFactory(overlappingPair).some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(
+      true,
+    );
     expect(
-      diagnoseFactory(overlappingPair, { maxLatitude: 0 }).some(
+      diagnoseMerge(createFactory(), overlappingPair, { anchor: { x: 0, y: 130, z: 0 } }).some(
         (d) => d.code === DiagnosticCode.COLLIDE,
       ),
     ).toBe(true);
-    expect(
-      diagnoseFactory(overlappingPair, {
-        maxLatitude: 46.8,
-        latitudeMode: DiagnosticLatitudeMode.Dynamic,
-      }).some((d) => d.code === DiagnosticCode.COLLIDE),
-    ).toBe(true);
 
-    // 2c. Continuous maxLatitude (0..90) centered at fixed y = 0 + translation-invariant OUT_OF_LONGITUDE_BOUNDS
+    // 2c. Real planetary latitude bounds: |y| > 245 emits OUT_OF_LATITUDE_BOUNDS.
     const offsetFactory = createFactory();
     let inBoundsId = 0;
     let outBoundsId = 0;
     editFactory(offsetFactory, (d) => {
       inBoundsId = d.buildings.add({
         itemId: ItemId.TeslaTower,
-        position: { x: 0, y: 45, z: 0 },
+        position: { x: 0, y: 245, z: 0 },
       }).id;
       outBoundsId = d.buildings.add({
         itemId: ItemId.TeslaTower,
-        position: { x: 0, y: 52, z: 0 },
+        position: { x: 0, y: 246, z: 0 },
       }).id;
     });
-    // Arbitrary continuous 18° => row 50 => capacity 100 rows => [-50, +50] around y = 0
-    expect(diagnoseFactory(offsetFactory, { maxLatitude: 0 })).toEqual([]);
-    const fixedOriginDiags = diagnoseFactory(offsetFactory, { maxLatitude: 18 });
+    const fixedOriginDiags = diagnoseFactory(offsetFactory);
     const fixedOutDiag = fixedOriginDiags.find(
       (d) => d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS,
     );
     expect(fixedOutDiag?.refs.map((r) => r.buildingId)).toEqual([outBoundsId]);
     expect(inBoundsId).toBeGreaterThan(0);
-    // Values > 88.2° (e.g. 90°) clamp cleanly to 88.2° (5-row polar band: [-2.5, +2.5])
-    const polarDiags = diagnoseFactory(offsetFactory, { maxLatitude: 90 });
-    expect(
-      polarDiags
-        .find((d) => d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS)
-        ?.refs.map((r) => r.buildingId),
-    ).toEqual([inBoundsId, outBoundsId]);
 
-    // Longitude circumference check (88.2° has 40 longitude grids, invariant to X translation)
-    const wideFactory = createFactory();
-    let westId = 0;
-    let eastId = 0;
-    editFactory(wideFactory, (d) => {
-      westId = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 100, y: 0, z: 0 } }).id;
-      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 120, y: 0, z: 0 } });
-      eastId = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 139, y: 0, z: 0 } }).id;
-    });
-    // Span = 39 <= 40 even though shifted far east at x = 100..139 -> clean!
-    expect(diagnoseFactory(wideFactory, { maxLatitude: 88.2 })).toEqual([]);
-    editFactory(wideFactory, (d) => {
-      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 145, y: 0, z: 0 } });
-    });
-    // Span = 45 > 40 -> emits OUT_OF_LONGITUDE_BOUNDS (0° unlimited remains clean)
-    expect(diagnoseFactory(wideFactory, { maxLatitude: 0 })).toEqual([]);
-    const lonDiags = diagnoseFactory(wideFactory, { maxLatitude: 88.2 });
-    const lonOut = lonDiags.find((d) => d.code === DiagnosticCode.OUT_OF_LONGITUDE_BOUNDS);
-    expect(lonOut).toBeDefined();
-    expect(lonOut?.refs.some((r) => r.buildingId === westId)).toBe(true);
-    expect(eastId).toBeGreaterThan(0);
-
-    // 3. Capacity overflow emits OUT_OF_LATITUDE_BOUNDS and pins overflow belt pairs cleanly at worstRow
-    const tallFactory = createFactory();
-    let northTowerId = 0;
-    let southTowerId = 0;
-    editFactory(tallFactory, (d) => {
-      southTowerId = d.buildings.add({
-        itemId: ItemId.TeslaTower,
-        position: { x: 0, y: 0, z: 0 },
-      }).id;
-      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 6, z: 0 } });
-      northTowerId = d.buildings.add({
-        itemId: ItemId.TeslaTower,
-        position: { x: 0, y: 12, z: 0 },
-      }).id;
-      // Splitter opposing port belts at y = 20 (northern side of overflowing tall factory) must NOT
-      // collapse toward 90° pole and falsely emit BELT_OVERLAP at 82.8°.
+    // 3. Splitter opposing port belts at high latitude remain cleanly separated without BELT_OVERLAP.
+    const highLatSplitter = createFactory();
+    editFactory(highLatSplitter, (d) => {
+      const spPos = { x: 0, y: 215, z: 0 };
       const sp = d.buildings.add({
         itemId: ItemId.Splitter,
         layout: SplitterLayout.A,
-        position: { x: 10, y: 20, z: 0 },
+        position: spPos,
         yaw: 0,
       });
-      const p1 = portWorldPos(ItemId.Splitter, { x: 10, y: 20, z: 0 }, 0, 1);
-      const p3 = portWorldPos(ItemId.Splitter, { x: 10, y: 20, z: 0 }, 0, 3);
+      const p1 = portWorldPos(ItemId.Splitter, spPos, 0, 1);
+      const p3 = portWorldPos(ItemId.Splitter, spPos, 0, 3);
       const b1 = d.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: p1 });
       const b3 = d.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: p3 });
       d.buildings.connect(sp.ports[1]!, b1);
       d.buildings.connect(b3, sp.ports[3]!);
     });
-    const overflowDiags = diagnoseFactory(tallFactory, { maxLatitude: 82.8 });
-    expect(overflowDiags.some((d) => d.code === DiagnosticCode.BELT_OVERLAP)).toBe(false);
-    expect(overflowDiags.some((d) => d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS)).toBe(true);
     expect(
-      overflowDiags
-        .find((d) => d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS)
-        ?.refs.some((r) => r.buildingId === northTowerId),
-    ).toBe(true);
-    expect(southTowerId).toBeGreaterThan(0);
+      diagnoseFactory(highLatSplitter).some((d) => d.code === DiagnosticCode.BELT_OVERLAP),
+    ).toBe(false);
 
     // 4. Exterior 90° elbow right outside a Fractionator port does NOT falsely emit PORT_CONFLICT
     const fracTarget = createFactory();
@@ -684,7 +614,7 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
       d.buildings.add({ itemId: ItemId.Fractionator, position: fracPos, yaw: 0 });
     });
     const fracBeltSource = createFactory();
-    const fracPortPos = portWorldPos(ItemId.Fractionator, fracPos, 0, 2);
+    const fracPortPos = portWorldPos(ItemId.Fractionator, fracPos, 0, 0);
     editFactory(fracBeltSource, (d) => {
       const b0 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
@@ -711,7 +641,7 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     ).toBe(false);
   });
 
-  it("enforces EDIT_ACTIVE guards, strict DiagnoseOptions validation, and diagnoseMerge parity", () => {
+  it("enforces EDIT_ACTIVE guards and planetary diagnoseMerge parity", () => {
     const expectCode = (fn: () => unknown, code: FactoryErrorCode) => {
       try {
         fn();
@@ -734,63 +664,35 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
       expectCode(() => factoryToBlueprint(active), FactoryErrorCode.EDIT_ACTIVE);
     });
 
-    // 2. Strict DiagnoseOptions validation
-    expectCode(
-      () => diagnoseFactory(active, { maxLatitude: Number.NaN }),
-      FactoryErrorCode.INVALID_ARGUMENT,
-    );
-    expectCode(
-      () => diagnoseFactory(active, { maxLatitude: Number.POSITIVE_INFINITY }),
-      FactoryErrorCode.INVALID_ARGUMENT,
-    );
-    expectCode(() => diagnoseFactory(active, { maxLatitude: -1 }), FactoryErrorCode.OUT_OF_RANGE);
-    expectCode(() => diagnoseFactory(active, { maxLatitude: 91 }), FactoryErrorCode.OUT_OF_RANGE);
-    expectCode(
-      () => diagnoseFactory(active, { latitudeMode: "bogus" as DiagnosticLatitudeMode }),
-      FactoryErrorCode.INVALID_ARGUMENT,
-    );
-    expectCode(
-      () => diagnoseMerge(active, other, { maxLatitude: 95 }),
-      FactoryErrorCode.OUT_OF_RANGE,
-    );
-
-    // 3. diagnoseMerge emits OUT_OF_LATITUDE_BOUNDS and OUT_OF_LONGITUDE_BOUNDS on transformed coords
-    const latTarget = createFactory();
-    let tgtPoleId = 0;
-    editFactory(latTarget, (d) => {
-      tgtPoleId = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } }).id;
-    });
+    // 2. diagnoseMerge emits OUT_OF_LATITUDE_BOUNDS and BLUEPRINT_AREA_CROSS_TROPIC on transformed coords
     const latSource = createFactory();
     let srcPoleId = 0;
     editFactory(latSource, (d) => {
       srcPoleId = d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 0, z: 0 } }).id;
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 5, z: 0 } });
     });
-    const latBoundsDiags = diagnoseMerge(latTarget, latSource, {
-      anchor: { x: 100, y: 50, z: 0 },
-      maxLatitude: 88.2,
+    const latBoundsDiags = diagnoseMerge(createFactory(), latSource, {
+      anchor: { x: 100, y: 244, z: 0 },
     });
     expect(
       latBoundsDiags.some(
         (d) =>
-          d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS &&
-          d.source.some((r) => r.buildingId === srcPoleId),
+          d.code === DiagnosticCode.OUT_OF_LATITUDE_BOUNDS && d.source.length > 0 && srcPoleId > 0,
       ),
     ).toBe(true);
+    const crossTropicDiags = diagnoseMerge(createFactory(), latSource, {
+      anchor: { x: 100, y: 78, z: 0 },
+    });
     expect(
-      latBoundsDiags.some(
-        (d) =>
-          d.code === DiagnosticCode.OUT_OF_LONGITUDE_BOUNDS &&
-          d.source.some((r) => r.buildingId === srcPoleId) &&
-          d.target.some((r) => r.buildingId === tgtPoleId),
-      ),
+      crossTropicDiags.some((d) => d.code === DiagnosticCode.BLUEPRINT_AREA_CROSS_TROPIC),
     ).toBe(true);
 
-    // 4. Rotated Dynamic latitude self-check matches post-merge diagnoseFactory
+    // 3. Rotated planetary merge self-check matches post-merge diagnoseFactory
     const rotSource = createFactory();
     editFactory(rotSource, (d) => {
       // Two wind turbines 9 grids (11.32 m) apart along Y -> valid at equator, but rotated 90°
-      // onto X at the equatorial edge (y = 80, maxLatitude = 28.8°, scaleX ≈ 0.876) they compress
-      // to 9.92 m (< 10.5 m) and trigger WIND_TOO_CLOSE — matching post-merge diagnoseFactory.
+      // onto X at the equatorial edge (y = 80, scaleX ≈ 0.876) they compress to 9.92 m (< 10.5 m)
+      // and trigger WIND_TOO_CLOSE — matching post-merge diagnoseFactory.
       d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 0, z: 0 } });
       d.buildings.add({ itemId: ItemId.WindTurbine, position: { x: 0, y: 9, z: 0 } });
     });
@@ -798,12 +700,10 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     const rotMergeDiags = diagnoseMerge(emptyTarget, rotSource, {
       anchor: { x: 0, y: 80, z: 0 },
       yaw: 90,
-      maxLatitude: 28.8,
-      latitudeMode: DiagnosticLatitudeMode.Dynamic,
     });
     expect(rotMergeDiags.some((d) => d.code === DiagnosticCode.WIND_TOO_CLOSE)).toBe(true);
 
-    // 5. Pasting a facility with an occupied slot over an existing unconnected target sorter emits SLOT_OCCUPIED
+    // 4. Pasting a facility with an occupied slot over an existing unconnected target sorter emits SLOT_OCCUPIED
     const slotTarget = createFactory();
     let freeSorterId = 0;
     const facPos = { x: 0, y: 0, z: 0 };

@@ -12,17 +12,25 @@ export declare const DiagnosticCode: {
   readonly NEED_DEPOT: "NEED_DEPOT";
   /** Vertical stack exceeds the maximum supported stack height for this building family. */
   readonly STACK_LIMIT: "STACK_LIMIT";
-  /** Building elevation lies outside the supported planetary build height range. */
+  /** Building elevation lies outside the supported planetary build height range (`-0.1` to `≈ 48.225` layers / `64.3 m`). */
   readonly OUT_OF_HEIGHT: "OUT_OF_HEIGHT";
-  /** Building north-south position lies outside the selected target planetary latitude zone safe strip. */
+  /** Building north-south position lies outside buildable planetary latitude rows (`[-245, +245]`). */
   readonly OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS";
-  /** Factory east-west span exceeds the target planetary latitude band's longitude grid circumference (`1000` at equator down to `40` at `88.2°`). */
+  /** Factory east-west span exceeds the planetary latitude band's longitude grid circumference (`1000` at equator down to `40` at `88.2°`). Emitted only by {@link diagnoseMerge}. */
   readonly OUT_OF_LONGITUDE_BOUNDS: "OUT_OF_LONGITUDE_BOUNDS";
+  /** Single-area paste placement crosses a planetary tropic boundary into an incompatible latitude band. Emitted only by {@link diagnoseMerge}. */
+  readonly BLUEPRINT_AREA_CROSS_TROPIC: "BLUEPRINT_AREA_CROSS_TROPIC";
+  /** Multi-area paste placement does not fit inside the destination latitude bands' height, circumference, or polar bounds. Emitted only by {@link diagnoseMerge}. */
+  readonly BLUEPRINT_AREA_NOT_ENOUGH_SPACE: "BLUEPRINT_AREA_NOT_ENOUGH_SPACE";
+  /** Multi-area paste longitude does not align with a valid shared meridian anchor across its tropic boundaries. Emitted only by {@link diagnoseMerge}. */
+  readonly BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR: "BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR";
+  /** Multi-area paste orientation or tropic segment ratio is incompatible with the destination tropic boundary. Emitted only by {@link diagnoseMerge}. */
+  readonly BLUEPRINT_WRONG_TROPIC_RATIO: "BLUEPRINT_WRONG_TROPIC_RATIO";
   /** Target building conveyor port aligned with a candidate belt is already occupied. */
   readonly PORT_OCCUPIED: "PORT_OCCUPIED";
   /** Conveyor belt endpoint conflicts with an adjacent building port mouth or approach corridor. */
   readonly PORT_CONFLICT: "PORT_CONFLICT";
-  /** Target facility sorter slot aligned with a candidate sorter endpoint is already occupied. */
+  /** Target facility sorter slot aligned with a candidate sorter endpoint is already occupied. Emitted only by {@link diagnoseMerge}. */
   readonly SLOT_OCCUPIED: "SLOT_OCCUPIED";
   /** Sorter endpoints are closer than the minimum allowed span. */
   readonly SORTER_TOO_CLOSE: "SORTER_TOO_CLOSE";
@@ -96,94 +104,40 @@ export interface MergeDiagnostic {
   readonly target: readonly DiagnosticRef[];
 }
 
-/** East-West planetary latitude compression strategy for {@link DiagnoseOptions}. */
-export declare const DiagnosticLatitudeMode: {
-  /**
-   * Maps each building's north-south grid `y` onto its true row inside the target latitude zone
-   * centered at `y = 0` (East-West `scaleX` clamped to `<= 1`).
-   *
-   * Matches the native DSP spherical build layout: `y = 0` sits at the equator (`0°`) for
-   * equatorial zones (`<= 28.8°`, symmetric north/south), or at the midpoint of the selected
-   * non-equatorial band (`> 28.8°`, south = equator-ward edge, north = pole-ward edge).
-   * Buildings outside `[-capacityRows/2, +capacityRows/2]` emit `OUT_OF_LATITUDE_BOUNDS` and
-   * fall back to the cumulative narrowest `scaleX` across `[0°, maxLatitude]`.
-   */
-  readonly Dynamic: "dynamic";
-  /**
-   * Evaluates every building uniformly using the tightest East-West compression ratio across
-   * `[0°, maxLatitude]` while enforcing the target zone's north-south capacity strip
-   * `[-capacityRows/2, +capacityRows/2]` centered at `y = 0`.
-   *
-   * Designed for universal blueprints that must paste cleanly at any latitude up to `maxLatitude`.
-   */
-  readonly Narrowest: "narrowest";
-};
-
-/** Discriminated string literal union of all {@link DiagnosticLatitudeMode} values. */
-export type DiagnosticLatitudeMode =
-  (typeof DiagnosticLatitudeMode)[keyof typeof DiagnosticLatitudeMode];
-
-/** Optional planetary latitude evaluation settings for {@link diagnoseFactory}. */
-export interface DiagnoseOptions {
-  /**
-   * Maximum target planetary latitude in degrees (`0` to `90`, clamped internally to the planet's
-   * pole-most buildable grid row at `88.2°`).
-   *
-   * - `0` or omitted: pure `0°` equatorial baseline: unlimited north-south and east-west capacity,
-   *   `scaleX = 1` everywhere, and diagnostics are invariant to latitude (neither
-   *   `OUT_OF_LATITUDE_BOUNDS` nor `OUT_OF_LONGITUDE_BOUNDS` is emitted).
-   * - `> 0`: evaluates continuously against DSP's native 11 planetary latitude bands (`0.36°/row`).
-   *   The target latitude zone is centered directly on grid `y = 0`
-   *   (`[-capacityRows/2, +capacityRows/2]`, emitting `OUT_OF_LATITUDE_BOUNDS` outside), and
-   *   factory east-west span is validated against the band's longitude circumference
-   *   (`OUT_OF_LONGITUDE_BOUNDS`, invariant to X translation).
-   */
-  readonly maxLatitude?: number;
-  /**
-   * East-West latitude compression mode used when `maxLatitude > 0`
-   * (defaults to {@link DiagnosticLatitudeMode.Dynamic}). Validated unconditionally, with no geometric effect when `maxLatitude` is `0` or omitted.
-   */
-  readonly latitudeMode?: DiagnosticLatitudeMode;
-}
-
-/** Combined placement and latitude diagnostic options for {@link diagnoseMerge}. */
-export interface DiagnoseMergeOptions extends FactoryMergeOptions, DiagnoseOptions {}
-
 /**
- * Diagnoses a {@link Factory} or filtered {@link FactoryView} against native DSP blueprint-paste
- * collision, belt deduplication bucket overlap, ground/stack support, elevation, sorter, and
- * optional planetary latitude-zone rules.
+ * Diagnoses a {@link Factory} or filtered {@link FactoryView} at its actual unified planetary
+ * coordinates `(x_eq, y_lat, z)` against native DSP spherical blueprint-paste collision, belt
+ * deduplication bucket overlap, ground/stack support, elevation, planetary latitude bounds
+ * (`[-245, +245]`), sorter, and spacing rules.
  *
  * Buildings outside a filtered {@link FactoryView} are ignored.
  *
  * @param factory - Full factory or filtered ROI view to diagnose.
- * @param options - Optional planetary latitude evaluation settings.
  * @returns Structured diagnostics (empty when clean).
- * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT` | `OUT_OF_RANGE`) if an edit is active or `options` are invalid.
+ * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT`) if an edit is active or `factory` is invalid.
  */
-export declare function diagnoseFactory(
-  factory: FactoryView,
-  options?: DiagnoseOptions,
-): readonly Diagnostic[];
+export declare function diagnoseFactory(factory: FactoryView): readonly Diagnostic[];
 
 /**
- * Diagnoses merging `source` into `target` against native DSP blueprint-paste collision,
- * belt deduplication, support/stack, port/slot conflict (`PORT_OCCUPIED` / `SLOT_OCCUPIED`),
- * sorter, and post-transform planetary latitude/longitude rules (including rotated `Dynamic` mode
- * source self-checks) without mutating either factory.
+ * Diagnoses merging `source` into `target` under planetary placement `options` (`origin`,
+ * `anchor`, `yaw`) against native DSP spherical blueprint-paste collision, belt deduplication,
+ * support/stack, port/slot conflict (`PORT_OCCUPIED` / `SLOT_OCCUPIED`), sorter, spacing, and
+ * tropic alignment/ratio/space rules without mutating either factory.
  *
- * Checks both `source`-against-`target` and internal `source`-against-`source` conflicts (such as
- * overlapping tiled copies). Pass filtered ROI views from `filterFactory` to exclude replaced
- * target buildings or reused source seam belts in `O(1)`.
+ * Single-band sources automatically rescale local longitude pitch onto the destination latitude
+ * band (supporting `0°/90°/180°/270°` rotation and slot-sorter re-snapping); multi-band sources
+ * evaluate native `SnapTropic` rules (ratio reuse for 2-area layouts, exact segment sequence for
+ * 3+ areas, shared meridian anchor alignment, and `180°` hemisphere flip). Pass an empty `target`
+ * to test placing `source` at any latitude band or orientation without copying or mutating it.
  *
- * @param target - Existing destination factory or filtered ROI view.
+ * @param target - Existing destination factory or filtered ROI view (may be empty for standalone compatibility checks).
  * @param source - Incoming source factory or filtered ROI view.
- * @param options - Optional rigid-body placement and planetary latitude evaluation settings.
+ * @param options - Optional planetary placement transform (`origin`, `anchor`, `yaw`).
  * @returns Structured two-sided diagnostics (empty when clean to merge).
- * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT` | `OUT_OF_RANGE`) if an edit is active on either factory or `options` are invalid.
+ * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT`) if an edit is active on either factory or `options` are invalid.
  */
 export declare function diagnoseMerge(
   target: FactoryView,
   source: FactoryView,
-  options?: DiagnoseMergeOptions,
+  options?: FactoryMergeOptions,
 ): readonly MergeDiagnostic[];

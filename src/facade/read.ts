@@ -111,6 +111,7 @@ import {
   STATION_PORT_STRIDE,
   STATION_STORAGE_STRIDE,
   slotOf,
+  subscribeCommit,
 } from "../engine/factory-store.js";
 import {
   type BuildingSelector,
@@ -128,6 +129,8 @@ import {
   VIEW_READ_HANDLE_CACHE,
 } from "./registry.js";
 
+// Native DSP `MonitorComponent` stores target cargo in tenths of an item per `periodTicks` (60 ticks/s)
+// and sound length in 1/10000 s units; falloff radii are stored in tenths of a metre.
 const MONITOR_TICKS_PER_SECOND = 60;
 const MONITOR_TENTHS_PER_UNIT = 10;
 const MONITOR_SOUND_LENGTH_PER_SECOND = 10000;
@@ -173,6 +176,8 @@ const READ_MINER_STORE_CACHE = new WeakMap<BaseBuildingHandle, Omit<StationStore
 const EMPTY_HANDLES: readonly never[] = Object.freeze([]);
 const EMPTY_SLOTS: readonly Slot[] = EMPTY_HANDLES;
 
+// Private `#` fields prevent forged objects from impersonating live handles; `#rolledBack` permanently
+// invalidates handles created inside an aborted `editFactory` transaction even after `slotGen` stays unchanged.
 export class BaseBuildingHandle {
   #viewBinding: FactoryViewBinding;
   #store: FactoryStore;
@@ -385,8 +390,6 @@ export class SorterEndpointHandle {
   }
 }
 
-/** Returns internal {@link FactoryStore} for a root {@link Factory}, rejecting filtered views. */
-
 export interface LiveHandleInfo {
   readonly viewBinding: FactoryViewBinding;
   readonly store: FactoryStore;
@@ -461,6 +464,10 @@ export function requireSameStoreBuilding(
   return handle;
 }
 
+/**
+ * Resolves the canonical read-only handle to own cached Port/Slot sub-handles so draft and
+ * read facades share endpoint identity and keep `READ_*_CACHE` tied to the read handle.
+ */
 function resolveEndpointOwner(h: BaseBuildingHandle): BaseBuildingHandle {
   if (BaseBuildingHandle.sessionOf(h) !== undefined) {
     return getReadHandle(
@@ -772,6 +779,7 @@ export function readSplitterPriorityPort(thisArg: unknown, isInput: boolean): Po
     : (store.splitterPool.priorityOutputPort[sIdx] ?? -1);
   if (pIdx < 0) return undefined;
   const view = BaseBuildingHandle.viewBindingOf(h);
+  // Mask priorities whose connected belt is excluded from a filtered `FactoryView`.
   if (view.isFiltered) {
     const beltSlot = store.splitterPool.portBeltSlots[sIdx * 4 + pIdx] ?? -1;
     if (beltSlot < 0 || !view.includesSlot(beltSlot)) {
@@ -1142,6 +1150,7 @@ Object.defineProperties(SplitterReadHandle.prototype, {
       const store = BaseBuildingHandle.storeOf(h);
       const slot = BaseBuildingHandle.requireLiveSlot(h);
       const view = BaseBuildingHandle.viewBindingOf(h);
+      // Mask the priority output filter when the priority output belt lies outside this filtered view.
       if (view.isFiltered) {
         const sIdx = store.sparseIndex[slot] ?? -1;
         const pIdx = sIdx >= 0 ? (store.splitterPool.priorityOutputPort[sIdx] ?? -1) : -1;
@@ -1452,6 +1461,7 @@ Object.defineProperties(LabReadHandle.prototype, {
       const h = BaseBuildingHandle.require(this);
       const store = BaseBuildingHandle.storeOf(h);
       const slot = BaseBuildingHandle.requireLiveSlot(h);
+      // Upper stacked Labs share the base Lab's slots and expose no sorter slots of their own.
       if ((store.stackBottomSlot[slot] ?? -1) >= 0) {
         return EMPTY_SLOTS;
       }
@@ -2379,6 +2389,7 @@ export function readJammerPhaseShift(thisArg: unknown): number {
   const store = BaseBuildingHandle.storeOf(h);
   const flags = store.flags[BaseBuildingHandle.requireLiveSlot(h)] ?? 0;
   const ticks = (flags & BUILDING_FLAGS.TURRET_PHASE_MASK) >>> BUILDING_FLAGS.TURRET_PHASE_SHIFT;
+  // Divide multiples of 6 ticks as `ticks / 6 / 10` to avoid IEEE 754 drift (e.g. `18 / 60` vs `0.3`).
   return ticks % 6 === 0 ? ticks / 6 / 10 : ticks / 60;
 }
 
@@ -2731,6 +2742,46 @@ for (const proto of [
   Object.freeze(proto);
 }
 
+// Tracks per-store read-handle caches via `WeakRef` + `FinalizationRegistry` so a single
+// `subscribeCommit` listener evicts removed building IDs across all live filtered views without leaking them.
+const STORE_READ_CACHES = new WeakMap<FactoryStore, Set<WeakRef<Map<number, AnyBuilding>>>>();
+const READ_CACHE_CLEANUP_REGISTRY = new FinalizationRegistry<{
+  readonly set: Set<WeakRef<Map<number, AnyBuilding>>>;
+  readonly ref: WeakRef<Map<number, AnyBuilding>>;
+}>((token) => {
+  token.set.delete(token.ref);
+});
+
+function registerReadHandleCache(store: FactoryStore, cache: Map<number, AnyBuilding>): void {
+  let set = STORE_READ_CACHES.get(store);
+  if (set === undefined) {
+    set = new Set();
+    STORE_READ_CACHES.set(store, set);
+    subscribeCommit(store, (_patch, _origin, delta) => {
+      const removed = delta.removedIds;
+      if (removed.length === 0) return;
+      const liveSet = STORE_READ_CACHES.get(store);
+      if (liveSet === undefined) return;
+      for (const ref of liveSet) {
+        const map = ref.deref();
+        if (map === undefined) {
+          liveSet.delete(ref);
+          continue;
+        }
+        for (let i = 0; i < removed.length; i += 1) {
+          const id = removed[i]!;
+          if (slotOf(store, id) < 0) {
+            map.delete(id);
+          }
+        }
+      }
+    });
+  }
+  const ref = new WeakRef(cache);
+  set.add(ref);
+  READ_CACHE_CLEANUP_REGISTRY.register(cache, { set, ref });
+}
+
 export function getReadHandle(viewBinding: FactoryViewBinding, buildingId: number): AnyBuilding {
   const store = viewBinding.store;
   const slot = requireSlot(store, buildingId);
@@ -2739,6 +2790,7 @@ export function getReadHandle(viewBinding: FactoryViewBinding, buildingId: numbe
   if (cache === undefined) {
     cache = new Map();
     VIEW_READ_HANDLE_CACHE.set(viewBinding, cache);
+    registerReadHandleCache(store, cache);
   }
   const existing = cache.get(buildingId);
   if (existing !== undefined) {
@@ -2795,7 +2847,7 @@ function createBuildingCollection(binding: FactoryViewBinding): BuildingCollecti
 
   Object.defineProperty(collection, "size", {
     enumerable: true,
-    get: (): number => (binding.isFiltered ? binding.collectSlots().length : store.count),
+    get: (): number => (binding.isFiltered ? binding.countSlots() : store.count),
   });
   return Object.freeze(collection) as unknown as BuildingCollection;
 }
@@ -2854,7 +2906,13 @@ export function createFactory(): Factory {
   return wrapFactoryStore(createFactoryStore());
 }
 
-/** Returns a zero-copy filtered ROI view over `source` retaining only buildings matched by `selector`. */
+/**
+ * Returns a zero-copy logical ROI view over `source` retaining only buildings matched by `selector`
+ * (composable with further {@link filterFactory} calls).
+ *
+ * @param source - Source factory or existing ROI view to filter.
+ * @param selector - Building handles/IDs, ID set, or predicate over stable building IDs.
+ */
 export function filterFactory(source: FactoryView, selector: BuildingSelector): FactoryView {
   const sourceBinding = requireFactoryViewBinding(source, "source");
   return wrapFactoryViewBinding(
@@ -2877,7 +2935,15 @@ export function filterFactory(source: FactoryView, selector: BuildingSelector): 
   );
 }
 
-/** Creates an independent deep copy of `source` (either a full {@link Factory} or a filtered {@link FactoryView}). */
+/**
+ * Creates an independent deep copy of `source` (either a full {@link Factory} or a filtered
+ * {@link FactoryView}), preserving original stable IDs, allocator high-water mark, placement,
+ * settings, and internal links whose endpoints are both visible in `source`.
+ *
+ * @param source - Source factory or filtered ROI view to clone.
+ * @returns New independent {@link Factory} instance.
+ * @throws {@link FactoryError} (`EDIT_ACTIVE` | `INVALID_ARGUMENT`) if an edit is active on `source` or `source` is invalid.
+ */
 export function cloneFactory(source: FactoryView): Factory {
   const binding = requireFactoryViewBinding(source, "source");
   assertNotEditing(binding.store, "cloneFactory");

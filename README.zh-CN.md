@@ -8,17 +8,17 @@
 
 ## 核心特性
 
-- 在 `"types": []` 下以纯 ES2024 编译，零 Node 与 DOM 依赖，在浏览器、Web Worker 和 Node.js（`>=22`）中行为一致。
+- 纯 ES2024 实现，零 Node 与 DOM 依赖，在浏览器、Web Worker 和 Node.js（`>=22`）中行为一致。
 - 仅通过公开包契约依赖 [`@dspws/blueprint`](https://github.com/dsp-workshop/blueprint) 与 [`@dspws/catalog`](https://github.com/dsp-workshop/catalog)。
 - 覆盖全部 48 种 `BuildingKind`、60 种行星可建造物品，涵盖物流、生产、电力、采集、戴森球发射、防御作战和全息信标。
 - 使用紧凑的 TypedArray 列式存储（`Float32Array`、`Int32Array`、`Uint16Array`、`Uint8Array`）和 swap-remove 紧缩布局。`factory.buildings.columns` 与 `slotOf(id)` 支持零分配线性扫描与 `O(1)` 索引，`factory.buildings` 也提供 `O(1)` 的 `.get(id)`、`.has(id)` 和 `.size`。
-- 读写严格分离：`Factory` 和 `FactoryView` 只暴露只读句柄；增删、连线、原地反转传送带链与分拣器方向（`reverse`）、堆叠等修改只能在 `editFactory(factory, draft => ...)` 内的 `draft.buildings` 上进行。异常时按 LIFO 完整回滚，也支持用 `draft.merge(source, options)`（返回 `{ buildings }`）刚体合入蓝图模块。
+- 读写严格分离：`Factory` 和 `FactoryView` 只暴露只读句柄；增删、连线、原地反转传送带链与分拣器方向（`reverse`）、堆叠等修改只能在 `editFactory(factory, draft => ...)` 内的 `draft.buildings` 上进行。异常时按 LIFO 完整回滚，也支持用 `draft.merge(source, options)`（返回 `{ buildings }`）按行星放置规则（跨纬度步距重缩放、`[0, 1000)` 经度环绕和槽位分拣器重吸附）合入蓝图模块。
 - `filterFactory(source, selector)` 零拷贝构造局部视图（`FactoryView`），自动屏蔽视口外的连接与堆叠关系，可直接用于分析解析、规则诊断、快照序列化、蓝图导出、`O(k)` 稀疏克隆与合并。
 - `createHistory(factory, options)` 自动以 `O(Δ)` 增量补丁记录每次已提交的 `editFactory` 事务，支持 `undo()`、`redo()`、`clear()`、`dispose()` 以及 `maxSteps`、`maxBytes` 上限。
 - 建筑句柄自带按版本号缓存的懒解析方法，包括传送带贝塞尔中心线（`resolvePath()`）、主输入带（`resolveMainInputBelt()`）、带挂附属建筑（`resolveAttachedTrafficMonitors()` / `resolveAttachedSprayCoaters()` / `resolveAttachedTurrets()`）、电网互联与供电覆盖（`resolveConnectedPowerNodes()` / `resolvePoweredBuildings()` / `resolvePowerSuppliers()`）以及采矿、抽水作业范围等。
-- `diagnoseFactory` 和 `diagnoseMerge` 以纯 TypeScript 实现 26 项原版蓝图粘贴规则：基于原地快速选择 BVH 的 SAT OBB/球体碰撞、版本号缓存的合入辅助索引、原版 `BELT_OVERLAP` 去重桶、地面/堆叠/储物仓支撑、高度与行星经纬度安全带容量、带口/槽位冲突、分拣器跨度与偏角、各类设施最小间距、弹射器弹道净空以及单星数量上限。
+- `diagnoseFactory(view)` 和 `diagnoseMerge(target, source, options)` 在统一球面行星模型下实现 30 项原版蓝图粘贴规则，涵盖三维建造碰撞、原版 `BELT_OVERLAP` 去重桶、地面/堆叠/储物仓支撑、高度与经纬度边界、多分区回归线对齐/比例/空间规则、带口/槽位冲突、分拣器跨度与偏角、各类设施最小间距、弹射器弹道净空以及单星数量上限。
 - `encodeFactory` / `decodeFactory` 可将完整工厂或过滤视图序列化为带 CRC-32 校验的未压缩 `"DSPW"` v1 二进制快照。
-- `blueprintToFactory` 与 `factoryToBlueprint` 支持单区域原生蓝图无损互转，保留全部 48 类建筑、垂直传送带微坡度拟合、分拣器双端欧拉角姿态、物流塔/配送器/炮塔/基站/信标/监测器参数、堆叠关系和整数格坐标重定位。
+- `blueprintToFactory` 与 `factoryToBlueprint` 支持全部 21 个行星纬度分区的单区域与多区域原生蓝图互转，保留全部 48 类建筑、垂直传送带微坡度拟合、分拣器双端欧拉角姿态、物流塔/配送器/炮塔/基站/信标/监测器参数、堆叠关系以及原生回归线分区切分与重构。
 
 ## 安装
 
@@ -98,7 +98,7 @@ import {
   diagnoseMerge,
 } from "@dspws/core";
 
-const issues = diagnoseFactory(factory, { maxLatitude: 45 });
+const issues = diagnoseFactory(factory);
 const mergeIssues = diagnoseMerge(factory, fullCopy, {
   anchor: { x: 20, y: 0, z: 0 },
   yaw: 90,
@@ -164,12 +164,13 @@ void restoredFromBlueprint;
 
 ## 诊断码（`DiagnosticCode`）
 
-`diagnoseFactory` 与 `diagnoseMerge` 覆盖 `26` 项原生 DSP 规则，输出结构化 `Diagnostic` / `MergeDiagnostic` 条目：
+`diagnoseFactory` 与 `diagnoseMerge` 覆盖 `30` 项原生 DSP 规则，输出结构化 `Diagnostic` / `MergeDiagnostic` 条目：
 
 | 分类 | 诊断码 |
 | --- | --- |
 | **碰撞与重叠** | `COLLIDE`、`BELT_OVERLAP` |
 | **支撑与边界** | `NEED_GROUND`、`NEED_DEPOT`、`STACK_LIMIT`、`OUT_OF_HEIGHT`、`OUT_OF_LATITUDE_BOUNDS`、`OUT_OF_LONGITUDE_BOUNDS` |
+| **多分区回归线** | `BLUEPRINT_AREA_CROSS_TROPIC`、`BLUEPRINT_AREA_NOT_ENOUGH_SPACE`、`BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR`、`BLUEPRINT_WRONG_TROPIC_RATIO` |
 | **带口、槽位与分拣器** | `PORT_OCCUPIED`、`PORT_CONFLICT`、`SLOT_OCCUPIED`、`SORTER_TOO_CLOSE`、`SORTER_TOO_FAR`、`SORTER_TOO_SKEW`、`SORTER_BELT_TOO_FAR` |
 | **设施间距与星球上限** | `STATION_TOO_CLOSE`、`ADVANCED_MINER_TOO_CLOSE`、`EJECTOR_TOO_CLOSE`、`EJECTOR_BLOCKED`、`POWER_TOO_CLOSE`、`WIND_TOO_CLOSE`、`GEOTHERMAL_TOO_CLOSE`、`PLASMA_TOO_CLOSE`、`SHIELD_TOO_CLOSE`、`BATTLE_BASE_TOO_CLOSE`、`EXCEEDED_MAXIMUM` |
 
@@ -181,13 +182,14 @@ void restoredFromBlueprint;
 
 ## 性能基线
 
-以下数据基于 [tests/bench/benchmark.test.ts](./tests/bench/benchmark.test.ts) 中的 18 类建筑混合基准，在单线程 Node.js v22+ 上实测（单步修改 150 座建筑、1,000 建筑局部克隆，以及 BVH 预热后对 8 座待放置建筑执行 `diagnoseMerge`）：
+以下表格结构对应 [tests/bench/benchmark.test.ts](./tests/bench/benchmark.test.ts) 中的 48 类建筑、21 分区全星球基准测试，在单线程 Node.js v22+ 上运行（覆盖列式线性扫描、二进制快照、150 座建筑增量编辑、全量/千座克隆、50 座稀疏合入、冷启动与增量 `diagnoseFactory`、200/2,000 座跨区 `diagnoseMerge` 及 21 分区蓝图往返）：
 
-| 规模 | SoA 列存储占用 | 列式线性扫描 | 编辑 / 撤销 / 重做 | 快照编码 / 解码 | 全量 / 千座克隆 | `diagnoseFactory` / `diagnoseMerge` | 蓝图导出 / 导入 |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `10,000` | `0.52 MB`（`55 B`/座） | ~`0.5 ms` | ~`0.6 / 0.6 / 0.1 ms`（补丁 `3.7 KB`） | ~`4.4 / 18.6 ms`（`0.71 MB`） | ~`1.4 / 4.0 ms` | ~`30 / 7.2 ms` | ~`18 / 26 ms` |
-| `100,000` | `5.25 MB`（`55 B`/座） | ~`3.7 ms` | ~`0.2 / 0.03 / 0.02 ms`（补丁 `3.7 KB`） | ~`26 / 93 ms`（`7.09 MB`） | ~`4.3 / 0.7 ms` | ~`282 / 15.4 ms` | ~`83 / 122 ms` |
-| `500,000` | `26.23 MB`（`55 B`/座） | ~`4.4 ms` | ~`0.2 / 0.04 / 0.04 ms`（补丁 `3.7 KB`） | ~`63 / 315 ms`（`35.43 MB`） | ~`20.5 / 0.9 ms` | — | — |
+| 规模 | SoA 列存储 | 列式线性扫描 | 编辑 / 撤销 / 重做 | 快照编码 / 解码 | 全量 / 千座克隆 / 50 座合入 | 冷启动 / 增量诊断 | 合入诊断 200b / 2k | 21 分区蓝图导出 / 导入 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `10,000` | `55 B`/座 | ~`0.5 ms` | ~`0.7 / 0.7 / 0.2 ms`（补丁 `3.7 KB`） | ~`2.5 / 7.2 ms`（`0.71 MB`） | ~`1.9 / 4.6 / 1.4 ms` | ~`43.8 / 0.22 ms` | ~`9.8 / 50.0 ms` | ~`17.6 / 20.1 ms` |
+| `50,000` | `55 B`/座 | ~`2.1 ms` | ~`0.3 / 0.04 / 0.03 ms`（补丁 `3.7 KB`） | ~`6.7 / 17.4 ms`（`3.50 MB`） | ~`3.1 / 1.6 / 0.3 ms` | ~`172.5 / 0.48 ms` | ~`23.3 / 40.2 ms` | — |
+| `100,000` | `55 B`/座 | ~`3.8 ms` | ~`0.2 / 0.04 / 0.03 ms`（补丁 `3.7 KB`） | ~`8.8 / 27.9 ms`（`6.98 MB`） | ~`5.6 / 1.7 / 0.2 ms` | ~`368.0 / 2.09 ms` | ~`54.4 / 41.1 ms` | ~`157.8 / 194.0 ms` |
+| `500,000` | `55 B`/座 | ~`1.5 ms` | ~`0.3 / 0.12 / 0.08 ms`（补丁 `3.7 KB`） | ~`47.5 / 123.4 ms`（`34.87 MB`） | ~`19.6 / 1.1 / 0.3 ms` | — | — | — |
 
 处理大规模工厂时的几点实用建议：
 
@@ -202,10 +204,10 @@ void restoredFromBlueprint;
 - [局部视图](./docs/views.zh-CN.md)：`filterFactory` 零拷贝 `FactoryView` 边界屏蔽与 `O(k)` 稀疏 `cloneFactory`。
 - [列式存储](./docs/columns.zh-CN.md)：`factory.buildings.columns` SoA TypedArray 扫描、`slotOf` 与三层单调版本号。
 - [建筑模型](./docs/buildings.zh-CN.md)：48 类 `BuildingKind` 能力接口、堆叠/带口/槽位规则与句柄懒解析器。
-- [规则诊断](./docs/diagnostics.zh-CN.md)：`diagnoseFactory`、`diagnoseMerge`、全部 26 项 `DiagnosticCode` 与行星纬度校验。
+- [规则诊断](./docs/diagnostics.zh-CN.md)：`diagnoseFactory`、`diagnoseMerge`、全部 30 项 `DiagnosticCode` 与行星回归线校验。
 - [操作历史](./docs/history.zh-CN.md)：`createHistory` 的 `O(Δ)` 增量补丁、`maxSteps`/`maxBytes` 淘汰与失步保护。
 - [二进制快照](./docs/snapshots.zh-CN.md)：`encodeFactory` / `decodeFactory`（带 CRC-32 的 `"DSPW"` v1 格式）。
-- [蓝图投影](./docs/blueprint.zh-CN.md)：`blueprintToFactory` / `factoryToBlueprint` 原生蓝图无损互转。
+- [蓝图投影](./docs/blueprint.zh-CN.md)：`blueprintToFactory` / `factoryToBlueprint` 单区域与多区域原生蓝图互转。
 - [错误码参考](./docs/errors.zh-CN.md)：全部 9 项 `FactoryErrorCode` 触发场景与事务回滚保证。
 - [AI Agent Skill（`SKILL.md`）](./skills/dspws-core/SKILL.md)：供 AI 编程助手快速正确调用 `@dspws/core` 的参考指南（可通过 `npx skills add dsp-workshop/core` 安装）。
 
@@ -217,7 +219,7 @@ pnpm build
 pnpm check
 ```
 
-`pnpm check` 依次执行 TypeScript 类型检查（`src` 在 `"types": []` 下编译，并检查 `tests`）、Biome 检查、双向 API 契约门禁（`pnpm check:spec`，对照 [spec/index.d.ts](./spec/index.d.ts)）与 Vitest 单元测试。
+`pnpm check` 依次执行 TypeScript 类型检查、Biome 检查、双向 API 契约门禁（`pnpm check:spec`，对照 [spec/index.d.ts](./spec/index.d.ts)）与 Vitest 单元测试。
 
 ## 开源协议与免责声明
 

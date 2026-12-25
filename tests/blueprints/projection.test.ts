@@ -655,7 +655,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(mustAt(bp.areas, 0).width).toBe(3);
     expect(mustAt(bp.areas, 0).height).toBe(2);
 
-    // Links at high latitude (y = 120) shrink on the sphere and exceed 5.3m2 when shifted to equator
+    // High-latitude belts and sorters export cleanly in their native zone (areaSegments = 160 / 120)
     const highLatBelt = createFactory();
     editFactory(highLatBelt, (d) => {
       const b0 = d.buildings.add({
@@ -668,8 +668,9 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
       });
       d.buildings.connect(b0, b1);
     });
-    expectFactoryError(() => factoryToBlueprint(highLatBelt), FactoryErrorCode.INVALID_BLUEPRINT);
-    const highLatBelts = [...highLatBelt.buildings];
+    const highLatBeltBp = factoryToBlueprint(highLatBelt);
+    expect(mustAt(highLatBeltBp.areas, 0).areaSegments).toBe(160);
+    const highLatBelts = [...blueprintToFactory(highLatBeltBp).buildings];
     const firstBelt = mustAt(highLatBelts, 0);
     expect(firstBelt.kind === BuildingKind.ConveyorBelt && firstBelt.outputBelt?.id).toBe(
       mustAt(highLatBelts, 1).id,
@@ -688,37 +689,30 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
       });
       d.buildings.connect(belt, sorter);
     });
-    expectFactoryError(() => factoryToBlueprint(highLatSorter), FactoryErrorCode.INVALID_BLUEPRINT);
+    const highLatSorterBp = factoryToBlueprint(highLatSorter);
+    expect(mustAt(highLatSorterBp.areas, 0).areaSegments).toBe(120);
+    expect(blueprintToFactory(highLatSorterBp).buildings.size).toBe(2);
 
-    // SlotToSorter at huge origin coordinate loses float32 precision when shifted back to origin
-    const farSlotSorter = createFactory();
-    editFactory(farSlotSorter, (d) => {
-      const basePos = { x: 1_000_000, y: 0, z: 0 };
-      const asm = d.buildings.add({
-        itemId: ItemId.AssemblingMachineMkI,
-        position: basePos,
-        yaw: 0,
-      });
-      const sPos = slotWorldPos(ItemId.AssemblingMachineMkI, basePos, 0, 0);
-      const sorter = d.buildings.add({
-        itemId: ItemId.SorterMkI,
-        input: { position: sPos, rotation: { x: 0, y: 0, z: 0, w: 1 } },
-        output: {
-          position: { x: Math.fround(sPos.x + 1), y: sPos.y, z: sPos.z },
-          rotation: { x: 0, y: 0, z: 0, w: 1 },
-        },
-      });
-      d.buildings.connect(mustAt(asm.slots, 0), sorter);
+    // Out-of-bounds latitude rows (|y| > 245) throw INVALID_BLUEPRINT
+    const outOfLatNorth = createFactory();
+    editFactory(outOfLatNorth, (d) => {
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 246, z: 0 } });
     });
-    expectFactoryError(() => factoryToBlueprint(farSlotSorter), FactoryErrorCode.INVALID_BLUEPRINT);
+    expectFactoryError(() => factoryToBlueprint(outOfLatNorth), FactoryErrorCode.INVALID_BLUEPRINT);
+    const outOfLatSouth = createFactory();
+    editFactory(outOfLatSouth, (d) => {
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: -246, z: 0 } });
+    });
+    expectFactoryError(() => factoryToBlueprint(outOfLatSouth), FactoryErrorCode.INVALID_BLUEPRINT);
 
-    // Span exceeding Int16 max (32767) throws INVALID_BLUEPRINT instead of silently clamping.
-    const oversized = createFactory();
-    editFactory(oversized, (d) => {
-      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: -50, y: 0, z: 0 } });
-      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 40000, y: 0, z: 0 } });
+    // Small factory straddling the 0/1000 longitude seam exports compact width (<= 6)
+    const seamFactory = createFactory();
+    editFactory(seamFactory, (d) => {
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 998, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 2, y: 0, z: 0 } });
     });
-    expectFactoryError(() => factoryToBlueprint(oversized), FactoryErrorCode.INVALID_BLUEPRINT);
+    const seamBp = factoryToBlueprint(seamFactory);
+    expect(mustAt(seamBp.areas, 0).width).toBeLessThanOrEqual(6);
   });
 
   it("enforces UNSUPPORTED_BUILDING for non-v1 items, unknown ids, and wrong modelIndex", () => {
@@ -736,7 +730,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     }
   });
 
-  it("rejects invalid recipes, multi-area blueprints, bad parameters, and over-limit stacking with INVALID_BLUEPRINT", () => {
+  it("rejects invalid recipes, invalid multi-area sequences, bad parameters, and over-limit stacking with INVALID_BLUEPRINT", () => {
     // Wrong recipe family
     const badRecipe = makeSingleAreaBlueprint([
       makeBlueprintRecord(0, ItemId.ArcSmelter, BUILDING_SPECS[ItemId.ArcSmelter].modelIndex, {
@@ -1123,22 +1117,22 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     editFactory(big, (d) => {
       const lead = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
-        position: { x: 249, y: 250, z: 0 },
+        position: { x: 249, y: 70, z: 0 },
         yaw: 90,
       });
       const v0 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
-        position: { x: 250, y: 250, z: 0 },
+        position: { x: 250, y: 70, z: 0 },
         yaw: 90,
       });
       const v1 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
-        position: { x: 250, y: 250, z: 1 },
+        position: { x: 250, y: 70, z: 1 },
         yaw: 90,
       });
       const v2 = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkIII,
-        position: { x: 250, y: 250, z: 2 },
+        position: { x: 250, y: 70, z: 2 },
         yaw: 90,
       });
       d.buildings.connect(lead, v0);

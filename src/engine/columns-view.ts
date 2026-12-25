@@ -10,9 +10,9 @@
  *   must not be cached across `editFactory`, `undo`, or `redo` calls; capacity growth reallocates
  *   backing `ArrayBuffer`s and swap-remove compacts trailing entities into vacated slots.
  * - Revision semantics: `revision` bumps on every committed mutation (including in-place `itemId`
- *   tier upgrades and recipe/filter edits), whereas `geometryRevision` bumps only when anchor
- *   poses, splitter `variant`, stacks, or entity membership change (`itemId` upgrades preserve
- *   poses and therefore leave `geometryRevision` unchanged).
+ *   tier upgrades and recipe/filter edits), `geometryRevision` bumps only when anchor poses,
+ *   splitter `variant`, stacks, or entity membership change (`itemId` upgrades preserve poses),
+ *   and `topologyRevision` bumps when buildings are added/removed or belt/port/slot edges change.
  */
 import { type FactoryStore, slotOf } from "./factory-store.js";
 
@@ -79,6 +79,50 @@ export interface BuildingColumns {
  * Each column getter returns `.subarray(0, store.count)` directly over the store's backing buffer.
  */
 export function createBuildingColumns(store: FactoryStore): BuildingColumns {
+  let cachedCount = -1;
+  let cachedBuffer: ArrayBufferLike | null = null;
+  let buildingIdView: BuildingInt32Column = store.buildingId.subarray(0, store.count);
+  let itemIdView: BuildingUint16Column = store.itemId.subarray(0, store.count);
+  let variantView: BuildingUint8Column = store.variant.subarray(0, store.count);
+  let posXView: BuildingFloat32Column = store.posX.subarray(0, store.count);
+  let posYView: BuildingFloat32Column = store.posY.subarray(0, store.count);
+  let posZView: BuildingFloat32Column = store.posZ.subarray(0, store.count);
+  let endPosXView: BuildingFloat32Column = store.endPosX.subarray(0, store.count);
+  let endPosYView: BuildingFloat32Column = store.endPosY.subarray(0, store.count);
+  let endPosZView: BuildingFloat32Column = store.endPosZ.subarray(0, store.count);
+  let yawView: BuildingFloat32Column = store.yaw.subarray(0, store.count);
+  let tiltView: BuildingFloat32Column = store.tilt.subarray(0, store.count);
+  let recipeIdView: BuildingUint16Column = store.recipeId.subarray(0, store.count);
+  let filterIdView: BuildingUint16Column = store.filterId.subarray(0, store.count);
+  let beltOutSlotView: BuildingInt32Column = store.beltOutSlot.subarray(0, store.count);
+  let stackBottomSlotView: BuildingInt32Column = store.stackBottomSlot.subarray(0, store.count);
+  let stackTopSlotView: BuildingInt32Column = store.stackTopSlot.subarray(0, store.count);
+
+  const ensureViews = (): void => {
+    const count = store.count;
+    // Single-buffer check relies on `ensurePrimaryCapacity` reallocating all 16 primary columns in lockstep.
+    const buffer = store.buildingId.buffer;
+    if (count === cachedCount && buffer === cachedBuffer) return;
+    cachedCount = count;
+    cachedBuffer = buffer;
+    buildingIdView = store.buildingId.subarray(0, count);
+    itemIdView = store.itemId.subarray(0, count);
+    variantView = store.variant.subarray(0, count);
+    posXView = store.posX.subarray(0, count);
+    posYView = store.posY.subarray(0, count);
+    posZView = store.posZ.subarray(0, count);
+    endPosXView = store.endPosX.subarray(0, count);
+    endPosYView = store.endPosY.subarray(0, count);
+    endPosZView = store.endPosZ.subarray(0, count);
+    yawView = store.yaw.subarray(0, count);
+    tiltView = store.tilt.subarray(0, count);
+    recipeIdView = store.recipeId.subarray(0, count);
+    filterIdView = store.filterId.subarray(0, count);
+    beltOutSlotView = store.beltOutSlot.subarray(0, count);
+    stackBottomSlotView = store.stackBottomSlot.subarray(0, count);
+    stackTopSlotView = store.stackTopSlot.subarray(0, count);
+  };
+
   return {
     get count(): number {
       return store.count;
@@ -93,52 +137,68 @@ export function createBuildingColumns(store: FactoryStore): BuildingColumns {
       return store.topologyRevision;
     },
     get buildingId(): BuildingInt32Column {
-      return store.buildingId.subarray(0, store.count);
+      ensureViews();
+      return buildingIdView;
     },
     get itemId(): BuildingUint16Column {
-      return store.itemId.subarray(0, store.count);
+      ensureViews();
+      return itemIdView;
     },
     get variant(): BuildingUint8Column {
-      return store.variant.subarray(0, store.count);
+      ensureViews();
+      return variantView;
     },
     get posX(): BuildingFloat32Column {
-      return store.posX.subarray(0, store.count);
+      ensureViews();
+      return posXView;
     },
     get posY(): BuildingFloat32Column {
-      return store.posY.subarray(0, store.count);
+      ensureViews();
+      return posYView;
     },
     get posZ(): BuildingFloat32Column {
-      return store.posZ.subarray(0, store.count);
+      ensureViews();
+      return posZView;
     },
     get endPosX(): BuildingFloat32Column {
-      return store.endPosX.subarray(0, store.count);
+      ensureViews();
+      return endPosXView;
     },
     get endPosY(): BuildingFloat32Column {
-      return store.endPosY.subarray(0, store.count);
+      ensureViews();
+      return endPosYView;
     },
     get endPosZ(): BuildingFloat32Column {
-      return store.endPosZ.subarray(0, store.count);
+      ensureViews();
+      return endPosZView;
     },
     get yaw(): BuildingFloat32Column {
-      return store.yaw.subarray(0, store.count);
+      ensureViews();
+      return yawView;
     },
     get tilt(): BuildingFloat32Column {
-      return store.tilt.subarray(0, store.count);
+      ensureViews();
+      return tiltView;
     },
     get recipeId(): BuildingUint16Column {
-      return store.recipeId.subarray(0, store.count);
+      ensureViews();
+      return recipeIdView;
     },
     get filterId(): BuildingUint16Column {
-      return store.filterId.subarray(0, store.count);
+      ensureViews();
+      return filterIdView;
     },
     get beltOutSlot(): BuildingInt32Column {
-      return store.beltOutSlot.subarray(0, store.count);
+      ensureViews();
+      return beltOutSlotView;
     },
     get stackBottomSlot(): BuildingInt32Column {
-      return store.stackBottomSlot.subarray(0, store.count);
+      ensureViews();
+      return stackBottomSlotView;
     },
     get stackTopSlot(): BuildingInt32Column {
-      return store.stackTopSlot.subarray(0, store.count);
+      ensureViews();
+      return stackTopSlotView;
     },
     slotOf(buildingId: number): number {
       return slotOf(store, buildingId);

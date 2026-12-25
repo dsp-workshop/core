@@ -41,6 +41,9 @@ export type BuildingUint8Column = BuildingColumnView<Uint8Array>;
  * - In-place building tier changes (`itemId`) increment `revision` without incrementing
  *   `geometryRevision` because anchor poses remain unchanged; consumers whose visual model or
  *   collider depends on `itemId` must track `revision` (or compare `itemId` per slot).
+ * - Column views are subarrays over larger internal backing buffers with slack capacity. Do not
+ *   transfer `column.buffer` directly or assume `column.byteOffset === 0`; use
+ *   `(column.buffer, column.byteOffset, column.byteLength)` or copy via `column.slice()`.
  */
 export interface BuildingColumns {
   /** Number of active buildings in the factory. */
@@ -63,15 +66,15 @@ export interface BuildingColumns {
   readonly itemId: BuildingUint16Column;
   /** Dense building variant index (`uint8`): {@link SplitterLayout} (`0`, `1`, or `2`) for splitters, `0` for all other buildings. */
   readonly variant: BuildingUint8Column;
-  /** Dense X coordinates in grid cells (`float32`; sorter input endpoint X for sorters). */
+  /** Dense east-west equatorial angle coordinates in grid units (`float32`, periodic mod `1000`; sorter input endpoint X for sorters). */
   readonly posX: BuildingFloat32Column;
-  /** Dense Y coordinates in grid cells (`float32`; sorter input endpoint Y for sorters). */
+  /** Dense north-south latitude row coordinates (`float32`, buildable range `[-245, +245]`; sorter input endpoint Y for sorters). */
   readonly posY: BuildingFloat32Column;
   /** Dense Z elevations in height layers (`float32`; sorter input endpoint Z for sorters). */
   readonly posZ: BuildingFloat32Column;
-  /** Dense sorter output endpoint X coordinates in grid cells (`float32`; equals `posX` for single-pose buildings). */
+  /** Dense sorter output endpoint east-west equatorial angle coordinates (`float32`, periodic mod `1000`; equals `posX` for single-pose buildings). */
   readonly endPosX: BuildingFloat32Column;
-  /** Dense sorter output endpoint Y coordinates in grid cells (`float32`; equals `posY` for single-pose buildings). */
+  /** Dense sorter output endpoint north-south latitude row coordinates (`float32`, buildable range `[-245, +245]`; equals `posY` for single-pose buildings). */
   readonly endPosY: BuildingFloat32Column;
   /** Dense sorter output endpoint Z elevations in height layers (`float32`; equals `posZ` for single-pose buildings). */
   readonly endPosZ: BuildingFloat32Column;

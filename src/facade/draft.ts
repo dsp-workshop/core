@@ -328,6 +328,7 @@ function createFixedArrayDraftProxy<T>(
   assertLive: () => void,
   assertEditable: () => void,
 ): FixedArrayDraft<T> {
+  // Real `Array` target satisfies ES Proxy invariant that `length` stays writable and non-configurable.
   const target: T[] = new Array(length);
   return new Proxy(target, {
     get(t, prop, receiver) {
@@ -1748,6 +1749,7 @@ function buildHoloBeaconDraftDescriptors(): PropertyDescriptorMap {
 
 Object.defineProperties(HoloBeaconDraftHandle.prototype, buildHoloBeaconDraftDescriptors());
 
+// Immutable building kinds reuse their read-only constructors directly inside drafts.
 const DRAFT_CTORS: Readonly<Record<BuildingKind, BuildingHandleCtor>> = Object.freeze({
   [BuildingKind.ConveyorBelt]: ConveyorBeltDraftHandle,
   [BuildingKind.Sorter]: SorterDraftHandle,
@@ -1860,6 +1862,8 @@ function requireEndpointMeta(
  * Newly added IDs are tracked in `addedIds` so rollback on callback failure can permanently
  * invalidate any draft/read handles that escaped the callback.
  */
+// `draftHandleCache` is ephemeral and scoped to a single `editFactory` callback so draft handles
+// deduplicate identity within the transaction without polluting the persistent read-handle cache.
 function createDraftWrapper(
   viewBinding: FactoryViewBinding,
   session: EditSession,
@@ -2235,12 +2239,20 @@ function createDraftWrapper(
 }
 
 /**
- * Executes an atomic editing session on `factory` and returns the callback return value.
+ * Executes an atomic editing session on `factory` via a scoped {@link FactoryDraft}.
  *
- * On commit, evicts removed building IDs from the root view's read-handle cache so stale
- * handles are not retained. On throw, `runEditWithResult` rolls back the `FactoryStore`
- * via the recorded inverse patch and this wrapper marks every handle created during the
- * aborted transaction as rolled back so lingering references fail deterministically.
+ * Returning normally commits all edits, updates internal revisions, closes the draft, and returns
+ * the callback's return value. Throwing any error rolls back all edits in reverse LIFO order
+ * (restoring factory state, handles, and the ID allocator), closes the draft, and rethrows
+ * the error.
+ *
+ * Commit/replay read-cache eviction happens via `subscribeCommit` in `facade/read.ts`; this
+ * wrapper's `catch` path handles rollback invalidation of `addedIds`.
+ *
+ * @param factory - Target factory to mutate.
+ * @param fn - Synchronous editing callback receiving the mutable {@link FactoryDraft}.
+ * @returns Value returned by `fn`.
+ * @throws {@link FactoryError} (`EDIT_ACTIVE`) on re-entrant nested calls.
  */
 export function editFactory<T>(factory: Factory, fn: (draft: FactoryDraft) => T): T {
   const store = requireFactoryStore(factory);
@@ -2253,24 +2265,11 @@ export function editFactory<T>(factory: Factory, fn: (draft: FactoryDraft) => T)
   }
   const addedIds: number[] = [];
   const draftHandleCache = new Map<number, AnyBuildingDraft>();
-  let removedIds: readonly number[] = [];
   try {
     const { result } = runEditWithResult(store, (session) => {
-      removedIds = session.removedIds;
       const draft = createDraftWrapper(rootBinding, session, addedIds, draftHandleCache);
       return fn(draft);
     });
-    if (removedIds.length > 0) {
-      const readCache = VIEW_READ_HANDLE_CACHE.get(rootBinding);
-      if (readCache !== undefined) {
-        for (let i = 0; i < removedIds.length; i += 1) {
-          const id = removedIds[i];
-          if (id !== undefined && slotOf(store, id) < 0) {
-            readCache.delete(id);
-          }
-        }
-      }
-    }
     return result;
   } catch (error) {
     const readCache = VIEW_READ_HANDLE_CACHE.get(rootBinding);

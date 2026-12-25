@@ -19,17 +19,17 @@ export interface CanChargeDraft extends CanCharge {
 export interface CanConnectPower {
   /**
    * Resolves all power nodes directly linked to this node by transmission lines using native DSP
-   * power connection radii (2D horizontal planar XY distance, ignoring Z elevation) within its owning factory or {@link FactoryView}.
+   * planetary surface power connection radii within its owning factory or {@link FactoryView}.
    *
    * @returns Directly connected {@link PowerNode} handles in dense slot order.
    * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
    */
   resolveConnectedPowerNodes(): readonly PowerNode[];
   /**
-   * Resolves this node's 3D transmission-line terminal point in factory grid coordinates
-   * (native `powerPoint` transformed by building pose).
+   * Resolves this node's 3D transmission-line terminal point in unified planetary grid coordinates
+   * (native `powerPoint` transformed by spherical building pose).
    *
-   * @returns Transmission-line terminal coordinate in factory grid units.
+   * @returns Transmission-line terminal coordinate in planetary grid units.
    * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
    */
   resolvePowerTerminal(): Vector3;
@@ -41,8 +41,8 @@ export interface CanConnectPower {
  */
 export interface CanSupplyPower extends CanConnectPower {
   /**
-   * Resolves all power-consuming buildings covered by this node's supply radius (2D horizontal planar XY distance, ignoring Z elevation) within its owning
-   * factory or {@link FactoryView}.
+   * Resolves all power-consuming buildings covered by this node's planetary surface supply radius
+   * within its owning factory or {@link FactoryView}.
    *
    * @returns Covered {@link PowerConsumer} handles in dense slot order.
    * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
@@ -53,18 +53,18 @@ export interface CanSupplyPower extends CanConnectPower {
 /** Capability for power-consuming buildings receiving automatic supply from covering power nodes. */
 export interface CanConsumePower {
   /**
-   * Resolves all power-supplying nodes whose local supply coverage area (2D horizontal planar XY distance, ignoring Z elevation) includes this building
-   * within its owning factory or {@link FactoryView} (not upstream grid-wide generators).
+   * Resolves all power-supplying nodes whose local planetary surface supply coverage area includes
+   * this building within its owning factory or {@link FactoryView} (not upstream grid-wide generators).
    *
    * @returns Covering {@link PowerSupplier} handles in dense slot order (empty when unpowered).
    * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
    */
   resolvePowerSuppliers(): readonly PowerSupplier[];
   /**
-   * Resolves this consumer's effective power reception plug point in factory grid coordinates
+   * Resolves this consumer's effective power reception plug point in unified planetary grid coordinates
    * (base layer position for stacked labs, input endpoint for sorters, or building placement).
    *
-   * @returns Power plug coordinate in factory grid units.
+   * @returns Power plug coordinate in planetary grid units.
    * @throws {@link FactoryError} (`BUILDING_REMOVED`) if this building has been removed.
    */
   resolvePowerPlug(): Vector3;

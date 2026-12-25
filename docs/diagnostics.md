@@ -2,57 +2,55 @@
 
 English | [简体中文](./diagnostics.zh-CN.md)
 
-`@dspws/core` provides two pure-TypeScript, non-mutating diagnostic entry points aligned with native *Dyson Sphere Program* blueprint-paste validation rules:
+`@dspws/core` provides two pure-TypeScript, non-mutating diagnostic entry points aligned with native *Dyson Sphere Program* blueprint-paste validation rules on the unified spherical planet model:
 
-- `diagnoseFactory(factory: FactoryView, options?: DiagnoseOptions): readonly Diagnostic[]`
-- `diagnoseMerge(target: FactoryView, source: FactoryView, options?: DiagnoseMergeOptions): readonly MergeDiagnostic[]`
+- `diagnoseFactory(factory: FactoryView): readonly Diagnostic[]`
+- `diagnoseMerge(target: FactoryView, source: FactoryView, options?: FactoryMergeOptions): readonly MergeDiagnostic[]`
 
 ## 1. Usage
 
 ```ts
 import {
-  DiagnosticLatitudeMode,
   diagnoseFactory,
   diagnoseMerge,
   filterFactory,
 } from "@dspws/core";
 
-// 1. Validate a factory against up to 45° latitude (dynamic per-row compression centered at y = 0)
-const issues = diagnoseFactory(factory, {
-  maxLatitude: 45,
-  latitudeMode: DiagnosticLatitudeMode.Dynamic,
-});
+// 1. Validate a factory directly at its actual planetary coordinates (x_eq, y_lat, z)
+const issues = diagnoseFactory(factory);
 
-// 2. Preview pasting a module at (anchor, yaw) using cumulative narrowest compression
+// 2. Preview pasting a module at another latitude band or orientation
 const incomingView = filterFactory(moduleFactory, (id) => !reusedSeamIds.has(id));
 const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
   origin: { x: 0, y: 0, z: 0 },
-  anchor: { x: 24, y: 0, z: 0 },
+  anchor: { x: 24, y: 105, z: 0 },
   yaw: 90,
-  maxLatitude: 46.8,
-  latitudeMode: DiagnosticLatitudeMode.Narrowest,
 });
 ```
 
-`diagnoseMerge` checks both `source`-against-`target` and internal `source`-against-`source` conflicts, returning two-sided `MergeDiagnostic` objects (`{ code, source: DiagnosticRef[], target: DiagnosticRef[] }`). Its diagnostics match running `diagnoseFactory` on the post-merge factory (with findings classified into `source` and `target` refs), while caching target auxiliary indices and source self-diagnostics by revision so dragging large paste ghosts across huge factories stays fast.
+`diagnoseMerge` evaluates both `source`-against-`target` and transformed `source`-against-`source` conflicts, returning two-sided `MergeDiagnostic` objects (`{ code, source: DiagnosticRef[], target: DiagnosticRef[] }`). Passing an empty `target` validates placing `source` at any destination latitude band or orientation without copying or mutating it.
 
 Both `diagnoseFactory` and `diagnoseMerge` throw `FactoryError("EDIT_ACTIVE")` if called while an `editFactory` transaction is open on a participating factory.
 
-## 2. All `26` Diagnostic Codes (`DiagnosticCode`)
+## 2. All `30` Diagnostic Codes (`DiagnosticCode`)
 
 | Category | Code | Native Rule Checked |
 | --- | --- | --- |
-| **Collision & Overlap** | `COLLIDE` | 3D SAT OBB–OBB and sphere–OBB build collider overlap via dynamic BVH (with latitude-compressed longitudinal scale). |
+| **Collision & Overlap** | `COLLIDE` | 3D build collider overlap (OBB–OBB and sphere–OBB) on the spherical planet. |
 | | `BELT_OVERLAP` | Same-tier conveyor belt nodes falling into the same `0.2 m` spherical blueprint deduplication bucket. |
 | **Support & Bounds** | `NEED_GROUND` | Elevated building lacks ground or valid stacked support beneath it. |
 | | `NEED_DEPOT` | `LogisticsDistributor` lacks a valid top-layer `DepotMkI`/`DepotMkII` directly underneath with matching yaw. |
 | | `STACK_LIMIT` | Vertical stack exceeds family limit (`8` layers, or `15` for `Lab`). |
-| | `OUT_OF_HEIGHT` | Building elevation lies outside the supported planetary height range. |
-| | `OUT_OF_LATITUDE_BOUNDS` | Building north–south position lies outside the selected `maxLatitude` safe strip `[-cap/2, +cap/2]` centered at `y = 0` (all offending buildings are aggregated into one diagnostic's `refs`). |
-| | `OUT_OF_LONGITUDE_BOUNDS` | Factory east–west span exceeds the target band's longitude circumference (`1000` at equator down to `40` at `88.2°`, invariant to X translation; all offending buildings are aggregated into one diagnostic's `refs`). |
-| **Ports, Slots & Sorters** | `PORT_OCCUPIED` | Incoming belt targets a building port already occupied by another belt. |
+| | `OUT_OF_HEIGHT` | Building elevation lies outside the supported planetary height range (`-0.1` to `≈ 48.225` layers / `64.3 m`). |
+| | `OUT_OF_LATITUDE_BOUNDS` | Building north–south position lies outside buildable planetary rows (`[-245, +245]`, `±88.2°`). Aggregated into one diagnostic with all offending building refs. |
+| | `OUT_OF_LONGITUDE_BOUNDS` | *(merge-only)* Factory east–west span exceeds the destination latitude band's longitude circumference (`1000` at equator down to `40` at `88.2°`). Emitted with empty `refs` when purely geometric. |
+| **Multi-Area Tropics** | `BLUEPRINT_AREA_CROSS_TROPIC` | *(merge-only)* Single-area paste placement crosses a tropic boundary into an incompatible latitude band. |
+| | `BLUEPRINT_AREA_NOT_ENOUGH_SPACE` | *(merge-only)* Multi-area paste placement does not fit inside destination band height, circumference, or polar bounds. |
+| | `BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR` | *(merge-only)* Multi-area paste longitude does not align with a valid shared meridian anchor across its tropic boundaries. |
+| | `BLUEPRINT_WRONG_TROPIC_RATIO` | *(merge-only)* Multi-area paste orientation or tropic segment ratio is incompatible with the destination tropic boundary. |
+| **Ports, Slots & Sorters** | `PORT_OCCUPIED` | Belt targets a building port already occupied by another belt. |
 | | `PORT_CONFLICT` | Belt endpoint conflicts with an adjacent building port mouth or approach corridor. |
-| | `SLOT_OCCUPIED` | Incoming sorter targets a facility slot already occupied by another sorter. |
+| | `SLOT_OCCUPIED` | *(merge-only)* Incoming sorter targets a facility slot already occupied by another sorter (checked bidirectionally on both `inputSorter` and `outputSorter`). |
 | | `SORTER_TOO_CLOSE` | Sorter span is shorter than the minimum allowed span. |
 | | `SORTER_TOO_FAR` | Sorter span exceeds the maximum allowed span. |
 | | `SORTER_TOO_SKEW` | Sorter endpoint orientation exceeds maximum skew tolerance. |
@@ -67,15 +65,12 @@ Both `diagnoseFactory` and `diagnoseMerge` throw `FactoryError("EDIT_ACTIVE")` i
 | | `PLASMA_TOO_CLOSE` | Short-range Plasma Turret closer than `10.5 m` to another plasma turret. |
 | | `SHIELD_TOO_CLOSE` | Two Planetary Shield Generators closer than `36 m`. |
 | | `BATTLE_BASE_TOO_CLOSE` | Two Battlefield Analysis Bases closer than `10 m`. |
-| | `EXCEEDED_MAXIMUM` | Per-planet limit exceeded (`80` Planetary Shield Generators or `256` Holo Beacons). |
+| | `EXCEEDED_MAXIMUM` | Per-planet limit exceeded (`80` Planetary Shield Generators or `256` Holo Beacons, reported in ascending building ID order). |
 
-## 3. Planetary Latitude Options (`DiagnoseOptions`)
+## 3. Unified Planetary Coordinates & Cross-Latitude Checks
 
-`DiagnoseOptions` is strictly validated: `maxLatitude` must be a finite number in `[0, 90]` and `latitudeMode` must be `DiagnosticLatitudeMode.Dynamic` or `DiagnosticLatitudeMode.Narrowest` (invalid values throw `FactoryError`).
+Every building lives directly in unified planetary coordinates `(x_eq, y_lat, z)` on DSP's standard `segment = 200` sphere (`R = 200.2 m`, `0.36°/row`, periodic longitude `[0, 1000)`):
 
-- **`maxLatitude`** (`0` to `90`, clamped internally to the planet's `88.2°` buildable polar row):
-  - `0` or omitted: pure `0°` equatorial baseline with unlimited north–south and east–west capacity, `scaleX = 1` everywhere, and latitude-invariant diagnostics.
-  - `> 0`: continuously resolves against DSP's 11 native planetary latitude bands (`0.36°/row`), enforcing the north–south safe strip `[-cap/2, +cap/2]` centered at `y = 0` (`OUT_OF_LATITUDE_BOUNDS`) and east–west longitude circumference (`OUT_OF_LONGITUDE_BOUNDS`). Both bounds codes aggregate all offending buildings into a single `Diagnostic.refs` array rather than emitting one entry per building.
-- **`latitudeMode`** (`DiagnosticLatitudeMode`):
-  - `DiagnosticLatitudeMode.Dynamic` (default): maps each building's `y` onto its exact meridional row inside the target zone centered at `y = 0` (East–West `scaleX` clamped `<= 1` so wider equator-ward edges never mask equatorial collisions). Out-of-bounds buildings emit `OUT_OF_LATITUDE_BOUNDS` and fall back to the cumulative narrowest `scaleX`.
-  - `DiagnosticLatitudeMode.Narrowest`: uniformly applies the cumulative tightest East–West compression across `[0°, maxLatitude]` while enforcing both north–south and east–west zone capacities.
+- `diagnoseFactory(factory)` validates buildings exactly where they sit on the sphere, with native `0 / 1000` seam wraparound and cross-pole spacing handled natively in 3D metre space.
+- `diagnoseMerge(target, source, options)` handles cross-latitude placement: single-band sources automatically rescale local longitude pitch onto the destination latitude band (`0°/90°/180°/270°` rotation and slot-sorter re-snapping), while multi-band sources require `0°` or `180°` yaw and enforce native `SnapTropic` rules (ratio reuse for 2-area layouts, exact segment sequence for 3+ areas, shared meridian anchor alignment, and `180°` hemisphere flip).
+- `OUT_OF_LONGITUDE_BOUNDS`, `SLOT_OCCUPIED`, and the four `BLUEPRINT_*` codes are emitted only by `diagnoseMerge`. Geometric bounds/alignment diagnostics may carry empty `source`/`target` ref lists when no single building pair owns the failure.

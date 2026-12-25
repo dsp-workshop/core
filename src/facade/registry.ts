@@ -9,13 +9,16 @@ import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import type { FactoryStore } from "../engine/factory-store.js";
 import type { FactoryViewBinding } from "../engine/view.js";
 
-/** Maps public `Factory` roots to their backing mutable `FactoryStore`. */
+/** Maps public root `Factory` instances (excluding filtered `FactoryView`s) to their backing `FactoryStore`. */
 export const ROOT_FACTORY_STORE = new WeakMap<Factory, FactoryStore>();
 
-/** Maps public `Factory` roots to their root `FactoryViewBinding`. */
+/** Maps public root `Factory` instances (excluding filtered `FactoryView`s) to their root `FactoryViewBinding`. */
 export const ROOT_FACTORY_VIEW = new WeakMap<Factory, FactoryViewBinding>();
 
-/** Caches read-only building handles per `FactoryViewBinding` to preserve view-scoped traversal. */
+/**
+ * Caches read-only building handles per `FactoryViewBinding` to preserve view-scoped traversal.
+ * Entries are pruned by `facade/read.ts` on commit/replay and by `facade/draft.ts` on rollback.
+ */
 export const VIEW_READ_HANDLE_CACHE = new WeakMap<FactoryViewBinding, Map<number, AnyBuilding>>();
 
 /** Returns the internal {@link FactoryStore} bound to a public {@link Factory} handle. */

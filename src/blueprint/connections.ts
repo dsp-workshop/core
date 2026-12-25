@@ -29,24 +29,15 @@ import {
   KIND_CODE,
   stackDirect,
 } from "../engine/factory-store.js";
-import {
-  toGrid,
-  toMetres,
-  toWorld,
-  transformVec3ByQuat,
-  type Vector3,
-  vec3DistanceSq,
-  vec3LengthSq,
-  vec3Sub,
-  yawQuaternion,
-} from "../math/vec3.js";
+import { localOffsetToWorld } from "../math/planet.js";
+import { toWorld, type Vector3, vec3DistanceSq } from "../math/vec3.js";
 import { invalidBlueprint } from "./settings.js";
 
 const BELT_CONNECTION_MAX_DIST_SQ = Math.fround(5.3);
 const PORT_CONNECTION_MAX_DIST_SQ = Math.fround(16);
 const OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ = Math.fround(28);
 const SORTER_BELT_MAX_DIST_SQ = Math.fround(5);
-const STACK_POS_TOLERANCE_SQ = Math.fround(1e-8);
+const STACK_POS_TOLERANCE_WORLD_SQ = Math.fround(1e-4);
 const STACK_YAW_TOLERANCE_DEG = Math.fround(1e-4);
 
 function getPortConnectionMaxDistSq(kindCode: number): number {
@@ -162,23 +153,22 @@ function applyStackLink(
         `Stacked Depot Mk.II (${edge.fromIdx} -> ${edge.toIdx}) must be rotated 90 degrees relative to Battlefield Analysis Base.`,
       );
     }
+    // Splitters permit arbitrary yaw differences when stacked in DSP.
   } else if (!isSplitterPair && yawDeltaDegrees(topYaw, bottomYaw) > STACK_YAW_TOLERANCE_DEG) {
     throw invalidBlueprint(
       `Stacked building (${edge.fromIdx} -> ${edge.toIdx}) yaw differs from underlying building.`,
     );
   }
 
-  const joint = toGrid(
-    transformVec3ByQuat(
-      getStackJointLocal(topKind, store.itemId[bottomSlot] ?? 0),
-      yawQuaternion(bottomYaw),
-    ),
+  const expectedWorld = localOffsetToWorld(
+    readSlotPos(store, bottomSlot),
+    bottomYaw,
+    getStackJointLocal(topKind, store.itemId[bottomSlot] ?? 0),
   );
-  const delta = vec3Sub(
-    vec3Sub(readSlotPos(store, topSlot), readSlotPos(store, bottomSlot)),
-    joint,
-  );
-  if (vec3LengthSq(toMetres(delta)) > STACK_POS_TOLERANCE_SQ) {
+  if (
+    vec3DistanceSq(toWorld(readSlotPos(store, topSlot)), expectedWorld) >
+    STACK_POS_TOLERANCE_WORLD_SQ
+  ) {
     throw invalidBlueprint(
       `Stacked building (${edge.fromIdx} -> ${edge.toIdx}) is outside the native stacking joint tolerance.`,
     );
@@ -428,6 +418,8 @@ export function importConnectionsAndStacks(
     const toSlotIdx = slotByIndex[toIdx] ?? -1;
     const fromKind = fromSlotIdx >= 0 ? (store.kind[fromSlotIdx] ?? -1) : -1;
     const toKind = toSlotIdx >= 0 ? (store.kind[toSlotIdx] ?? -1) : -1;
+    // Normalize belt-side slot to `-1` when deduplicating belt–sorter pairs because DSP blueprints
+    // may encode either `-1` or an explicit belt endpoint index on the belt side.
     if (
       fromKind === KIND_CODE.ConveyorBelt &&
       toKind === KIND_CODE.Sorter &&
@@ -469,6 +461,7 @@ export function importConnectionsAndStacks(
     }
   }
 
+  // Apply stacks before edges so upper Labs already know their base Lab when edge checks run.
   for (let i = 0; i < stacks.length; i += 1) {
     const st = stacks[i];
     if (st === undefined) continue;
@@ -487,6 +480,7 @@ export function importConnectionsAndStacks(
 
 /**
  * Populates blueprint-owned `outputObjIndex`/`inputObjIndex` link fields on exported records.
+ * Each DSP `BlueprintBuilding` owns at most one outgoing and one incoming link slot.
  */
 export function exportConnectionsAndStacks(
   store: FactoryStore,

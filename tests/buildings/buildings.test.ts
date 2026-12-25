@@ -25,7 +25,7 @@ import { describe, expect, it } from "vitest";
 import { computeSlotWorldGridPosition } from "../../src/buildings/connections.js";
 import { BUILDING_SPECS } from "../../src/catalog.js";
 import { createFactoryStore, requireSlot } from "../../src/engine/factory-store.js";
-import { toGrid, transformVec3ByQuat, vec3Add, yawQuaternion } from "../../src/math/vec3.js";
+import { computeSphericalSlotGrid } from "../../src/math/planet.js";
 
 function mustAt<T>(items: readonly T[], index: number): T {
   const value = items[index];
@@ -41,7 +41,7 @@ function slotWorldPos(
 ) {
   const local = BUILDING_SPECS[itemId].slotPoses[index];
   if (local === undefined) throw new Error(`Missing slot ${index}`);
-  return vec3Add(pos, toGrid(transformVec3ByQuat(local.position, yawQuaternion(yaw))));
+  return computeSphericalSlotGrid(pos, yaw, local.position);
 }
 
 function expectFactoryError(fn: () => void, code: FactoryErrorCode): void {
@@ -1051,15 +1051,15 @@ describe("TrafficMonitor parameters, SprayCoater dual belts, addon resolvers, an
       });
       const ft1 = d.buildings.add({
         itemId: ItemId.TeslaTower,
-        position: { x: 4e8, y: 4e8, z: 0 },
+        position: { x: 996, y: 0, z: 0 },
       });
       const ft2 = d.buildings.add({
         itemId: ItemId.TeslaTower,
-        position: { x: 4e8 + 10, y: 4e8, z: 0 },
+        position: { x: 6, y: 0, z: 0 },
       });
       const fa = d.buildings.add({
         itemId: ItemId.AssemblingMachineMkI,
-        position: { x: 4e8 + 4, y: 4e8, z: 0 },
+        position: { x: 0, y: 0, z: 0 },
       });
       negTowerId = nt.id;
       negAsmId = na.id;

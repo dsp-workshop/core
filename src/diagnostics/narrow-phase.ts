@@ -5,13 +5,13 @@
  * Key geometric fidelity details:
  * - Closed-set SAT & Sphere-vs-OBB (`obbIntersectsObb`, `sphereIntersectsObb`): Uses strict
  *   `|t| > ra + rb` separation (touching faces/edges count as overlapping, matching PhysX
- *   `OverlapBox` / `OverlapSphere`), plus zero-allocation `deltaCx` / `deltaSx` parameters
- *   to model East-West planetary latitude compression without re-building cached OBBs.
+ *   `OverlapBox` / `OverlapSphere`), with optional `deltaCx` / `deltaSx` world-X center offsets
+ *   (default `0`) to translate `b` or the sphere relative to `a` without rebuilding cached OBBs.
  * - Dynamic sorter OBBs (`buildBuildingObbs`): Stretches each sorter's collider along its
  *   endpoint span (`span * 0.5 - 0.5`), extends each non-slot end by `0.35 m`, and orients
  *   the frame with a Unity-compatible `LookRotation(forward, avgUp)` preserving roll.
  * - Port approach corridors (`ownsBeltPortApproachPose`, `matchBeltToFacilityPort`): Distinguishes
- *   legitimate belt-port entry/exit and exterior 90-degree elbows (`along > 0.35 m`) from
+ *   legitimate belt-port entry/exit and exterior 90-degree elbows (`along > 0.44 m`) from
  *   illegal side penetrations (`PORT_CONFLICT`) or double occupancy (`PORT_OCCUPIED`).
  * - Sorter geometry constraints (`checkSorterGeometry`): Enforces DSP's four endpoint-pair
  *   regimes (belt-belt, belt-slot, free-end, slot-slot) for minimum/maximum physical distance,
@@ -28,22 +28,131 @@ import { DiagnosticCode } from "../contracts.js";
 import type { FactoryStore } from "../engine/factory-store.js";
 import { KIND_CODE } from "../engine/factory-store.js";
 import {
-  exchangeRotation,
-  GRID_METRES,
+  computeSphericalSlotGrid,
+  computeSphericalSlotWorld,
+  localDirectionToWorld,
+  localOffsetToWorld,
+  sphericalLocalQuatToWorld,
+} from "../math/planet.js";
+import {
+  GRID_ANGLE,
+  LAYER_METRES,
   type Quaternion,
   quatMultiply,
   quatNormalize,
-  toGrid,
-  toMetres,
+  SURFACE_RADIUS,
   toWorld,
   transformVec3ByQuat,
   type Vector3,
-  vec3Add,
   vec3DistanceSq,
+  vec3Length,
   vec3LengthSq,
+  vec3Normalize,
   vec3Sub,
-  yawQuaternion,
 } from "../math/vec3.js";
+
+// Non-reentrant scratch buffer shared across synchronous narrow-phase calls.
+const POSE_SCRATCH = new Float64Array(7);
+const DEG_TO_RAD_F32 = Math.fround(Math.PI / 180);
+
+/**
+ * Zero-allocation scalar spherical pose solver writing `[wx, wy, wz, qx, qy, qz, qw]` into `out`.
+ * Kept in exact float32 parity with `toWorld(pos)` and `sphericalBuildingQuat(pos, yawDeg)` in `math/planet.ts`.
+ */
+function fillSphericalPose(
+  posX: number,
+  posY: number,
+  posZ: number,
+  yawDeg: number,
+  out: Float64Array,
+): void {
+  const lat = Math.fround(Math.fround(posY) * GRID_ANGLE);
+  const lon = Math.fround(Math.fround(posX) * GRID_ANGLE);
+  const cosLat = Math.fround(Math.cos(lat));
+  const sinLat = Math.fround(Math.sin(lat));
+  const sinLon = Math.fround(Math.sin(lon));
+  const cosLon = Math.fround(Math.cos(lon));
+  const radius = Math.fround(SURFACE_RADIUS + Math.fround(Math.fround(posZ) * LAYER_METRES));
+
+  const wx = Math.fround(Math.fround(cosLat * sinLon) * radius);
+  const wy = Math.fround(sinLat * radius);
+  const wz = Math.fround(Math.fround(-cosLat * cosLon) * radius);
+  out[0] = wx;
+  out[1] = wy;
+  out[2] = wz;
+
+  const upLen = Math.hypot(wx, wy, wz);
+  const ux = upLen > 0 ? wx / upLen : 0;
+  const uy = upLen > 0 ? wy / upLen : 1;
+  const uz = upLen > 0 ? wz / upLen : 0;
+
+  let ex = -uz;
+  let ez = ux;
+  const eLenSq = ex * ex + ez * ez;
+  if (eLenSq > 1e-12) {
+    const invE = 1 / Math.sqrt(eLenSq);
+    ex *= invE;
+    ez *= invE;
+  } else {
+    ex = 1;
+    ez = 0;
+  }
+  const ey = 0;
+  // north = east x up
+  const nx = ey * uz - ez * uy;
+  const ny = ez * ux - ex * uz;
+  const nz = ex * uy - ey * ux;
+
+  // Rotation matrix [east | up | north] -> base quaternion (matches rotationMatrixToQuat)
+  const trace = ex + uy + nz;
+  let bqx: number;
+  let bqy: number;
+  let bqz: number;
+  let bqw: number;
+  if (trace > 0) {
+    const s = Math.sqrt(trace + 1) * 2;
+    bqw = 0.25 * s;
+    bqx = (uz - ny) / s;
+    bqy = (nx - ez) / s;
+    bqz = (ey - ux) / s;
+  } else if (ex > uy && ex > nz) {
+    const s = Math.sqrt(1 + ex - uy - nz) * 2;
+    bqw = (uz - ny) / s;
+    bqx = 0.25 * s;
+    bqy = (ux + ey) / s;
+    bqz = (nx + ez) / s;
+  } else if (uy > nz) {
+    const s = Math.sqrt(1 + uy - ex - nz) * 2;
+    bqw = (nx - ez) / s;
+    bqx = (ux + ey) / s;
+    bqy = 0.25 * s;
+    bqz = (ny + uz) / s;
+  } else {
+    const s = Math.sqrt(1 + nz - ex - uy) * 2;
+    bqw = (ey - ux) / s;
+    bqx = (nx + ez) / s;
+    bqy = (ny + uz) / s;
+    bqz = 0.25 * s;
+  }
+  const bLen = Math.hypot(bqx, bqy, bqz, bqw);
+  if (bLen > 0) {
+    const invB = 1 / bLen;
+    bqx *= invB;
+    bqy *= invB;
+    bqz *= invB;
+    bqw *= invB;
+  }
+
+  // Multiply by yawQuaternion(yawDeg) = (0, sin(half), 0, cos(half))
+  const yawRad = Math.fround(Math.fround(Math.fround(yawDeg) % 360) * DEG_TO_RAD_F32);
+  const half = Math.fround(yawRad * 0.5);
+  const sy = Math.fround(Math.sin(half));
+  const cy = Math.fround(Math.cos(half));
+  out[3] = bqx * cy - bqz * sy;
+  out[4] = bqw * sy + bqy * cy;
+  out[5] = bqz * cy + bqx * sy;
+  out[6] = bqw * cy - bqy * sy;
+}
 
 /** World-metre Oriented Bounding Box (`float32` / Unity Y-up frame). */
 export interface ObbBox {
@@ -57,6 +166,139 @@ export interface ObbBox {
   readonly qy: number;
   readonly qz: number;
   readonly qw: number;
+  readonly a00?: number;
+  readonly a01?: number;
+  readonly a02?: number;
+  readonly a10?: number;
+  readonly a11?: number;
+  readonly a12?: number;
+  readonly a20?: number;
+  readonly a21?: number;
+  readonly a22?: number;
+  readonly minX?: number;
+  readonly minY?: number;
+  readonly minZ?: number;
+  readonly maxX?: number;
+  readonly maxY?: number;
+  readonly maxZ?: number;
+}
+
+/** Mutable world-metre Axis-Aligned Bounding Box for zero-allocation broad-phase scratch reuse. */
+export interface MutableAabb3 {
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+}
+
+function createObbBox(
+  cx: number,
+  cy: number,
+  cz: number,
+  ex: number,
+  ey: number,
+  ez: number,
+  qx: number,
+  qy: number,
+  qz: number,
+  qw: number,
+): ObbBox {
+  const x2 = qx + qx;
+  const y2 = qy + qy;
+  const z2 = qz + qz;
+  const wx = qw * x2;
+  const wy = qw * y2;
+  const wz = qw * z2;
+  const xx = qx * x2;
+  const xy = qx * y2;
+  const xz = qx * z2;
+  const yy = qy * y2;
+  const yz = qy * z2;
+  const zz = qz * z2;
+
+  const a00 = 1 - yy - zz;
+  const a01 = xy + wz;
+  const a02 = xz - wy;
+  const a10 = xy - wz;
+  const a11 = 1 - xx - zz;
+  const a12 = yz + wx;
+  const a20 = xz + wy;
+  const a21 = yz - wx;
+  const a22 = 1 - xx - yy;
+
+  const rx = Math.abs(a00) * ex + Math.abs(a10) * ey + Math.abs(a20) * ez;
+  const ry = Math.abs(a01) * ex + Math.abs(a11) * ey + Math.abs(a21) * ez;
+  const rz = Math.abs(a02) * ex + Math.abs(a12) * ey + Math.abs(a22) * ez;
+
+  return {
+    cx,
+    cy,
+    cz,
+    ex,
+    ey,
+    ez,
+    qx,
+    qy,
+    qz,
+    qw,
+    a00,
+    a01,
+    a02,
+    a10,
+    a11,
+    a12,
+    a20,
+    a21,
+    a22,
+    minX: cx - rx,
+    minY: cy - ry,
+    minZ: cz - rz,
+    maxX: cx + rx,
+    maxY: cy + ry,
+    maxZ: cz + rz,
+  };
+}
+
+/** Fills `out` with the union world-metre AABB of `obbs` without allocating. */
+export function fillObbsAabb(obbs: readonly ObbBox[], out: MutableAabb3): void {
+  const first = obbs[0]!;
+  if (first.minX !== undefined) {
+    out.minX = first.minX;
+    out.minY = first.minY!;
+    out.minZ = first.minZ!;
+    out.maxX = first.maxX!;
+    out.maxY = first.maxY!;
+    out.maxZ = first.maxZ!;
+  } else {
+    const a = obbToAabb(first);
+    out.minX = a.minX;
+    out.minY = a.minY;
+    out.minZ = a.minZ;
+    out.maxX = a.maxX;
+    out.maxY = a.maxY;
+    out.maxZ = a.maxZ;
+  }
+  for (let i = 1; i < obbs.length; i += 1) {
+    const obb = obbs[i]!;
+    if (obb.minX !== undefined) {
+      if (obb.minX < out.minX) out.minX = obb.minX;
+      if (obb.minY! < out.minY) out.minY = obb.minY!;
+      if (obb.minZ! < out.minZ) out.minZ = obb.minZ!;
+      if (obb.maxX! > out.maxX) out.maxX = obb.maxX!;
+      if (obb.maxY! > out.maxY) out.maxY = obb.maxY!;
+      if (obb.maxZ! > out.maxZ) out.maxZ = obb.maxZ!;
+    } else {
+      const a = obbToAabb(obb);
+      if (a.minX < out.minX) out.minX = a.minX;
+      if (a.minY < out.minY) out.minY = a.minY;
+      if (a.minZ < out.minZ) out.minZ = a.minZ;
+      if (a.maxX > out.maxX) out.maxX = a.maxX;
+      if (a.maxY > out.maxY) out.maxY = a.maxY;
+      if (a.maxZ > out.maxZ) out.maxZ = a.maxZ;
+    }
+  }
 }
 
 /** World-metre Axis-Aligned Bounding Box. */
@@ -75,6 +317,8 @@ const SAT_EPS = 1e-6;
 const PORT_APPROACH_MIN_FORWARD = Math.fround(0.64278761); // cos(50 deg)
 const PORT_APPROACH_MAX_ALONG_M = 1.26;
 const PORT_APPROACH_MIN_ALONG_M = -0.02;
+// Connected belt-port approach exemption allows the full belt collider radius (0.23 m) laterally,
+// whereas unconnected port-encroachment matching uses a tighter 0.1 * GRID_METRES corridor below.
 const PORT_APPROACH_MAX_LATERAL_M_SQ = 0.23 * 0.23;
 
 function getBuildCollidersForSlot(
@@ -181,12 +425,25 @@ function quatLookRotation(
   return quatNormalize({ x: qx, y: qy, z: qz, w: qw });
 }
 
-function resolveSorterUpVector(inRot?: Quaternion, outRot?: Quaternion): Vector3 {
+function resolveSorterUpVectorWorld(
+  fromPos: Vector3,
+  toPos: Vector3,
+  inRot?: Quaternion,
+  outRot?: Quaternion,
+): Vector3 {
   if (inRot === undefined && outRot === undefined) {
-    return { x: 0, y: 1, z: 0 };
+    const mid: Vector3 = {
+      x: (fromPos.x + toPos.x) * 0.5,
+      y: (fromPos.y + toPos.y) * 0.5,
+      z: (fromPos.z + toPos.z) * 0.5,
+    };
+    return vec3Normalize(toWorld(mid));
   }
-  const a = inRot !== undefined ? exchangeRotation(inRot) : IDENTITY_QUAT;
-  const b = outRot !== undefined ? exchangeRotation(outRot) : a;
+  const a =
+    inRot !== undefined
+      ? sphericalLocalQuatToWorld(fromPos, inRot)
+      : sphericalLocalQuatToWorld(fromPos, IDENTITY_QUAT);
+  const b = outRot !== undefined ? sphericalLocalQuatToWorld(toPos, outRot) : a;
   const upA = transformVec3ByQuat({ x: 0, y: 1, z: 0 }, a);
   const upB = transformVec3ByQuat({ x: 0, y: 1, z: 0 }, b);
   const ux = upA.x + upB.x;
@@ -194,14 +451,14 @@ function resolveSorterUpVector(inRot?: Quaternion, outRot?: Quaternion): Vector3
   const uz = upA.z + upB.z;
   const len = Math.hypot(ux, uy, uz);
   if (len <= 1e-6) {
-    return { x: 0, y: 1, z: 0 };
+    return vec3Normalize(toWorld(fromPos));
   }
   return { x: ux / len, y: uy / len, z: uz / len };
 }
 
 /**
- * Extracts world-metre OBBs for a building given explicit pose, sorter endpoint slot flags,
- * optional sorter endpoint rotations (factory frame), and optional East-West compression `scaleX`.
+ * Extracts 3D spherical world-metre OBBs for a building given explicit planetary pose, sorter
+ * endpoint slot flags, and optional sorter endpoint rotations (factory local frame).
  */
 export function buildBuildingObbs(
   itemId: number,
@@ -214,18 +471,15 @@ export function buildBuildingObbs(
   outIsSlot: boolean,
   inRot?: Quaternion,
   outRot?: Quaternion,
-  scaleX = 1,
 ): readonly ObbBox[] {
+  // Conveyor belts use a lightweight sphere collider instead of box OBBs; callers test them separately.
   if (kindCode === KIND_CODE.ConveyorBelt) {
     return [];
   }
 
   if (kindCode === KIND_CODE.Sorter) {
-    const rawStart = toMetres(pos);
-    const rawEnd = toMetres(endPos);
-    const start: Vector3 =
-      scaleX === 1 ? rawStart : { x: rawStart.x * scaleX, y: rawStart.y, z: rawStart.z };
-    const end: Vector3 = scaleX === 1 ? rawEnd : { x: rawEnd.x * scaleX, y: rawEnd.y, z: rawEnd.z };
+    const start = toWorld(pos);
+    const end = toWorld(endPos);
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const dz = end.z - start.z;
@@ -238,7 +492,7 @@ export function buildBuildingObbs(
       y: start.y + dy * 0.5,
       z: start.z + dz * 0.5,
     };
-    const up = resolveSorterUpVector(inRot, outRot);
+    const up = resolveSorterUpVectorWorld(pos, endPos, inRot, outRot);
     const rot = quatLookRotation(dx, dy, dz, up.x, up.y, up.z);
     const specs = BUILDING_SPECS[itemId as BuildingItemId].buildColliders;
     const out: ObbBox[] = [];
@@ -259,53 +513,76 @@ export function buildBuildingObbs(
       }
       const rotatedOffset = transformVec3ByQuat({ x: c.pos.x, y: c.pos.y, z: pz }, rot);
       const q = quatNormalize(quatMultiply(rot, c.q));
-      out.push({
-        cx: origin.x + rotatedOffset.x,
-        cy: origin.y + rotatedOffset.y,
-        cz: origin.z + rotatedOffset.z,
-        ex: c.ext.x,
-        ey: c.ext.y,
-        ez,
-        qx: q.x,
-        qy: q.y,
-        qz: q.z,
-        qw: q.w,
-      });
+      out.push(
+        createObbBox(
+          origin.x + rotatedOffset.x,
+          origin.y + rotatedOffset.y,
+          origin.z + rotatedOffset.z,
+          c.ext.x,
+          c.ext.y,
+          ez,
+          q.x,
+          q.y,
+          q.z,
+          q.w,
+        ),
+      );
     }
     return out;
   }
 
-  const rawOrigin = toMetres(pos);
-  const origin: Vector3 =
-    scaleX === 1 ? rawOrigin : { x: rawOrigin.x * scaleX, y: rawOrigin.y, z: rawOrigin.z };
-  const rot = yawQuaternion(yaw);
+  fillSphericalPose(pos.x, pos.y, pos.z, yaw, POSE_SCRATCH);
+  const ox = POSE_SCRATCH[0]!;
+  const oy = POSE_SCRATCH[1]!;
+  const oz = POSE_SCRATCH[2]!;
+  const rx = POSE_SCRATCH[3]!;
+  const ry = POSE_SCRATCH[4]!;
+  const rz = POSE_SCRATCH[5]!;
+  const rw = POSE_SCRATCH[6]!;
   const colliders = getBuildCollidersForSlot(itemId, kindCode, variant);
   const out: ObbBox[] = new Array(colliders.length);
   for (let i = 0; i < colliders.length; i += 1) {
     const c = colliders[i]!;
-    const offset = transformVec3ByQuat(c.pos, rot);
-    const q = quatNormalize(quatMultiply(rot, c.q));
-    out[i] = {
-      cx: origin.x + offset.x,
-      cy: origin.y + offset.y,
-      cz: origin.z + offset.z,
-      ex: c.ext.x,
-      ey: c.ext.y,
-      ez: c.ext.z,
-      qx: q.x,
-      qy: q.y,
-      qz: q.z,
-      qw: q.w,
-    };
+    const cp = c.pos;
+    const tx = 2 * (ry * cp.z - rz * cp.y);
+    const ty = 2 * (rz * cp.x - rx * cp.z);
+    const tz = 2 * (rx * cp.y - ry * cp.x);
+    const px = ox + cp.x + rw * tx + (ry * tz - rz * ty);
+    const py = oy + cp.y + rw * ty + (rz * tx - rx * tz);
+    const pz = oz + cp.z + rw * tz + (rx * ty - ry * tx);
+    const cq = c.q;
+    let qx = rw * cq.x + rx * cq.w + ry * cq.z - rz * cq.y;
+    let qy = rw * cq.y - rx * cq.z + ry * cq.w + rz * cq.x;
+    let qz = rw * cq.z + rx * cq.y - ry * cq.x + rz * cq.w;
+    let qw = rw * cq.w - rx * cq.x - ry * cq.y - rz * cq.z;
+    const qLen = Math.hypot(qx, qy, qz, qw);
+    if (qLen > 0) {
+      const invQ = 1 / qLen;
+      qx *= invQ;
+      qy *= invQ;
+      qz *= invQ;
+      qw *= invQ;
+    }
+    out[i] = createObbBox(
+      Math.fround(px),
+      Math.fround(py),
+      Math.fround(pz),
+      c.ext.x,
+      c.ext.y,
+      c.ext.z,
+      Math.fround(qx),
+      Math.fround(qy),
+      Math.fround(qz),
+      Math.fround(qw),
+    );
   }
   return out;
 }
 
-/** Extracts world-metre OBBs for an existing slot in `store`, optionally compressed in East-West X. */
+/** Extracts 3D spherical world-metre OBBs for an existing slot in `store`. */
 export function buildBuildingObbsForSlot(
   store: FactoryStore,
   slot: number,
-  scaleX = 1,
   includesSlot?: (slot: number) => boolean,
 ): readonly ObbBox[] {
   const kindCode = store.kind[slot] ?? 0;
@@ -319,6 +596,8 @@ export function buildBuildingObbsForSlot(
       const sp = store.sorterPool;
       const inSlot = sp.inTargetSlot[sIdx] ?? -1;
       const outSlot = sp.outTargetSlot[sIdx] ?? -1;
+      // 2 === SORTER_TARGET_KIND.Slot; exclude host endpoints filtered out by includesSlot so
+      // the free-end extension matches the padded sorter leaf AABB in bvh.ts.
       inIsSlot =
         (sp.inTargetKind[sIdx] ?? 0) === 2 &&
         inSlot >= 0 &&
@@ -355,12 +634,21 @@ export function buildBuildingObbsForSlot(
     outIsSlot,
     inRot,
     outRot,
-    scaleX,
   );
 }
 
 /** Computes tight world-metre AABB enclosing `obb`. */
 export function obbToAabb(obb: ObbBox): Aabb3 {
+  if (obb.minX !== undefined) {
+    return {
+      minX: obb.minX,
+      minY: obb.minY!,
+      minZ: obb.minZ!,
+      maxX: obb.maxX!,
+      maxY: obb.maxY!,
+      maxZ: obb.maxZ!,
+    };
+  }
   const x2 = obb.qx + obb.qx;
   const y2 = obb.qy + obb.qy;
   const z2 = obb.qz + obb.qz;
@@ -412,56 +700,96 @@ export function unionAabb(a: Aabb3, b: Aabb3): Aabb3 {
 
 /**
  * Exact 15-axis SAT OBB-vs-OBB overlap test matching PhysX closed-set touching boundary semantics (`|t| > ra + rb`).
- * Optional `deltaCx` shifts `b.cx - a.cx` along world X without allocating new OBBs (used for East-West latitude compression).
+ * Optional `deltaCx` adds a world-X center offset to `b.cx - a.cx` (default `0`) without allocating new OBBs.
  */
 export function obbIntersectsObb(a: ObbBox, b: ObbBox, deltaCx = 0): boolean {
-  // Basis A
-  const ax2 = a.qx + a.qx;
-  const ay2 = a.qy + a.qy;
-  const az2 = a.qz + a.qz;
-  const awx = a.qw * ax2;
-  const awy = a.qw * ay2;
-  const awz = a.qw * az2;
-  const axx = a.qx * ax2;
-  const axy = a.qx * ay2;
-  const axz = a.qx * az2;
-  const ayy = a.qy * ay2;
-  const ayz = a.qy * az2;
-  const azz = a.qz * az2;
-
-  const a00 = 1 - ayy - azz;
-  const a01 = axy + awz;
-  const a02 = axz - awy;
-  const a10 = axy - awz;
-  const a11 = 1 - axx - azz;
-  const a12 = ayz + awx;
-  const a20 = axz + awy;
-  const a21 = ayz - awx;
-  const a22 = 1 - axx - ayy;
+  // Basis A (use precomputed rotation matrix when present)
+  let a00: number;
+  let a01: number;
+  let a02: number;
+  let a10: number;
+  let a11: number;
+  let a12: number;
+  let a20: number;
+  let a21: number;
+  let a22: number;
+  if (a.a00 !== undefined) {
+    a00 = a.a00;
+    a01 = a.a01!;
+    a02 = a.a02!;
+    a10 = a.a10!;
+    a11 = a.a11!;
+    a12 = a.a12!;
+    a20 = a.a20!;
+    a21 = a.a21!;
+    a22 = a.a22!;
+  } else {
+    const ax2 = a.qx + a.qx;
+    const ay2 = a.qy + a.qy;
+    const az2 = a.qz + a.qz;
+    const awx = a.qw * ax2;
+    const awy = a.qw * ay2;
+    const awz = a.qw * az2;
+    const axx = a.qx * ax2;
+    const axy = a.qx * ay2;
+    const axz = a.qx * az2;
+    const ayy = a.qy * ay2;
+    const ayz = a.qy * az2;
+    const azz = a.qz * az2;
+    a00 = 1 - ayy - azz;
+    a01 = axy + awz;
+    a02 = axz - awy;
+    a10 = axy - awz;
+    a11 = 1 - axx - azz;
+    a12 = ayz + awx;
+    a20 = axz + awy;
+    a21 = ayz - awx;
+    a22 = 1 - axx - ayy;
+  }
 
   // Basis B
-  const bx2 = b.qx + b.qx;
-  const by2 = b.qy + b.qy;
-  const bz2 = b.qz + b.qz;
-  const bwx = b.qw * bx2;
-  const bwy = b.qw * by2;
-  const bwz = b.qw * bz2;
-  const bxx = b.qx * bx2;
-  const bxy = b.qx * by2;
-  const bxz = b.qx * bz2;
-  const byy = b.qy * by2;
-  const byz = b.qy * bz2;
-  const bzz = b.qz * bz2;
-
-  const b00 = 1 - byy - bzz;
-  const b01 = bxy + bwz;
-  const b02 = bxz - bwy;
-  const b10 = bxy - bwz;
-  const b11 = 1 - bxx - bzz;
-  const b12 = byz + bwx;
-  const b20 = bxz + bwy;
-  const b21 = byz - bwx;
-  const b22 = 1 - bxx - byy;
+  let b00: number;
+  let b01: number;
+  let b02: number;
+  let b10: number;
+  let b11: number;
+  let b12: number;
+  let b20: number;
+  let b21: number;
+  let b22: number;
+  if (b.a00 !== undefined) {
+    b00 = b.a00;
+    b01 = b.a01!;
+    b02 = b.a02!;
+    b10 = b.a10!;
+    b11 = b.a11!;
+    b12 = b.a12!;
+    b20 = b.a20!;
+    b21 = b.a21!;
+    b22 = b.a22!;
+  } else {
+    const bx2 = b.qx + b.qx;
+    const by2 = b.qy + b.qy;
+    const bz2 = b.qz + b.qz;
+    const bwx = b.qw * bx2;
+    const bwy = b.qw * by2;
+    const bwz = b.qw * bz2;
+    const bxx = b.qx * bx2;
+    const bxy = b.qx * by2;
+    const bxz = b.qx * bz2;
+    const byy = b.qy * by2;
+    const byz = b.qy * bz2;
+    const bzz = b.qz * bz2;
+    b00 = 1 - byy - bzz;
+    b01 = bxy + bwz;
+    b02 = bxz - bwy;
+    b10 = bxy - bwz;
+    b11 = 1 - bxx - bzz;
+    b12 = byz + bwx;
+    b20 = bxz + bwy;
+    b21 = byz - bwx;
+    b22 = 1 - bxx - byy;
+  }
 
   // R_ij = A_i . B_j
   const r00 = a00 * b00 + a01 * b01 + a02 * b02;
@@ -565,7 +893,7 @@ export function obbIntersectsObb(a: ObbBox, b: ObbBox, deltaCx = 0): boolean {
 
 /**
  * Exact closed-set sphere-vs-OBB intersection test in metres.
- * Optional `deltaSx` shifts `sx - obb.cx` along world X (used for East-West latitude compression).
+ * Optional `deltaSx` adds a world-X center offset to `sx - obb.cx` (default `0`).
  */
 export function sphereIntersectsObb(
   sx: number,
@@ -575,28 +903,48 @@ export function sphereIntersectsObb(
   obb: ObbBox,
   deltaSx = 0,
 ): boolean {
-  const x2 = obb.qx + obb.qx;
-  const y2 = obb.qy + obb.qy;
-  const z2 = obb.qz + obb.qz;
-  const wx = obb.qw * x2;
-  const wy = obb.qw * y2;
-  const wz = obb.qw * z2;
-  const xx = obb.qx * x2;
-  const xy = obb.qx * y2;
-  const xz = obb.qx * z2;
-  const yy = obb.qy * y2;
-  const yz = obb.qy * z2;
-  const zz = obb.qz * z2;
-
-  const ax0 = 1 - yy - zz;
-  const ax1 = xy + wz;
-  const ax2 = xz - wy;
-  const ay0 = xy - wz;
-  const ay1 = 1 - xx - zz;
-  const ay2 = yz + wx;
-  const az0 = xz + wy;
-  const az1 = yz - wx;
-  const az2 = 1 - xx - yy;
+  let ax0: number;
+  let ax1: number;
+  let ax2: number;
+  let ay0: number;
+  let ay1: number;
+  let ay2: number;
+  let az0: number;
+  let az1: number;
+  let az2: number;
+  if (obb.a00 !== undefined) {
+    ax0 = obb.a00;
+    ax1 = obb.a01!;
+    ax2 = obb.a02!;
+    ay0 = obb.a10!;
+    ay1 = obb.a11!;
+    ay2 = obb.a12!;
+    az0 = obb.a20!;
+    az1 = obb.a21!;
+    az2 = obb.a22!;
+  } else {
+    const x2 = obb.qx + obb.qx;
+    const y2 = obb.qy + obb.qy;
+    const z2 = obb.qz + obb.qz;
+    const wx = obb.qw * x2;
+    const wy = obb.qw * y2;
+    const wz = obb.qw * z2;
+    const xx = obb.qx * x2;
+    const xy = obb.qx * y2;
+    const xz = obb.qx * z2;
+    const yy = obb.qy * y2;
+    const yz = obb.qy * z2;
+    const zz = obb.qz * z2;
+    ax0 = 1 - yy - zz;
+    ax1 = xy + wz;
+    ax2 = xz - wy;
+    ay0 = xy - wz;
+    ay1 = 1 - xx - zz;
+    ay2 = yz + wx;
+    az0 = xz + wy;
+    az1 = yz - wx;
+    az2 = 1 - xx - yy;
+  }
 
   const dx = sx - obb.cx + deltaSx;
   const dy = sy - obb.cy;
@@ -616,7 +964,7 @@ export function sphereIntersectsObb(
   return rx * rx + ry * ry + rz * rz <= radius * radius;
 }
 
-/** Returns world-metre port poses for a building (`index`, `posMetres`, `forwardMetres`, `gridPos`). */
+/** Returns 3D spherical world-metre port poses for a building (`index`, `posMetres`, `forwardMetres`, `gridPos`). */
 export function getPortPosesWorld(
   itemId: number,
   kindCode: number,
@@ -634,21 +982,18 @@ export function getPortPosesWorld(
       ? SPLITTER_MODEL_PORTS[variant === 1 ? 39 : variant === 2 ? 40 : 38].portPoses
       : BUILDING_SPECS[itemId as BuildingItemId].portPoses;
   if (portSpecs.length === 0) return [];
-  const hostM = toMetres(pos);
-  const rot = yawQuaternion(yaw);
   const out = [];
   for (let i = 0; i < portSpecs.length; i += 1) {
     const p = portSpecs[i]!;
-    const rotatedOffset = transformVec3ByQuat(p.position, rot);
-    const posMetres = vec3Add(hostM, rotatedOffset);
-    const forwardMetres = transformVec3ByQuat(p.forward, rot);
-    const gridPos = vec3Add(pos, toGrid(rotatedOffset));
+    const posMetres = localOffsetToWorld(pos, yaw, p.position);
+    const forwardMetres = localDirectionToWorld(pos, yaw, p.forward);
+    const gridPos = computeSphericalSlotGrid(pos, yaw, p.position);
     out.push({ index: i, posMetres, forwardMetres, gridPos });
   }
   return out;
 }
 
-/** Returns world-grid sorter slot poses and Core-XY outward normals for a facility. */
+/** Returns planetary grid sorter slot poses and 3D world outward normals for a facility. */
 export function getSlotPosesWorld(
   itemId: number,
   pos: Vector3,
@@ -656,26 +1001,26 @@ export function getSlotPosesWorld(
 ): readonly {
   readonly index: number;
   readonly gridPos: Vector3;
+  readonly worldPos: Vector3;
   readonly outwardNormal: Vector3;
 }[] {
   const slotSpecs = BUILDING_SPECS[itemId as BuildingItemId].slotPoses;
   if (slotSpecs.length === 0) return [];
-  const rot = yawQuaternion(yaw);
   const out = [];
   for (let i = 0; i < slotSpecs.length; i += 1) {
     const s = slotSpecs[i]!;
-    const fwd = transformVec3ByQuat({ x: 0, y: 0, z: 1 }, quatMultiply(rot, s.rotation));
-    const nLen = Math.hypot(fwd.x, fwd.z) || 1;
+    const localFwd = transformVec3ByQuat({ x: 0, y: 0, z: 1 }, s.rotation);
     out.push({
       index: i,
-      gridPos: vec3Add(pos, toGrid(transformVec3ByQuat(s.position, rot))),
-      outwardNormal: { x: fwd.x / nLen, y: fwd.z / nLen, z: 0 },
+      gridPos: computeSphericalSlotGrid(pos, yaw, s.position),
+      worldPos: computeSphericalSlotWorld(pos, yaw, s.position),
+      outwardNormal: localDirectionToWorld(pos, yaw, localFwd),
     });
   }
   return out;
 }
 
-/** Checks whether `beltSlot` (or its immediate upstream/downstream neighbor) matches an aligned port approach on `hostSlot`. */
+/** Checks whether `beltPos` matches an aligned 3D spherical port approach corridor on `host` (zero-allocation). */
 export function ownsBeltPortApproachPose(
   hostItemId: number,
   hostKindCode: number,
@@ -685,28 +1030,65 @@ export function ownsBeltPortApproachPose(
   beltPos: Vector3,
   connectedPortIndices?: readonly number[],
 ): boolean {
-  const ports = getPortPosesWorld(hostItemId, hostKindCode, hostVariant, hostPos, hostYaw);
-  if (ports.length === 0) return false;
-  const beltM = toMetres(beltPos);
+  const portSpecs =
+    hostKindCode === KIND_CODE.Splitter
+      ? SPLITTER_MODEL_PORTS[hostVariant === 1 ? 39 : hostVariant === 2 ? 40 : 38].portPoses
+      : BUILDING_SPECS[hostItemId as BuildingItemId].portPoses;
+  if (portSpecs.length === 0) return false;
+  fillSphericalPose(hostPos.x, hostPos.y, hostPos.z, hostYaw, POSE_SCRATCH);
+  const hostWx = POSE_SCRATCH[0]!;
+  const hostWy = POSE_SCRATCH[1]!;
+  const hostWz = POSE_SCRATCH[2]!;
+  const qx = POSE_SCRATCH[3]!;
+  const qy = POSE_SCRATCH[4]!;
+  const qz = POSE_SCRATCH[5]!;
+  const qw = POSE_SCRATCH[6]!;
+  const bLat = Math.fround(Math.fround(beltPos.y) * GRID_ANGLE);
+  const bLon = Math.fround(Math.fround(beltPos.x) * GRID_ANGLE);
+  const bCos = Math.fround(Math.cos(bLat));
+  const bRad = Math.fround(SURFACE_RADIUS + Math.fround(Math.fround(beltPos.z) * LAYER_METRES));
+  const beltWx = Math.fround(Math.fround(bCos * Math.fround(Math.sin(bLon))) * bRad);
+  const beltWy = Math.fround(Math.fround(Math.sin(bLat)) * bRad);
+  const beltWz = Math.fround(Math.fround(-bCos * Math.fround(Math.cos(bLon))) * bRad);
 
-  for (let i = 0; i < ports.length; i += 1) {
+  for (let i = 0; i < portSpecs.length; i += 1) {
     if (connectedPortIndices !== undefined && !connectedPortIndices.includes(i)) {
       continue;
     }
-    const p = ports[i]!;
-    const ox = beltM.x - p.posMetres.x;
-    const oy = beltM.y - p.posMetres.y;
-    const oz = beltM.z - p.posMetres.z;
-    const fx = p.forwardMetres.x;
-    const fz = p.forwardMetres.z;
-    const fLen = Math.hypot(fx, fz);
-    if (fLen <= 1e-6) continue;
-    const nx = fx / fLen;
-    const nz = fz / fLen;
-    const along = ox * nx + oz * nz;
-    const lx = ox - nx * along;
-    const lz = oz - nz * along;
-    const latSq = lx * lx + oy * oy + lz * lz;
+    const ps = portSpecs[i]!;
+    const lp = ps.position;
+    const lf = ps.forward;
+
+    // Inline rotate lp by q
+    const tx = 2 * (qy * lp.z - qz * lp.y);
+    const ty = 2 * (qz * lp.x - qx * lp.z);
+    const tz = 2 * (qx * lp.y - qy * lp.x);
+    const px = hostWx + lp.x + qw * tx + (qy * tz - qz * ty);
+    const py = hostWy + lp.y + qw * ty + (qz * tx - qx * tz);
+    const pz = hostWz + lp.z + qw * tz + (qx * ty - qy * tx);
+
+    // Inline rotate lf by q and normalize
+    const ftx = 2 * (qy * lf.z - qz * lf.y);
+    const fty = 2 * (qz * lf.x - qx * lf.z);
+    const ftz = 2 * (qx * lf.y - qy * lf.x);
+    let fx = lf.x + qw * ftx + (qy * ftz - qz * fty);
+    let fy = lf.y + qw * fty + (qz * ftx - qx * ftz);
+    let fz = lf.z + qw * ftz + (qx * fty - qy * ftx);
+    const fLen = Math.hypot(fx, fy, fz);
+    if (fLen > 1e-8) {
+      fx /= fLen;
+      fy /= fLen;
+      fz /= fLen;
+    }
+
+    const ox = beltWx - px;
+    const oy = beltWy - py;
+    const oz = beltWz - pz;
+    const along = ox * fx + oy * fy + oz * fz;
+    const lx = ox - fx * along;
+    const ly = oy - fy * along;
+    const lz = oz - fz * along;
+    const latSq = lx * lx + ly * ly + lz * lz;
     if (
       along >= PORT_APPROACH_MIN_ALONG_M &&
       along <= PORT_APPROACH_MAX_ALONG_M &&
@@ -718,7 +1100,7 @@ export function ownsBeltPortApproachPose(
   return false;
 }
 
-/** Checks whether a candidate belt aligns with a facility port corridor, reporting port index and direction conflict. */
+/** Checks whether a candidate belt aligns with a facility's 3D spherical port corridor (zero-allocation except hit result). */
 export function matchBeltToFacilityPort(
   hostItemId: number,
   hostKindCode: number,
@@ -729,18 +1111,58 @@ export function matchBeltToFacilityPort(
   beltDirWorld: Vector3 | null,
   beltInDirWorld: Vector3 | null = null,
 ): { readonly portIndex: number; readonly directionConflict: boolean } | null {
-  const ports = getPortPosesWorld(hostItemId, hostKindCode, hostVariant, hostPos, hostYaw);
-  if (ports.length === 0) return null;
-  const beltM = toMetres(beltPos);
+  const portSpecs =
+    hostKindCode === KIND_CODE.Splitter
+      ? SPLITTER_MODEL_PORTS[hostVariant === 1 ? 39 : hostVariant === 2 ? 40 : 38].portPoses
+      : BUILDING_SPECS[hostItemId as BuildingItemId].portPoses;
+  if (portSpecs.length === 0) return null;
+  fillSphericalPose(hostPos.x, hostPos.y, hostPos.z, hostYaw, POSE_SCRATCH);
+  const hostWx = POSE_SCRATCH[0]!;
+  const hostWy = POSE_SCRATCH[1]!;
+  const hostWz = POSE_SCRATCH[2]!;
+  const qx = POSE_SCRATCH[3]!;
+  const qy = POSE_SCRATCH[4]!;
+  const qz = POSE_SCRATCH[5]!;
+  const qw = POSE_SCRATCH[6]!;
+  const bLat = Math.fround(Math.fround(beltPos.y) * GRID_ANGLE);
+  const bLon = Math.fround(Math.fround(beltPos.x) * GRID_ANGLE);
+  const bCos = Math.fround(Math.cos(bLat));
+  const bRad = Math.fround(SURFACE_RADIUS + Math.fround(Math.fround(beltPos.z) * LAYER_METRES));
+  const beltWx = Math.fround(Math.fround(bCos * Math.fround(Math.sin(bLon))) * bRad);
+  const beltWy = Math.fround(Math.fround(Math.sin(bLat)) * bRad);
+  const beltWz = Math.fround(Math.fround(-bCos * Math.fround(Math.cos(bLon))) * bRad);
+  // Unconnected port-encroachment uses a tight 0.1 * GRID_METRES lateral radius (stricter than
+  // the 0.23 m connected approach exemption in ownsBeltPortApproachPose).
+  const maxLatSq = 0.01 * 1.25789 * 1.25789;
 
-  for (let i = 0; i < ports.length; i += 1) {
-    const p = ports[i]!;
-    const ox = beltM.x - p.posMetres.x;
-    const oy = beltM.y - p.posMetres.y;
-    const oz = beltM.z - p.posMetres.z;
-    const fx = p.forwardMetres.x;
-    const fy = p.forwardMetres.y;
-    const fz = p.forwardMetres.z;
+  for (let i = 0; i < portSpecs.length; i += 1) {
+    const ps = portSpecs[i]!;
+    const lp = ps.position;
+    const lf = ps.forward;
+
+    const tx = 2 * (qy * lp.z - qz * lp.y);
+    const ty = 2 * (qz * lp.x - qx * lp.z);
+    const tz = 2 * (qx * lp.y - qy * lp.x);
+    const px = hostWx + lp.x + qw * tx + (qy * tz - qz * ty);
+    const py = hostWy + lp.y + qw * ty + (qz * tx - qx * tz);
+    const pz = hostWz + lp.z + qw * tz + (qx * ty - qy * tx);
+
+    const ftx = 2 * (qy * lf.z - qz * lf.y);
+    const fty = 2 * (qz * lf.x - qx * lf.z);
+    const ftz = 2 * (qx * lf.y - qy * lf.x);
+    let fx = lf.x + qw * ftx + (qy * ftz - qz * fty);
+    let fy = lf.y + qw * fty + (qz * ftx - qx * ftz);
+    let fz = lf.z + qw * ftz + (qx * fty - qy * ftx);
+    const fLen = Math.hypot(fx, fy, fz);
+    if (fLen > 1e-8) {
+      fx /= fLen;
+      fy /= fLen;
+      fz /= fLen;
+    }
+
+    const ox = beltWx - px;
+    const oy = beltWy - py;
+    const oz = beltWz - pz;
     const along = ox * fx + oy * fy + oz * fz;
     const lx = ox - fx * along;
     const ly = oy - fy * along;
@@ -749,7 +1171,7 @@ export function matchBeltToFacilityPort(
     if (
       along >= PORT_APPROACH_MIN_ALONG_M &&
       along <= PORT_APPROACH_MAX_ALONG_M &&
-      latSq <= 0.01 * GRID_METRES * GRID_METRES
+      latSq <= maxLatSq
     ) {
       const outAligned =
         beltDirWorld === null ||
@@ -759,16 +1181,16 @@ export function matchBeltToFacilityPort(
         beltInDirWorld !== null &&
         Math.abs(beltInDirWorld.x * fx + beltInDirWorld.y * fy + beltInDirWorld.z * fz) >=
           PORT_APPROACH_MIN_FORWARD;
-      // An exterior elbow node outside the port mouth (`along > 0.35m`) whose incoming segment
-      // exits straight along the port axis is a valid 90-degree turn after the port.
-      const directionConflict = !outAligned && !(along > 0.35 && inAligned);
+      // Exterior 90° elbows entering/leaving past the port mouth (along > 0.44 m) are valid
+      // when either the incoming or outgoing belt direction aligns with the port axis.
+      const directionConflict = !outAligned && !(along > 0.44 && inAligned);
       return { portIndex: i, directionConflict };
     }
   }
   return null;
 }
 
-/** Validates DSP sorter length, span, and skew constraints (with optional East-West `scaleX`). Returns error codes. */
+/** Validates DSP sorter length, span, and skew constraints in 3D spherical metres. */
 export function checkSorterGeometry(
   fromPos: Vector3,
   toPos: Vector3,
@@ -778,7 +1200,6 @@ export function checkSorterGeometry(
   inIsSlot: boolean,
   outIsBelt: boolean,
   outIsSlot: boolean,
-  scaleX = 1,
 ): readonly (
   | typeof DiagnosticCode.SORTER_TOO_CLOSE
   | typeof DiagnosticCode.SORTER_TOO_FAR
@@ -814,15 +1235,14 @@ export function checkSorterGeometry(
     maxSpan = 3.799;
   }
 
-  const dx = toPos.x - fromPos.x;
-  const dy = toPos.y - fromPos.y;
-  const dz = toPos.z - fromPos.z;
-  const rawPhys = toMetres({ x: dx, y: dy, z: dz });
-  const phys: Vector3 =
-    scaleX === 1 ? rawPhys : { x: rawPhys.x * scaleX, y: rawPhys.y, z: rawPhys.z };
-  const dist = Math.hypot(phys.x, phys.y, phys.z);
-  const span = Math.hypot(dx, dy);
-  const levels = Math.abs(phys.y) / 0.2;
+  const fromWorld = toWorld(fromPos);
+  const toWorldPos = toWorld(toPos);
+  const phys = vec3Sub(toWorldPos, fromWorld);
+  const dist = vec3Length(phys);
+  const span =
+    vec3Length(vec3Sub(vec3Normalize(toWorldPos), vec3Normalize(fromWorld))) / GRID_ANGLE;
+  // DSP expresses vertical sorter clearance in 0.2 m elevation steps.
+  const levels = Math.abs(Math.fround((toPos.z - fromPos.z) * LAYER_METRES)) / 0.2;
 
   const issues: (
     | typeof DiagnosticCode.SORTER_TOO_CLOSE
@@ -838,13 +1258,15 @@ export function checkSorterGeometry(
 
   if (dist > 1e-8) {
     const line: Vector3 = { x: phys.x / dist, y: phys.y / dist, z: phys.z / dist };
-    const a = exchangeRotation(inRot);
-    const b = exchangeRotation(outRot);
+    const a = sphericalLocalQuatToWorld(fromPos, inRot);
+    const b = sphericalLocalQuatToWorld(toPos, outRot);
     const dotAB = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
     const fwdA = transformVec3ByQuat({ x: 0, y: 0, z: 1 }, a);
     const fwdB = transformVec3ByQuat({ x: 0, y: 0, z: 1 }, b);
     const dotLineA = line.x * fwdA.x + line.y * fwdA.y + line.z * fwdA.z;
     const dotLineB = line.x * fwdB.x + line.y * fwdB.y + line.z * fwdB.z;
+    // DSP skew limits: cos(15°) = 0.96592583 between endpoint rotations,
+    // cos(24°) = 0.91354546 between each endpoint forward axis and the sorter span line.
     if (
       Math.abs(dotAB) < 0.96592583 ||
       Math.abs(dotLineA) < 0.91354546 ||

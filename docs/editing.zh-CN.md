@@ -49,12 +49,14 @@ const smelterId = editFactory(factory, (draft) => {
 
 生命周期守卫负责拦截重入和过期调用：
 
+- `editFactory` 仅支持同步回调，不支持异步返回后继续修改草稿。
+- 调用 `draft.buildings.remove()` 删除建筑前，必须先断开所有连线（`draft.buildings.disconnectAll(b)`）并解除该建筑及其上方 `b.stackTop` 的堆叠，否则抛出 `FactoryError("INVALID_STATE")`。
 - `editFactory` 打开期间，对同一工厂调用 `editFactory`、`diagnoseFactory`、`diagnoseMerge`、`encodeFactory`、`cloneFactory`、`factoryToBlueprint` 或 `history.undo()`/`redo()` 会抛出 `FactoryError("EDIT_ACTIVE")`。
-- 事务结束或回滚后再操作 `FactoryDraft`、`BuildingDraftCollection` 或 `*Draft` 句柄会抛出 `FactoryError("DRAFT_CLOSED")`。
+- 事务结束或回滚后，`*Draft` 句柄不再允许写入；继续修改 `FactoryDraft`、`BuildingDraftCollection` 或 `*Draft` 句柄会抛出 `FactoryError("DRAFT_CLOSED")`。
 
-## 3. 刚体模块合入（`draft.merge`）
+## 3. 行星模块合入（`draft.merge`）
 
-`draft.merge(source, options?: FactoryMergeOptions)` 按 `{ origin, anchor, yaw }` 刚体变换，把 `source`（`Factory` 或 `FactoryView`）里的建筑、配置、内部连接与堆叠合入当前事务。返回值是 `FactoryMergeResult`（`{ buildings: ReadonlyMap<number, AnyBuildingDraft> }`）。它也支持自合并（`draft.merge(factory)` 或同一工厂的 `filterFactory` 局部视图，方便画布内复制粘贴），写入目标存储前会先拍取源快照：
+`draft.merge(source, options?: FactoryMergeOptions)` 按行星放置规则把 `source`（`Factory` 或 `FactoryView`）里的建筑、配置、内部连接与堆叠合入当前事务。默认选项为 `origin = { x: 0, y: 0, z: 0 }`、`anchor = { x: 0, y: 0, z: 0 }`、`yaw = 0`。放置过程会自动执行跨纬度经度步距重缩放、`[0, 1000)` 经度环绕以及槽位分拣器重吸附。返回值是 `FactoryMergeResult`（`{ buildings: ReadonlyMap<number, AnyBuildingDraft> }`）。它也支持自合并（`draft.merge(factory)` 或同一工厂的 `filterFactory` 局部视图，方便画布内复制粘贴），写入目标存储前会先拍取源快照：
 
 ```ts
 editFactory(target, (draft) => {

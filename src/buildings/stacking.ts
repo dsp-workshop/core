@@ -9,25 +9,22 @@
  * - Yaw alignment: `Splitter` stacks may rotate freely, `DepotMkII` on `BattlefieldAnalysisBase`
  *   must be transposed by exactly 90 degrees (`multiLevelAlternativeYawTransposes`), and all
  *   other pairs must match the underlying building's yaw within `STACK_YAW_TOLERANCE_DEG`.
- * - Joint offset: upper building position must match `bottom.pos + rotate(joint, bottom.yaw)`
- *   within `STACK_POS_TOLERANCE_SQ` (`1e-8` m^2), where `LogisticsDistributor` mounts on the
- *   depot's top collider face while all other pairs use `bottomSpec.lapJoint`.
+ * - Joint offset: upper building world position must match `localOffsetToWorld(bottom.pos, bottom.yaw, joint)`
+ *   within `STACK_POS_TOLERANCE_WORLD_SQ` (`1e-4 m²`, i.e. `0.01 m` radius), where
+ *   `LogisticsDistributor` mounts on the depot's top collider face while all other pairs use
+ *   `bottomSpec.lapJoint`.
+ * - Edit-time vs diagnostics boundary: this module checks pairwise kind, yaw, and joint geometry;
+ *   whole-chain rules (`STACK_LIMIT`, `NEED_GROUND`) are deferred to `diagnostics/index.ts`.
+ *   Pairing rules are mirrored by `canStackKinds` / `findMergeStackSupport` in diagnostics.
  */
 import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { EditSession } from "../engine/edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import { type FactoryStore, KIND_CODE, requireSlot } from "../engine/factory-store.js";
-import {
-  toGrid,
-  toMetres,
-  transformVec3ByQuat,
-  type Vector3,
-  vec3LengthSq,
-  vec3Sub,
-  yawQuaternion,
-} from "../math/vec3.js";
+import { localOffsetToWorld } from "../math/planet.js";
+import { toWorld, type Vector3, vec3DistanceSq } from "../math/vec3.js";
 
-const STACK_POS_TOLERANCE_SQ = Math.fround(1e-8);
+const STACK_POS_TOLERANCE_WORLD_SQ = Math.fround(1e-4);
 const STACK_YAW_TOLERANCE_DEG = Math.fround(1e-4);
 
 /**
@@ -119,14 +116,15 @@ export function stackBuildings(session: EditSession, topId: number, bottomId: nu
     );
   }
 
-  const joint = toGrid(
-    transformVec3ByQuat(getStackJointLocal(topKind, bottomItemId), yawQuaternion(bottomYaw)),
+  const expectedWorld = localOffsetToWorld(
+    readSlotPos(store, bottomSlot),
+    bottomYaw,
+    getStackJointLocal(topKind, bottomItemId),
   );
-  const delta = vec3Sub(
-    vec3Sub(readSlotPos(store, topSlot), readSlotPos(store, bottomSlot)),
-    joint,
-  );
-  if (vec3LengthSq(toMetres(delta)) > STACK_POS_TOLERANCE_SQ) {
+  if (
+    vec3DistanceSq(toWorld(readSlotPos(store, topSlot)), expectedWorld) >
+    STACK_POS_TOLERANCE_WORLD_SQ
+  ) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
       "Upper building is outside the native stacking joint position tolerance.",

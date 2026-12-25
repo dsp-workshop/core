@@ -14,9 +14,16 @@
  *   unrelated edits elsewhere in the factory so unchanged belt segments keep their cached path.
  */
 import type { ConveyorBelt, ConveyorBeltPath } from "../contracts.js";
-import { BuildingKind, type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
+import {
+  BuildingKind,
+  type FactoryStore,
+  KIND_CODE,
+  slotOf,
+  subscribeCommit,
+} from "../engine/factory-store.js";
 import type { FactoryViewBinding } from "../engine/view.js";
 import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade/read.js";
+import { computePlanetaryBearingYaw } from "../math/planet.js";
 import {
   type CubicBezier3,
   DEGREES_PER_RADIAN_F32,
@@ -100,7 +107,50 @@ interface CachedBeltPath {
   stateVersion: number;
 }
 
+// Per-view cache held via WeakRef + FinalizationRegistry so closed FactoryViews release their maps
+// without leaking memory while the underlying FactoryStore stays alive.
 const VIEW_BELT_PATH_CACHE = new WeakMap<FactoryViewBinding, Map<number, CachedBeltPath>>();
+const STORE_BELT_PATH_CACHES = new WeakMap<
+  FactoryStore,
+  Set<WeakRef<Map<number, CachedBeltPath>>>
+>();
+const BELT_PATH_CACHE_CLEANUP_REGISTRY = new FinalizationRegistry<{
+  readonly set: Set<WeakRef<Map<number, CachedBeltPath>>>;
+  readonly ref: WeakRef<Map<number, CachedBeltPath>>;
+}>((token) => {
+  token.set.delete(token.ref);
+});
+
+function registerBeltPathCache(store: FactoryStore, cache: Map<number, CachedBeltPath>): void {
+  let set = STORE_BELT_PATH_CACHES.get(store);
+  if (set === undefined) {
+    set = new Set();
+    STORE_BELT_PATH_CACHES.set(store, set);
+    subscribeCommit(store, (_patch, _origin, delta) => {
+      const removed = delta.removedIds;
+      if (removed.length === 0) return;
+      const liveSet = STORE_BELT_PATH_CACHES.get(store);
+      if (liveSet === undefined) return;
+      for (const ref of liveSet) {
+        const map = ref.deref();
+        if (map === undefined) {
+          liveSet.delete(ref);
+          continue;
+        }
+        for (let i = 0; i < removed.length; i += 1) {
+          const id = removed[i]!;
+          // Guard with slotOf < 0 so an ID removed and re-added within the same commit stays cached.
+          if (slotOf(store, id) < 0) {
+            map.delete(id);
+          }
+        }
+      }
+    });
+  }
+  const ref = new WeakRef(cache);
+  set.add(ref);
+  BELT_PATH_CACHE_CLEANUP_REGISTRY.register(cache, { set, ref });
+}
 
 function roundToEven(value: number): number {
   const floor = Math.floor(value);
@@ -126,6 +176,7 @@ function toLocal(world: Vector3, referenceLongitude: number): Vector3 {
     };
   }
   let longitude = Math.fround(Math.fround(Math.atan2(world.x, -world.z)) / GRID_ANGLE);
+  // Unwrap longitude relative to referenceLongitude to preserve seam continuity across 0 / 1000.
   longitude = Math.fround(
     longitude +
       Math.fround(
@@ -493,21 +544,20 @@ function deriveBeltYawIfMissing(
   inSlot: number,
   outSlot: number,
 ): number {
-  let dx = 0;
-  let dy = 1;
+  const bx = store.posX[beltSlot] ?? 0;
+  const by = store.posY[beltSlot] ?? 0;
+  let bearing: number | null = null;
   if (outSlot >= 0) {
-    dx = Math.fround((store.posX[outSlot] ?? 0) - (store.posX[beltSlot] ?? 0));
-    dy = Math.fround((store.posY[outSlot] ?? 0) - (store.posY[beltSlot] ?? 0));
+    bearing = computePlanetaryBearingYaw(
+      bx,
+      by,
+      store.posX[outSlot] ?? 0,
+      store.posY[outSlot] ?? 0,
+    );
   } else if (inSlot >= 0) {
-    dx = Math.fround((store.posX[beltSlot] ?? 0) - (store.posX[inSlot] ?? 0));
-    dy = Math.fround((store.posY[beltSlot] ?? 0) - (store.posY[inSlot] ?? 0));
-  } else {
-    return store.yaw[beltSlot] ?? 0;
+    bearing = computePlanetaryBearingYaw(store.posX[inSlot] ?? 0, store.posY[inSlot] ?? 0, bx, by);
   }
-  if (dx === 0 && dy === 0) {
-    return store.yaw[beltSlot] ?? 0;
-  }
-  return Math.fround(Math.atan2(dx, dy) * (180 / Math.PI));
+  return bearing !== null ? Math.fround(bearing) : (store.yaw[beltSlot] ?? 0);
 }
 
 function readBeltShape(viewBinding: FactoryViewBinding, beltSlot: number): BeltShape {
@@ -704,6 +754,7 @@ export function resolveBeltPath(belt: ConveyorBelt): ConveyorBeltPath {
   if (cacheMap === undefined) {
     cacheMap = new Map();
     VIEW_BELT_PATH_CACHE.set(viewBinding, cacheMap);
+    registerBeltPathCache(store, cacheMap);
   }
 
   const existing = cacheMap.get(id);
@@ -724,6 +775,8 @@ export function resolveBeltPath(belt: ConveyorBelt): ConveyorBeltPath {
   }
 
   const path = buildBeltPath(viewBinding, slot, shape);
+  // Store stateVersion: -1 while activeEdit is open so mid-edit results are never served as
+  // committed fast-hits after the edit commits or rolls back.
   cacheMap.set(id, {
     shape,
     path,

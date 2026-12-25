@@ -49,10 +49,12 @@ function cloneBeltAux(aux: BeltAux | undefined): BeltAux | undefined {
 export function cloneFactoryStore(source: FactoryStore): FactoryStore {
   const count = source.count;
   const edgeCount = source.edgeCount;
+  // `idToSlot` is indexed by `buildingId < nextId`, so copying through `nextId` covers every live ID.
+  const idToSlotLimit = Math.min(source.idToSlot.length, Math.max(128, source.nextId));
   const dst = createFactoryStoreForClone(
     count,
     edgeCount,
-    source.idToSlot.slice(),
+    source.idToSlot.slice(0, idToSlotLimit),
     source.overflowIdToSlot !== null ? new Map(source.overflowIdToSlot) : null,
   );
   dst.nextId = source.nextId;
@@ -92,6 +94,7 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
 
   const sb = source.beltPool;
   if (sb.count > 0) {
+    // Maintain baseline minimum pool capacities matching `createFactoryStore` defaults (`16` / `4`).
     const cap = Math.max(16, sb.count);
     const ownerSlot = new Int32Array(cap);
     const inBeltSlots = new Int32Array(cap * 3);
@@ -421,6 +424,7 @@ export function cloneFactoryStore(source: FactoryStore): FactoryStore {
 
   const shp = source.holoBeaconPool;
   if (shp.count > 0) {
+    // Maintain baseline minimum pool capacity matching `createFactoryStore` defaults (`4`).
     const cap = Math.max(4, shp.count);
     const word = new Array<string>(cap).fill("");
     const tags = new Array<readonly string[]>(cap).fill(Object.freeze([]));
@@ -609,6 +613,7 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
     const fromIndex = source.edgeFromIndex[e] ?? 0;
     const toIndex = source.edgeToIndex[e] ?? 0;
     const offset = source.edgeOffset[e] ?? 0;
+    // Pass the original belt endpoint index so exact DSP slot indices (`1..3` inputs, `4..11` sorters) are preserved.
     let preferred: number | undefined;
     if (kind === EDGE_KIND.BeltToBelt || kind === EDGE_KIND.SorterToBelt) {
       preferred = toIndex;
@@ -632,6 +637,7 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
       }
     }
     if (candidateEdgeSet.size > 0) {
+      // Sort edges by source edgeId so belt slot assignment order is deterministic and matches the dense path.
       const sortedEdges = Array.from(candidateEdgeSet);
       sortedEdges.sort((a, b) => a - b);
       for (let i = 0; i < sortedEdges.length; i += 1) {
@@ -645,6 +651,8 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
     }
   }
 
+  // Restore saved Splitter priorities and Station port bindings after `connectEdgeDirect` because
+  // `skipSideEffects = false` runs attach side effects that can overwrite cleared/preset state.
   for (const s of savedSplitterStates) {
     const dstSIdx = dst.sparseIndex[s.dstSlot] ?? -1;
     if (dstSIdx < 0) continue;

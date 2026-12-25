@@ -15,13 +15,13 @@ export interface MiningMachineInitOptions extends UprightBuildingInitOptions {
   readonly itemId: typeof ItemId.MiningMachine;
 }
 
-/** Read-only mining machine with one conveyor belt output port and power consumption. */
+/** Read-only mining machine with one conveyor belt port (output in-game; physically bidirectional in `@dspws/core`) and power consumption. */
 export interface MiningMachine extends UprightBuilding, HasPorts, CanConsumePower {
   /** Fixed building kind tag (`"MiningMachine"`). */
   readonly kind: typeof BuildingKind.MiningMachine;
   /** Fixed mining machine item identifier. */
   readonly itemId: typeof ItemId.MiningMachine;
-  /** Single physical conveyor belt output port (`[ports[0]]`). */
+  /** Single physical conveyor belt port (`[ports[0]]`, physically bidirectional in `@dspws/core`). */
   readonly ports: readonly [Port];
   /**
    * Resolves this mining machine's horizontal vein-coverage sector in factory grid coordinates

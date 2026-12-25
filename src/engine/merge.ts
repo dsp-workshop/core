@@ -1,7 +1,10 @@
 /**
- * Rigid-body placement transform and transactional factory merge (`FactoryDraft.merge`).
+ * Planetary placement transform and transactional factory merge (`FactoryDraft.merge`).
  *
  * Design intent:
+ * - Planetary placement: Computes `p' = anchor + R(yaw) * (p - origin)` with `x mod 1000`
+ *   wraparound, cross-latitude `xScale` pitch rescaling for compatible latitude bands, and
+ *   post-transform spherical slot re-snapping for sorters.
  * - Exact cardinal trigonometry: `computeTrigForClockwiseYaw` snaps multiples of 90 degrees
  *   to exact `{0, 1, -1}` sin/cos values to prevent float32 drift on orthogonal blueprint
  *   rotations, while matching DSP's clockwise yaw convention (`rx = dx*cos + dy*sin`,
@@ -13,7 +16,15 @@
  *   records its symmetric inverse operation on `session.undoOps`, making merges atomic on
  *   throw and O(Δ) reversible via `FactoryHistory`.
  */
+import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { FactoryMergeOptions } from "../contracts.js";
+import {
+  clampZoneIndexForY,
+  computeSphericalSlotGrid,
+  PLANET_ZONES,
+  shortestLongitudeDelta,
+  wrapLongitude,
+} from "../math/planet.js";
 import {
   exchangeRotation,
   type Quaternion,
@@ -26,8 +37,10 @@ import {
 import type { EditSession } from "./edit-patch.js";
 import { FactoryError, FactoryErrorCode } from "./error.js";
 import {
+  allocateNextGen,
   type BuildingSnapshot,
   captureBuildingSnapshot,
+  collectEdgeIdsForSlot,
   connectEdgeDirect,
   EDGE_KIND,
   type EdgeKind,
@@ -38,7 +51,7 @@ import {
 } from "./factory-store.js";
 import type { FactoryViewBinding } from "./view.js";
 
-/** Validated rigid horizontal placement transform derived from {@link FactoryMergeOptions}. */
+/** Validated horizontal placement transform derived from {@link FactoryMergeOptions}. */
 export interface ResolvedMergeTransform {
   readonly origin: Vector3;
   readonly anchor: Vector3;
@@ -49,6 +62,15 @@ export interface ResolvedMergeTransform {
   readonly cosYaw: number;
   readonly sinYaw: number;
   readonly localYawQuat: Quaternion;
+  /** Longitude scale multiplier for planetary cross-latitude pasting (`1` when unchanged). */
+  readonly xScale: number;
+  /** Whether source endpoints span a single planetary zone (`true`) or multiple zones (`false`). */
+  readonly isSingleZone: boolean;
+  /** Source latitude zone range (`0..20`). */
+  readonly sourceMinZoneIdx: number;
+  readonly sourceMaxZoneIdx: number;
+  /** Source primary zone index (`0..20`, largest `areaSegments`, first south to north). */
+  readonly sourcePrimaryZoneIdx: number;
 }
 
 const IDENTITY_TRANSFORM: ResolvedMergeTransform = {
@@ -61,6 +83,11 @@ const IDENTITY_TRANSFORM: ResolvedMergeTransform = {
   cosYaw: 1,
   sinYaw: 0,
   localYawQuat: { x: 0, y: 0, z: 0, w: 1 },
+  xScale: 1,
+  isSingleZone: true,
+  sourceMinZoneIdx: 10,
+  sourceMaxZoneIdx: 10,
+  sourcePrimaryZoneIdx: 10,
 };
 
 function computeTrigForClockwiseYaw(yaw: number): { readonly cos: number; readonly sin: number } {
@@ -105,6 +132,7 @@ export function resolveMergeTransform(options?: FactoryMergeOptions): ResolvedMe
   }
 
   const trig = hasRotation ? computeTrigForClockwiseYaw(yaw) : { cos: 1, sin: 0 };
+  // Convert Unity Y-up yaw quaternion into the local factory `(east, north, up)` frame.
   const localYawQuat = hasRotation
     ? exchangeRotation(yawQuaternion(yaw))
     : { x: 0, y: 0, z: 0, w: 1 };
@@ -119,10 +147,125 @@ export function resolveMergeTransform(options?: FactoryMergeOptions): ResolvedMe
     cosYaw: trig.cos,
     sinYaw: trig.sin,
     localYawQuat,
+    xScale: 1,
+    isSingleZone: true,
+    sourceMinZoneIdx: 10,
+    sourceMaxZoneIdx: 10,
+    sourcePrimaryZoneIdx: 10,
   };
 }
 
-/** Transforms a factory-grid point using `transform` in `float32`. */
+/**
+ * Resolves a planetary placement transform for `sourceBinding`, computing source latitude zones
+ * and longitude pitch rescaling for single-band cross-latitude or multi-band same-ratio pasting.
+ */
+export function resolvePlanetMergeTransform(
+  sourceBinding: FactoryViewBinding,
+  options?: FactoryMergeOptions,
+  selectedSlots?: readonly number[],
+): ResolvedMergeTransform {
+  const base = resolveMergeTransform(options);
+  const slots = selectedSlots ?? sourceBinding.collectSlots();
+  if (slots.length === 0) {
+    return base;
+  }
+  const source = sourceBinding.store;
+  let minZone = PLANET_ZONES.length - 1;
+  let maxZone = 0;
+  for (let i = 0; i < slots.length; i += 1) {
+    const slot = slots[i]!;
+    const z1 = clampZoneIndexForY(source.posY[slot] ?? 0);
+    if (z1 < minZone) minZone = z1;
+    if (z1 > maxZone) maxZone = z1;
+    if ((source.kind[slot] ?? 0) === KIND_CODE.Sorter) {
+      const z2 = clampZoneIndexForY(source.endPosY[slot] ?? source.posY[slot] ?? 0);
+      if (z2 < minZone) minZone = z2;
+      if (z2 > maxZone) maxZone = z2;
+    }
+  }
+
+  let primaryZone = minZone;
+  let maxSeg = -1;
+  for (let z = minZone; z <= maxZone; z += 1) {
+    const seg = PLANET_ZONES[z]!.areaSegments;
+    if (seg > maxSeg) {
+      maxSeg = seg;
+      primaryZone = z;
+    }
+  }
+
+  const isSingleZone = minZone === maxZone;
+  const sourceStepX = PLANET_ZONES[primaryZone]!.stepX;
+  const destZoneIdx = base.isIdentity ? primaryZone : clampZoneIndexForY(base.anchor.y);
+  let xScale = 1;
+  if (isSingleZone) {
+    const destStepX = PLANET_ZONES[destZoneIdx]!.stepX;
+    xScale = destStepX / sourceStepX;
+  } else if (maxZone - minZone === 1 && base.hasTranslation) {
+    // Allow cross-latitude rescaling only for 2-zone pairs with matching tropic ratios at 0°/180°;
+    // 3+ zones require exact segment sequences, and 90°/270° would rotate the horizontal tropic seam vertically.
+    const normYaw = ((Math.round(base.yaw) % 360) + 360) % 360;
+    const yawDiff = Math.abs(base.yaw - Math.round(base.yaw));
+    if (yawDiff <= 1e-3 && (normYaw === 0 || normYaw === 180)) {
+      const flipped = normYaw === 180;
+      let destMinZone = PLANET_ZONES.length - 1;
+      let destMaxZone = 0;
+      for (let i = 0; i < slots.length; i += 1) {
+        const slot = slots[i]!;
+        const y1 = Math.fround(
+          base.anchor.y + ((source.posY[slot] ?? 0) - base.origin.y) * base.cosYaw,
+        );
+        const dz1 = clampZoneIndexForY(y1);
+        if (dz1 < destMinZone) destMinZone = dz1;
+        if (dz1 > destMaxZone) destMaxZone = dz1;
+        if ((source.kind[slot] ?? 0) === KIND_CODE.Sorter) {
+          const y2 = Math.fround(
+            base.anchor.y +
+              ((source.endPosY[slot] ?? source.posY[slot] ?? 0) - base.origin.y) * base.cosYaw,
+          );
+          const dz2 = clampZoneIndexForY(y2);
+          if (dz2 < destMinZone) destMinZone = dz2;
+          if (dz2 > destMaxZone) destMaxZone = dz2;
+        }
+      }
+      if (destMaxZone - destMinZone === 1) {
+        const srcRatio =
+          PLANET_ZONES[flipped ? maxZone : minZone]!.areaSegments /
+          PLANET_ZONES[flipped ? minZone : maxZone]!.areaSegments;
+        const dstRatio =
+          PLANET_ZONES[destMinZone]!.areaSegments / PLANET_ZONES[destMaxZone]!.areaSegments;
+        if (Math.abs(srcRatio - dstRatio) <= 1e-4) {
+          const destPrimaryZone =
+            destMinZone + (flipped ? maxZone - primaryZone : primaryZone - minZone);
+          xScale = PLANET_ZONES[destPrimaryZone]!.stepX / sourceStepX;
+        }
+      }
+    }
+  }
+
+  if (base.isIdentity && isSingleZone && Math.abs(xScale - 1) <= 1e-6) {
+    return {
+      ...base,
+      xScale: 1,
+      isSingleZone: true,
+      sourceMinZoneIdx: minZone,
+      sourceMaxZoneIdx: maxZone,
+      sourcePrimaryZoneIdx: primaryZone,
+    };
+  }
+
+  return {
+    ...base,
+    isIdentity: base.isIdentity && Math.abs(xScale - 1) <= 1e-6,
+    xScale,
+    isSingleZone,
+    sourceMinZoneIdx: minZone,
+    sourceMaxZoneIdx: maxZone,
+    sourcePrimaryZoneIdx: primaryZone,
+  };
+}
+
+/** Transforms a planetary grid point using `transform` in `float32`. */
 export function transformGridPoint(
   x: number,
   y: number,
@@ -132,14 +275,39 @@ export function transformGridPoint(
   if (t.isIdentity) {
     return { x, y, z };
   }
-  const dx = Math.fround(x - t.origin.x);
+  // Check raw float32 overflow before wrapping longitude; deltas beyond half the equator wrap across the 0/1000 seam.
+  const rawDx = Math.fround(x - t.origin.x);
+  if (!Number.isFinite(rawDx)) {
+    return { x: rawDx, y: Math.fround(y - t.origin.y), z: Math.fround(z - t.origin.z) };
+  }
+  const dx =
+    Math.abs(rawDx) > 500 && Number.isFinite(x) && Number.isFinite(t.origin.x)
+      ? shortestLongitudeDelta(t.origin.x, x)
+      : rawDx;
   const dy = Math.fround(y - t.origin.y);
   const dz = Math.fround(z - t.origin.z);
-  const rx = t.hasRotation ? Math.fround(dx * t.cosYaw + dy * t.sinYaw) : dx;
-  const ry = t.hasRotation ? Math.fround(dy * t.cosYaw - dx * t.sinYaw) : dy;
+  let outXRaw: number;
+  let outY: number;
+  if (t.isSingleZone) {
+    // Divide by `srcStepX` before rotating and multiply by `dstStepX` after so 1 local cell rotates 1:1 onto 1 lat row.
+    const srcStepX = PLANET_ZONES[t.sourcePrimaryZoneIdx]!.stepX;
+    const dstStepX = srcStepX * t.xScale;
+    const localDx = dx / srcStepX;
+    const rx = t.hasRotation ? Math.fround(localDx * t.cosYaw + dy * t.sinYaw) : localDx;
+    const ry = t.hasRotation ? Math.fround(dy * t.cosYaw - localDx * t.sinYaw) : dy;
+    outXRaw = Math.fround(t.anchor.x + rx * dstStepX);
+    outY = Math.fround(t.anchor.y + ry);
+  } else {
+    // Multi-zone layouts stay in equatorial units so tropic boundary alignments remain rigid.
+    const rx = t.hasRotation ? Math.fround(dx * t.cosYaw + dy * t.sinYaw) : dx;
+    const ry = t.hasRotation ? Math.fround(dy * t.cosYaw - dx * t.sinYaw) : dy;
+    outXRaw = Math.fround(t.anchor.x + rx * t.xScale);
+    outY = Math.fround(t.anchor.y + ry);
+  }
+  const outX = Number.isFinite(outXRaw) ? wrapLongitude(outXRaw) : outXRaw;
   return {
-    x: Math.fround(t.anchor.x + rx),
-    y: Math.fround(t.anchor.y + ry),
+    x: outX,
+    y: outY,
     z: Math.fround(t.anchor.z + dz),
   };
 }
@@ -245,22 +413,31 @@ export function mergeIntoDraft(
   options?: FactoryMergeOptions,
 ): readonly MergedBuildingEntry[] {
   session.assertOpen();
-  const transform = resolveMergeTransform(options);
   const source = sourceBinding.store;
 
   const selectedSlots = sourceBinding.collectSlots();
   if (selectedSlots.length === 0) {
     return [];
   }
+  const transform = resolvePlanetMergeTransform(sourceBinding, options, selectedSlots);
 
   // Snapshot source data upfront so officially supported self-merges (e.g. in-canvas copy/paste
   // via `draft.merge(factory)` or a filtered view of self) never observe half-written rows.
-  const srcToIdx = new Int32Array(source.count).fill(-1);
-  const snapshots: BuildingSnapshot[] = [];
+  const useSparsePath = selectedSlots.length * 8 < source.count;
+  const srcToIdxArr = useSparsePath ? null : new Int32Array(source.count).fill(-1);
+  const srcToIdxMap = useSparsePath ? new Map<number, number>() : null;
+  const getMappedIdx = (srcSlot: number): number =>
+    srcToIdxArr !== null ? (srcToIdxArr[srcSlot] ?? -1) : (srcToIdxMap!.get(srcSlot) ?? -1);
+
+  const snapshots: BuildingSnapshot[] = new Array(selectedSlots.length);
   for (let i = 0; i < selectedSlots.length; i += 1) {
     const srcSlot = selectedSlots[i]!;
-    srcToIdx[srcSlot] = i;
-    snapshots.push(captureBuildingSnapshot(source, srcSlot));
+    if (srcToIdxArr !== null) {
+      srcToIdxArr[srcSlot] = i;
+    } else {
+      srcToIdxMap!.set(srcSlot, i);
+    }
+    snapshots[i] = captureBuildingSnapshot(source, srcSlot);
   }
 
   const stackLinks: { readonly topIdx: number; readonly bottomIdx: number }[] = [];
@@ -275,7 +452,7 @@ export function mergeIntoDraft(
     const srcSlot = selectedSlots[i]!;
     const srcBottom = source.stackBottomSlot[srcSlot] ?? -1;
     if (srcBottom >= 0) {
-      const bottomIdx = srcToIdx[srcBottom] ?? -1;
+      const bottomIdx = getMappedIdx(srcBottom);
       if (bottomIdx >= 0) {
         stackLinks.push({ topIdx: i, bottomIdx });
       }
@@ -311,14 +488,14 @@ export function mergeIntoDraft(
 
         if (priorityIn >= 0) {
           const beltSlot = ssp.portBeltSlots[srcSIdx * 4 + priorityIn] ?? -1;
-          if (beltSlot < 0 || (srcToIdx[beltSlot] ?? -1) < 0) {
+          if (beltSlot < 0 || getMappedIdx(beltSlot) < 0) {
             presets |= 1 << priorityIn;
             priorityIn = -1;
           }
         }
         if (priorityOut >= 0) {
           const beltSlot = ssp.portBeltSlots[srcSIdx * 4 + priorityOut] ?? -1;
-          if (beltSlot < 0 || (srcToIdx[beltSlot] ?? -1) < 0) {
+          if (beltSlot < 0 || getMappedIdx(beltSlot) < 0) {
             presets |= 1 << priorityOut;
             if (presetFilter === 0 && priorityFilter !== 0) {
               presetFilter = priorityFilter;
@@ -341,12 +518,12 @@ export function mergeIntoDraft(
   }
 
   const capturedEdges: CapturedEdge[] = [];
-  for (let e = 0; e < source.edgeCount; e += 1) {
+  const captureEdgeAt = (e: number): void => {
     const srcFrom = source.edgeFromSlot[e] ?? -1;
     const srcTo = source.edgeToSlot[e] ?? -1;
-    const fromIdx = srcFrom >= 0 ? (srcToIdx[srcFrom] ?? -1) : -1;
-    const toIdx = srcTo >= 0 ? (srcToIdx[srcTo] ?? -1) : -1;
-    if (fromIdx < 0 || toIdx < 0) continue;
+    const fromIdx = srcFrom >= 0 ? getMappedIdx(srcFrom) : -1;
+    const toIdx = srcTo >= 0 ? getMappedIdx(srcTo) : -1;
+    if (fromIdx < 0 || toIdx < 0) return;
 
     const kind = (source.edgeKind[e] ?? 0) as EdgeKind;
     const fromIndex = source.edgeFromIndex[e] ?? 0;
@@ -367,6 +544,28 @@ export function mergeIntoDraft(
       offset,
       preferredBeltEndpoint,
     });
+  };
+  if (useSparsePath) {
+    const seenEdges = new Set<number>();
+    const candidateEdges: number[] = [];
+    for (let i = 0; i < selectedSlots.length; i += 1) {
+      const incident = collectEdgeIdsForSlot(source, selectedSlots[i]!);
+      for (let k = 0; k < incident.length; k += 1) {
+        const eid = incident[k]!;
+        if (!seenEdges.has(eid)) {
+          seenEdges.add(eid);
+          candidateEdges.push(eid);
+        }
+      }
+    }
+    candidateEdges.sort((a, b) => a - b);
+    for (let i = 0; i < candidateEdges.length; i += 1) {
+      captureEdgeAt(candidateEdges[i]!);
+    }
+  } else {
+    for (let e = 0; e < source.edgeCount; e += 1) {
+      captureEdgeAt(e);
+    }
   }
 
   // Commit additions to target store with full LIFO rollback/undo logs
@@ -385,12 +584,53 @@ export function mergeIntoDraft(
   // Validate all transformed coordinates/angles up front before mutating `target`.
   const preparedSnapshots = new Array<BuildingSnapshot>(snapshots.length);
   for (let i = 0; i < snapshots.length; i += 1) {
-    preparedSnapshots[i] = transformSnapshot(
-      snapshots[i]!,
-      target.nextId + i,
-      target.nextGen + i,
-      transform,
-    );
+    const gen = allocateNextGen(target);
+    preparedSnapshots[i] = transformSnapshot(snapshots[i]!, target.nextId + i, gen, transform);
+  }
+
+  // Re-snap slot-attached sorter endpoints onto the exact spherical slot pose of their host
+  // facility whenever cross-latitude longitude pitch changed or rotation occurred.
+  if (!transform.isIdentity) {
+    for (let i = 0; i < capturedEdges.length; i += 1) {
+      const edge = capturedEdges[i]!;
+      if (edge.kind === EDGE_KIND.SlotToSorter) {
+        const facSnap = preparedSnapshots[edge.fromIdx]!;
+        const sorterSnap = preparedSnapshots[edge.toIdx]!;
+        const spec = BUILDING_SPECS[facSnap.itemId as BuildingItemId];
+        const slotPose = spec?.slotPoses[edge.fromIndex];
+        if (slotPose !== undefined) {
+          const snapped = computeSphericalSlotGrid(
+            { x: facSnap.posX, y: facSnap.posY, z: facSnap.posZ },
+            facSnap.yaw,
+            slotPose.position,
+          );
+          preparedSnapshots[edge.toIdx] = {
+            ...sorterSnap,
+            posX: wrapLongitude(snapped.x),
+            posY: snapped.y,
+            posZ: snapped.z,
+          };
+        }
+      } else if (edge.kind === EDGE_KIND.SorterToSlot) {
+        const sorterSnap = preparedSnapshots[edge.fromIdx]!;
+        const facSnap = preparedSnapshots[edge.toIdx]!;
+        const spec = BUILDING_SPECS[facSnap.itemId as BuildingItemId];
+        const slotPose = spec?.slotPoses[edge.toIndex];
+        if (slotPose !== undefined) {
+          const snapped = computeSphericalSlotGrid(
+            { x: facSnap.posX, y: facSnap.posY, z: facSnap.posZ },
+            facSnap.yaw,
+            slotPose.position,
+          );
+          preparedSnapshots[edge.fromIdx] = {
+            ...sorterSnap,
+            endPosX: wrapLongitude(snapped.x),
+            endPosY: snapped.y,
+            endPosZ: snapped.z,
+          };
+        }
+      }
+    }
   }
 
   const createdSlots = new Int32Array(snapshots.length);
@@ -402,9 +642,7 @@ export function mergeIntoDraft(
     const prepared = preparedSnapshots[i]!;
     const prevNextId = target.nextId;
     const newId = prepared.buildingId;
-    const nextGen = prepared.gen;
     target.nextId = newId + 1;
-    target.nextGen = nextGen + 1;
 
     const dstSlot = restoreBuildingSnapshotAtSlot(target, prepared, target.count);
     createdSlots[i] = dstSlot;
@@ -469,6 +707,8 @@ export function mergeIntoDraft(
     });
   }
 
+  // Restore saved Splitter priorities and Station port bindings after connecting edges with
+  // `skipSideEffects = true` so attach side effects do not overwrite source state.
   for (let i = 0; i < splitterPriorities.length; i += 1) {
     const s = splitterPriorities[i]!;
     const targetId = createdIds[s.dstIdx]!;

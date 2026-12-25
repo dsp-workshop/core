@@ -37,6 +37,8 @@ const T5 = CRC32_TABLES[5] as Uint32Array;
 const T6 = CRC32_TABLES[6] as Uint32Array;
 const T7 = CRC32_TABLES[7] as Uint32Array;
 
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
+
 /**
  * Computes the IEEE 802.3 CRC32 checksum over `bytes[start..end)`.
  *
@@ -48,26 +50,52 @@ const T7 = CRC32_TABLES[7] as Uint32Array;
 export function crc32(bytes: Uint8Array, start = 0, end = bytes.length): number {
   let crc = 0xffffffff;
   let i = start;
-  const limit = end - 7;
-  while (i < limit) {
-    crc ^=
-      (bytes[i] ?? 0) |
-      ((bytes[i + 1] ?? 0) << 8) |
-      ((bytes[i + 2] ?? 0) << 16) |
-      ((bytes[i + 3] ?? 0) << 24);
-    crc =
-      (T7[crc & 0xff] ?? 0) ^
-      (T6[(crc >>> 8) & 0xff] ?? 0) ^
-      (T5[(crc >>> 16) & 0xff] ?? 0) ^
-      (T4[crc >>> 24] ?? 0) ^
-      (T3[bytes[i + 4] ?? 0] ?? 0) ^
-      (T2[bytes[i + 5] ?? 0] ?? 0) ^
-      (T1[bytes[i + 6] ?? 0] ?? 0) ^
-      (T0[bytes[i + 7] ?? 0] ?? 0);
-    i += 8;
+
+  if (IS_LITTLE_ENDIAN) {
+    // Advance byte-by-byte until 4-byte aligned for Uint32Array Slice-by-8 reads.
+    while (i < end && ((bytes.byteOffset + i) & 3) !== 0) {
+      crc = (crc >>> 8) ^ T0[(crc ^ bytes[i]!) & 0xff]!;
+      i += 1;
+    }
+    const wordPairs = (end - i) >>> 3;
+    if (wordPairs > 0) {
+      const wordCount = wordPairs * 2;
+      const u32 = new Uint32Array(bytes.buffer, bytes.byteOffset + i, wordCount);
+      for (let j = 0; j < wordCount; j += 2) {
+        const w0 = u32[j]!;
+        const w1 = u32[j + 1]!;
+        crc ^= w0;
+        crc =
+          T7[crc & 0xff]! ^
+          T6[(crc >>> 8) & 0xff]! ^
+          T5[(crc >>> 16) & 0xff]! ^
+          T4[crc >>> 24]! ^
+          T3[w1 & 0xff]! ^
+          T2[(w1 >>> 8) & 0xff]! ^
+          T1[(w1 >>> 16) & 0xff]! ^
+          T0[w1 >>> 24]!;
+      }
+      i += wordPairs * 8;
+    }
+  } else {
+    const limit = end - 7;
+    while (i < limit) {
+      crc ^= bytes[i]! | (bytes[i + 1]! << 8) | (bytes[i + 2]! << 16) | (bytes[i + 3]! << 24);
+      crc =
+        T7[crc & 0xff]! ^
+        T6[(crc >>> 8) & 0xff]! ^
+        T5[(crc >>> 16) & 0xff]! ^
+        T4[crc >>> 24]! ^
+        T3[bytes[i + 4]!]! ^
+        T2[bytes[i + 5]!]! ^
+        T1[bytes[i + 6]!]! ^
+        T0[bytes[i + 7]!]!;
+      i += 8;
+    }
   }
+
   while (i < end) {
-    crc = (crc >>> 8) ^ (T0[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0);
+    crc = (crc >>> 8) ^ T0[(crc ^ bytes[i]!) & 0xff]!;
     i += 1;
   }
   return (crc ^ 0xffffffff) >>> 0;

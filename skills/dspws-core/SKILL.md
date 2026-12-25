@@ -5,19 +5,19 @@ description: Use when building, editing, analyzing, diagnosing, snapshotting, or
 
 # `@dspws/core` Agent Guide
 
-`@dspws/core` is a pure ES2024 TypeScript factory micro-kernel supporting all 48 planetary `BuildingKind` types (60 buildable items), atomic transactions, zero-copy ROI views, 26 native placement diagnostics, `O(Δ)` undo/redo history, `"DSPW"` binary snapshots, and lossless DSP blueprint projection.
+`@dspws/core` is a pure ES2024 TypeScript factory micro-kernel supporting all 48 planetary `BuildingKind` types (60 buildable items), atomic transactions, zero-copy ROI views, 30 native placement diagnostics, `O(Δ)` undo/redo history, `"DSPW"` binary snapshots, and lossless single-area and multi-area DSP blueprint projection.
 
 ## Core Mental Model
 
-- **Coordinate & angle conventions**: `Vector3` uses `(x = east grid cells, y = north grid cells, z = vertical height layers)` (`1` equatorial cell = `GRID_METRES ≈ 1.2579 m`, `1` layer = `LAYER_METRES = 4/3 m`—do not confuse with `@dspws/catalog`'s Unity `Y-up` metre frame `(x = east m, y = height m, z = north m)`). `yaw` is in degrees clockwise from `+Y` North (`0°` = `+Y`, `90°` = `+X`); `Pose.rotation` is a unit quaternion in local `(east, north, up)` coordinates.
+- **Unified planetary coordinates**: `Vector3` stores `(x, y, z)` on DSP's `segment = 200` planet sphere (`R = 200.2 m`, `0.36°/row`). `x` is east-west equatorial angle grids (periodic modulo `1000`, where `1` equatorial cell = `GRID_METRES ≈ 1.2579 m` from `@dspws/catalog`), `y` is absolute north-south latitude rows in `[-245, +245]` (`0` at the equator), and `z` is vertical elevation in height layers (`1` layer = `LAYER_METRES = 4/3 m` from `@dspws/catalog`). Do not confuse this with `@dspws/catalog`'s Unity `Y-up` metre frame `(x = east m, y = height m, z = north m)`. `yaw` is in degrees clockwise from `+Y` North (`0°` = `+Y`, `90°` = `+X`); `Pose.rotation` is a unit quaternion in local `(east, north, up)` coordinates.
 - **Read vs. Write separation**:
   - Read via `factory.buildings` (`FactoryBuildingCollection`, exposing `size`, `get(id)`, `has(id)`, iteration, and `columns`) or `view.buildings` (`BuildingCollection`, omitting `columns`).
-  - Mutate **only** inside `editFactory(factory, (draft) => { ... })`, using `draft.buildings.{add,remove,connect,disconnect,disconnectAll,reverse,stack,unstack,get,has,size}` and `draft.merge(source, options)`. Self-merge (`draft.merge(factory)` or `draft.merge(filterFactory(factory, ...))`) is supported (source is snapshotted upfront).
-  - Ports on `HasPorts` buildings are bidirectional; `draft.buildings.reverse(belt)` flips connected endpoint ports unless blocked by a junction conflict. `TrafficMonitor` draft setters silently clamp `offset` (`[-5, 5]`), `targetRate` (up to `7200`/min), and tiny positive `soundLength` (`<= 0.0001 s` → `0`).
-  - `BuildingDraftCollection extends BuildingCollection`, so read-only helpers typed against `BuildingCollection` work with `factory.buildings`, `view.buildings`, and `draft.buildings`.
-- **All building-domain resolvers live on handles**:
+  - Mutate only inside `editFactory(factory, (draft) => { ... })`, using `draft.buildings.{add,remove,connect,disconnect,disconnectAll,reverse,stack,unstack,get,has,size}` and `draft.merge(source, options)`. Self-merge (`draft.merge(factory)` or `draft.merge(filterFactory(factory, ...))`) is supported because the source is snapshotted upfront.
+  - Ports on `HasPorts` buildings are physically bidirectional in `@dspws/core`; `draft.buildings.reverse(belt)` flips connected endpoint ports unless blocked by a junction conflict. `TrafficMonitor` draft setters clamp `offset` to `[-5, 5]`, `targetRate` to `7200`/min, and tiny positive `soundLength` values (`<= 0.0001 s` → `0`).
+  - `BuildingDraftCollection extends BuildingCollection`, so read-only helpers typed against `BuildingCollection` accept `factory.buildings`, `view.buildings`, and `draft.buildings`.
+- **Handle-bound resolvers**:
   - `belt.resolvePath()`, `belt.resolveMainInputBelt()`, `belt.resolveAttachedTrafficMonitors()`, `belt.resolveAttachedSprayCoaters()`, `belt.resolveAttachedTurrets()`
-  - `powerNode.resolveConnectedPowerNodes()`, `powerSupplier.resolvePoweredBuildings()`, `powerConsumer.resolvePowerSuppliers()` (all evaluated using 2D horizontal planar XY distance, ignoring Z elevation)
+  - `powerNode.resolveConnectedPowerNodes()`, `powerSupplier.resolvePoweredBuildings()`, `powerConsumer.resolvePowerSuppliers()` (evaluated using spherical `z = 0` surface chord distance)
   - `miner.resolveMiningArea()`, `pump.resolveWaterIntakes()`, etc.
 
 ## Canonical Recipes
@@ -27,7 +27,6 @@ import {
   blueprintToFactory,
   createFactory,
   createHistory,
-  DiagnosticLatitudeMode,
   diagnoseFactory,
   diagnoseMerge,
   editFactory,
@@ -49,35 +48,37 @@ editFactory(factory, (draft) => {
   smelter.recipeId = RecipeId.IronIngot;
 
   // Merge returns FactoryMergeResult: { buildings: ReadonlyMap<number, AnyBuildingDraft> }
-  // const { buildings: idMap } = draft.merge(otherView, { anchor: { x: 10, y: 0, z: 0 }, yaw: 90 });
+  // const { buildings: idMap } = draft.merge(otherView, { origin: { x: 0, y: 0, z: 0 }, anchor: { x: 10, y: 105, z: 0 }, yaw: 90 });
 });
 
-// Zero-copy SoA scan (preferred for renderers & bulk loops)
+// Zero-copy SoA scan for renderers and bulk loops
 const cols = factory.buildings.columns;
 for (let slot = 0; slot < cols.count; slot += 1) {
   void cols.buildingId[slot], cols.posX[slot], cols.posY[slot], cols.posZ[slot];
 }
 
-// Diagnostics (outside editFactory! Supports continuous 0..90 maxLatitude centered at y = 0 & Dynamic/Narrowest mode)
-const issues = diagnoseFactory(factory, {
-  maxLatitude: 45,
-  latitudeMode: DiagnosticLatitudeMode.Dynamic,
+// Diagnose at actual planetary coordinates (outside editFactory)
+const issues = diagnoseFactory(factory);
+const mergeIssues = diagnoseMerge(factory, factory, {
+  origin: { x: 0, y: 0, z: 0 },
+  anchor: { x: 10, y: 0, z: 0 },
+  yaw: 0,
 });
-void history, issues, diagnoseMerge, filterFactory, blueprintToFactory, factoryToBlueprint;
+void history, issues, mergeIssues, filterFactory, blueprintToFactory, factoryToBlueprint;
 ```
 
 ## Critical Invariants & Pitfalls
 
-1. **Never pass `draft` or call guarded APIs while `editFactory` is active**: Passing `draft` where a `Factory` / `FactoryView` is expected throws `FactoryError("INVALID_ARGUMENT")`. Calling `editFactory`, `history.undo()`, `history.redo()`, `diagnoseFactory`, `diagnoseMerge`, `encodeFactory`, `cloneFactory`, or `factoryToBlueprint` on the active factory (or a view of it) while `editFactory` is open throws `FactoryError("EDIT_ACTIVE")`.
-2. **Disconnect & unstack before removing**: `draft.buildings.remove(id)` throws `INVALID_STATE` if connections or stacks remain. Call `draft.buildings.disconnectAll(b)` and `draft.buildings.unstack(b)` (and unstack `b.stackTop` if any) first.
-3. **Never wrap building handles with `Object.create()` or object spread**: Handle methods validate private brand/WeakMap identity; passing a copied or prototype-wrapped handle throws `INVALID_ARGUMENT`.
-4. **Use `factory.buildings.columns` for hot loops (single-pass lifetime)**: Avoid iterating `factory.buildings` when scanning 10k+ buildings, and never cache `.subarray()` column slices or `cols.slotOf(id)` indices across `editFactory`, `undo`, or `redo` calls (buffer growth reallocates `ArrayBuffer`s and swap-remove compacts trailing slots). Check `cols.geometryRevision` / `cols.topologyRevision` / `cols.revision` to skip rebuilds, noting that in-place tier changes (`itemId`) bump `revision` without bumping `geometryRevision`.
-5. **Diagnostics & `diagnoseMerge` invariants**:
-   - `DiagnoseOptions` validates strictly: non-finite `maxLatitude` throws `INVALID_ARGUMENT`, values outside `[0, 90]` throw `OUT_OF_RANGE`, and unknown `latitudeMode` throws `INVALID_ARGUMENT` even when `maxLatitude` is `0`/omitted.
-   - `OUT_OF_LATITUDE_BOUNDS` and `OUT_OF_LONGITUDE_BOUNDS` each emit a single aggregated diagnostic listing all offending building refs.
-   - `diagnoseMerge` checks post-transform latitude/longitude bounds, evaluates rotated `Dynamic` mode source checks accurately, and reports `SLOT_OCCUPIED` on free sorter slots overlapping incoming facility slots. Exclude reused seam belts via `filterFactory(source, (id) => !seamSet.has(id))` before `diagnoseMerge` / `draft.merge` to avoid false `BELT_OVERLAP` / `COLLIDE` diagnostics.
-6. **`FactoryHistory` single-stack rule & cleanup**: Always `history.dispose()` when discarding a `FactoryHistory`. Concurrent `FactoryHistory` instances on the same `Factory` with interleaved `undo()`/`redo()` are unsupported; on out-of-band mutation, `canUndo`/`canRedo` still reflect cursor position so `undo()`/`redo()` fail loudly with `FactoryError("INVALID_STATE")`.
-7. **`factoryToBlueprint` coordinate rebasing & span limit**: `factoryToBlueprint` always shifts non-empty factories by `floor(minX)` / `floor(minY)` so minimum coordinates land in `[0, 1)` (including all-positive layouts), and throws `FactoryError("INVALID_BLUEPRINT")` if X or Y span exceeds `32767` (`INT16_MAX`).
+1. **Never pass `draft` or call guarded APIs while `editFactory` is active**: Passing `draft` where a `Factory` or `FactoryView` is expected throws `FactoryError("INVALID_ARGUMENT")`. Calling `editFactory`, `history.undo()`, `history.redo()`, `diagnoseFactory`, `diagnoseMerge`, `encodeFactory`, `cloneFactory`, or `factoryToBlueprint` on the active factory (or a view of it) while `editFactory` is open throws `FactoryError("EDIT_ACTIVE")`.
+2. **Disconnect and unstack before removing**: `draft.buildings.remove(id)` throws `INVALID_STATE` if connections or stacks remain. Call `draft.buildings.disconnectAll(b)` and `draft.buildings.unstack(b)` (and unstack `b.stackTop` if any) first.
+3. **Never wrap building handles with `Object.create()` or object spread**: Handle methods validate private identity; passing a copied or prototype-wrapped handle throws `INVALID_ARGUMENT`.
+4. **Use `factory.buildings.columns` for hot loops (single-pass lifetime)**: Avoid iterating `factory.buildings` when scanning 10k+ buildings, and never cache `.subarray()` slices or `cols.slotOf(id)` indices across `editFactory`, `undo`, or `redo` calls. Do not transfer `column.buffer` directly because backing buffers contain slack capacity; pass `(column.buffer, column.byteOffset, column.byteLength)` or copy with `column.slice()`. Check `cols.geometryRevision`, `cols.topologyRevision`, and `cols.revision` to skip rebuilds, noting that in-place tier changes (`itemId`) bump `revision` without bumping `geometryRevision`.
+5. **Diagnostics & `diagnoseMerge` rules**:
+   - `diagnoseFactory(factory)` takes a single `FactoryView` argument and checks all buildings at their actual `(x mod 1000, y ∈ [-245, +245], z)` coordinates.
+   - `diagnoseMerge(target, source, options)` handles cross-latitude placement: single-band sources rescale local longitude pitch onto the destination band (with `0°/90°/180°/270°` rotation and slot-sorter re-snapping); multi-band sources enforce the 4 tropic rules (`BLUEPRINT_AREA_CROSS_TROPIC`, `BLUEPRINT_AREA_NOT_ENOUGH_SPACE`, `BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR`, `BLUEPRINT_WRONG_TROPIC_RATIO`).
+   - `OUT_OF_LONGITUDE_BOUNDS`, `SLOT_OCCUPIED`, and the 4 `BLUEPRINT_*` codes are emitted only by `diagnoseMerge`. Exclude reused seam belts with `filterFactory(source, (id) => !seamSet.has(id))` before `diagnoseMerge` and `draft.merge` to avoid false `BELT_OVERLAP` or `COLLIDE` reports.
+6. **`FactoryHistory` single-stack rule & cleanup**: Always call `history.dispose()` when discarding a `FactoryHistory`. Committing a new edit after `undo()` truncates the redo tail. Calling `clear()` drops retained steps and resyncs an out-of-sync tracker. Concurrent `FactoryHistory` instances on the same `Factory` with interleaved `undo()`/`redo()` are unsupported.
+7. **Blueprint projection rules**: Single-area imports preserve raw `(localOffsetX, localOffsetY)` at `stepX = 1` when `y` lies in `[-80, +80]`, centering `y` onto `[-80, +80]` only on overflow. Multi-area blueprints reconstruct exact absolute planetary latitude rows from their `areaSegments` tropic sequence and split along native tropic boundaries on export.
 
 ## Reference Docs
 
@@ -86,7 +87,7 @@ void history, issues, diagnoseMerge, filterFactory, blueprintToFactory, factoryT
 - Views & cloning: `docs/views.md`
 - SoA columns: `docs/columns.md`
 - Buildings & resolvers: `docs/buildings.md`
-- Diagnostics & latitude: `docs/diagnostics.md`
+- Diagnostics & tropics: `docs/diagnostics.md`
 - Undo/redo history: `docs/history.md`
 - Binary snapshots: `docs/snapshots.md`
 - Blueprint projection: `docs/blueprint.md`

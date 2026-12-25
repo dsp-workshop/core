@@ -3,13 +3,13 @@ import type { BuildingCollection, BuildingDraftCollection } from "./buildings/co
 import type { BuildingColumns } from "./buildings/columns.js";
 import type { Vector3 } from "./geometry.js";
 
-/** Rigid-body placement options for merging or diagnosing a `source` factory view onto a `target`. */
+/** Planetary placement options for merging or diagnosing a `source` factory view onto a `target`. */
 export interface FactoryMergeOptions {
-  /** Pivot origin in `source` coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
+  /** Pivot origin in `source` planetary coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
   readonly origin?: Vector3;
-  /** Destination anchor in `target` coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
+  /** Destination anchor in `target` planetary coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
   readonly anchor?: Vector3;
-  /** Clockwise horizontal yaw around the vertical axis in degrees (defaults to `0`). */
+  /** Clockwise horizontal yaw around the local surface normal in degrees (defaults to `0`). */
   readonly yaw?: number;
 }
 
@@ -33,7 +33,8 @@ export interface FactoryDraft {
 
   /**
    * Merges all included entities (buildings, per-building settings, internal connections, and
-   * internal stacks) from `source` into this draft, applying optional rigid placement.
+   * internal stacks) from `source` into this draft, applying optional planetary placement
+   * (cross-latitude pitch rescaling, `[0, 1000)` longitude wraparound, and slot-sorter re-snapping).
    *
    * Pass a filtered ROI view from {@link filterFactory} to exclude specific buildings (such as
    * reused seam belts) and their touching links without copying `source` first. Any cross-factory
@@ -41,7 +42,7 @@ export interface FactoryDraft {
    * session using the returned draft handles.
    *
    * @param source - Source factory or ROI view to copy from (including this factory itself for self-merge; source is snapshotted upfront and never mutated).
-   * @param options - Optional rigid-body placement into this factory.
+   * @param options - Optional planetary placement into this factory.
    * @returns {@link FactoryMergeResult} containing the ordered map from source building IDs to newly created draft handles.
    */
   merge(source: FactoryView, options?: FactoryMergeOptions): FactoryMergeResult;

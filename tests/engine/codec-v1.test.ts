@@ -336,5 +336,31 @@ describe("DSPW v1 binary codec", () => {
     const badCellFilter = depBytes.slice();
     new DataView(badCellFilter.buffer).setUint16(depStart + 6, 9999, true);
     expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(badCellFilter)));
+
+    // Position overflow after scaling by GRID_METRES / LAYER_METRES
+    const bStore = createFactoryStore();
+    runEdit(bStore, (d) => {
+      d.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 0, y: 0, z: 0 } });
+    });
+    const bBytes = encodeFactoryStoreV1(bStore);
+    const overflowX = bBytes.slice();
+    new DataView(overflowX.buffer).setFloat32(60 + 7, 2.8e38, true);
+    new DataView(overflowX.buffer).setFloat32(60 + 19, 2.8e38, true);
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(overflowX)));
+
+    const overflowZ = bBytes.slice();
+    new DataView(overflowZ.buffer).setFloat32(60 + 15, 2.6e38, true);
+    new DataView(overflowZ.buffer).setFloat32(60 + 27, 2.6e38, true);
+    expectInvalidBytes(() => decodeFactoryStoreV1(withRecomputedCrc(overflowZ)));
+
+    // Extreme finite quaternion (lenSq ≈ 2.25e38) stays accepted & normalized for v1 compatibility
+    const extremeQuat = sBytes.slice();
+    new DataView(extremeQuat.buffer).setFloat32(sStart + 4, 1.5e19, true);
+    new DataView(extremeQuat.buffer).setFloat32(sStart + 8, 0, true);
+    new DataView(extremeQuat.buffer).setFloat32(sStart + 12, 0, true);
+    new DataView(extremeQuat.buffer).setFloat32(sStart + 16, 0, true);
+    const decodedExtreme = decodeFactoryStoreV1(withRecomputedCrc(extremeQuat));
+    expect(decodedExtreme.sorterPool.inRotX[0]).toBeCloseTo(1, 5);
+    expect(decodedExtreme.sorterPool.inRotW[0]).toBeCloseTo(0, 5);
   });
 });

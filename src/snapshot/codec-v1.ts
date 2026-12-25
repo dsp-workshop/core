@@ -4,13 +4,18 @@
  * Wire framing (all multi-byte fields little-endian):
  * 1. Fixed 60-byte header: magic `"DSPW"`, format version (`1`), header flags (`FLAG_HAS_HOLO_BEACONS`),
  *    dense building `count`, `nextId`, and exact entry counts for edges and each sparse pool.
- * 2. Dense SoA columns block (`59 bytes * count`): Written/read as raw contiguous typed-array
- *    slices on little-endian hosts (`writeTypedColumn` / `readTypedColumn`, falling back to
- *    per-element `DataView` loops on big-endian hosts) for maximum bulk throughput.
+ * 2. Dense SoA columns block (`59 bytes * count`, 17 columns):
+ *    `buildingId` (i32, 4), `itemId` (u16, 2), `variant` (u8, 1), `posX/Y/Z` (f32, 12),
+ *    `endPosX/Y/Z` (f32, 12), `yaw` (f32, 4), `tilt` (f32, 4), `expYaw` (f32, 4 — v1 wire-compat,
+ *    equals `yaw` for belts and `NaN` otherwise), `flags` (u32, 4), `recipeId` (u16, 2),
+ *    `filterId` (u16, 2), `stackBottomSlot` (i32, 4), `stackTopSlot` (i32, 4).
+ *    Written/read as raw contiguous typed-array slices on little-endian hosts (`writeTypedColumn` /
+ *    `readTypedColumn`, falling back to per-element `DataView` loops on big-endian hosts).
  * 3. Fixed- and variable-length sparse blocks in canonical order: explicit edges, belt signals,
- *    sorters, splitters, labs, traffic monitors, spray coaters, depots (with optional 4-byte
- *    `combatDroneMask` for `BattlefieldAnalysisBase`), storage tanks, logistics stations, and
- *    the optional UTF-8 `HoloBeacon` block gated by `FLAG_HAS_HOLO_BEACONS`.
+ *    sorters, splitters, labs, traffic monitors (carrying v1 wire-compat `targetBeltSlot = -1`),
+ *    spray coaters (carrying v1 wire-compat cargo/proliferator belt slots `= -1`), depots (with
+ *    optional 4-byte `combatDroneMask` for `BattlefieldAnalysisBase`), storage tanks, logistics
+ *    stations, and the optional UTF-8 `HoloBeacon` block gated by `FLAG_HAS_HOLO_BEACONS`.
  * 4. Trailing 4-byte IEEE 802.3 CRC32 checksum over bytes `[0 .. length - 4)`.
  *
  * Security & strict validation on decode:
@@ -19,13 +24,13 @@
  *   catalog IDs, stack pair compatibility, and zero trailing garbage, throwing `INVALID_BYTES`
  *   on any malformed input.
  */
-import { BUILDING_SPECS, type BuildingItemId, RECIPES, type RecipeId } from "../catalog.js";
+import { RECIPES, type RecipeId } from "../catalog.js";
 import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import {
   allocDecodedSparseEntry,
   BUILDING_FLAGS,
-  connectEdgeDirect,
-  createFactoryStore,
+  connectDecodedEdge,
+  createFactoryStoreForDecode,
   type EdgeKind,
   ensureBeltPoolEntry,
   type FactoryStore,
@@ -38,11 +43,12 @@ import {
   isValidSignalIconId,
   isValidToneId,
   KIND_CODE,
-  KIND_TO_CODE,
+  KIND_CODE_BY_ITEM_ID,
   type KindCode,
   PORT_DIR,
   reserveBeltPoolCapacity,
-  reserveDecodedStoreCapacities,
+  reserveRemainingDecodedPools,
+  SPEC_BY_ITEM_ID,
   STATION_PORT_STRIDE,
   STATION_STORAGE_STRIDE,
   slotOf,
@@ -83,6 +89,11 @@ const MAX_PERIOD_TICKS = 3600;
 const MAX_FALLOFF_TENTHS = 4000;
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
+// Why: values inside these bounds are guaranteed finite after float32 scaling by GRID_METRES
+// (~1.26) and LAYER_METRES (~1.3333), skipping `isFinitePosition` on the common path. Values
+// outside fall back to the exact `isFinitePosition` / `isFiniteF32` checks matching `toMetres`.
+const FAST_FINITE_POS_F32 = 2.5e38;
+const FAST_FINITE_ANGLE_F32 = 1e38;
 
 type DenseTypedArray = Int32Array | Uint32Array | Uint16Array | Uint8Array | Float32Array;
 
@@ -119,6 +130,14 @@ function validateQuatToPool(
   outW: Float32Array,
   idx: number,
 ): boolean {
+  const fastLenSq = x * x + y * y + z * z + w * w;
+  if (fastLenSq === 1) {
+    outX[idx] = x;
+    outY[idx] = y;
+    outZ[idx] = z;
+    outW[idx] = w;
+    return true;
+  }
   const fx = Math.fround(x);
   const fy = Math.fround(y);
   const fz = Math.fround(z);
@@ -126,14 +145,7 @@ function validateQuatToPool(
   const lenSq = Math.fround(
     Math.fround(fx * fx) + Math.fround(fy * fy) + Math.fround(fz * fz) + Math.fround(fw * fw),
   );
-  if (
-    !Number.isFinite(fx) ||
-    !Number.isFinite(fy) ||
-    !Number.isFinite(fz) ||
-    !Number.isFinite(fw) ||
-    !Number.isFinite(lenSq) ||
-    lenSq <= 1e-12
-  ) {
+  if (!Number.isFinite(lenSq) || lenSq <= 1e-12) {
     return false;
   }
   if (Math.abs(lenSq - 1) <= 1e-6) {
@@ -300,11 +312,6 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
 
   // Dense SoA columns block
   if (count > 0) {
-    const expYawWire = new Float32Array(count);
-    for (let i = 0; i < count; i += 1) {
-      expYawWire[i] =
-        (store.kind[i] ?? 0) === KIND_CODE.ConveyorBelt ? (store.yaw[i] ?? 0) : Number.NaN;
-    }
     if (IS_LITTLE_ENDIAN) {
       pos = writeTypedColumn(out, pos, store.buildingId, count);
       pos = writeTypedColumn(out, pos, store.itemId, count);
@@ -317,7 +324,25 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
       pos = writeTypedColumn(out, pos, store.endPosZ, count);
       pos = writeTypedColumn(out, pos, store.yaw, count);
       pos = writeTypedColumn(out, pos, store.tilt, count);
-      pos = writeTypedColumn(out, pos, expYawWire, count);
+      // Stream expYaw directly into `out` without allocating a 2 MB temporary Float32Array(count).
+      const kindCol = store.kind;
+      const yawCol = store.yaw;
+      if ((out.byteOffset + pos) % 4 === 0) {
+        const dst = new Float32Array(out.buffer, out.byteOffset + pos, count);
+        for (let i = 0; i < count; i += 1) {
+          dst[i] = kindCol[i] === KIND_CODE.ConveyorBelt ? yawCol[i]! : Number.NaN;
+        }
+        pos += count * 4;
+      } else {
+        for (let i = 0; i < count; i += 1) {
+          view.setFloat32(
+            pos,
+            kindCol[i] === KIND_CODE.ConveyorBelt ? yawCol[i]! : Number.NaN,
+            true,
+          );
+          pos += 4;
+        }
+      }
       pos = writeTypedColumn(out, pos, store.flags, count);
       pos = writeTypedColumn(out, pos, store.recipeId, count);
       pos = writeTypedColumn(out, pos, store.filterId, count);
@@ -369,7 +394,11 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
         pos += 4;
       }
       for (let i = 0; i < count; i += 1) {
-        view.setFloat32(pos, expYawWire[i] ?? Number.NaN, true);
+        view.setFloat32(
+          pos,
+          (store.kind[i] ?? 0) === KIND_CODE.ConveyorBelt ? (store.yaw[i] ?? 0) : Number.NaN,
+          true,
+        );
         pos += 4;
       }
       for (let i = 0; i < count; i += 1) {
@@ -450,7 +479,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     pos += LAB_BYTES;
   }
 
-  // TrafficMonitors block
+  // TrafficMonitors block (`targetBeltSlot` at offset +4 stays `-1` for v1 wire compatibility).
   const mp = store.monitorPool;
   for (let i = 0; i < monitorCount; i += 1) {
     view.setUint32(pos, (mp.ownerSlot[i] ?? 0) >>> 0, true);
@@ -477,7 +506,7 @@ export function encodeFactoryStoreV1(store: FactoryStore): Uint8Array {
     pos += MONITOR_BYTES;
   }
 
-  // SprayCoaters block
+  // SprayCoaters block (cargo/proliferator belt slots at offsets +4/+8 stay `-1` for v1 wire compatibility).
   const scp = store.sprayCoaterPool;
   for (let i = 0; i < sprayCoaterCount; i += 1) {
     view.setUint32(pos, (scp.ownerSlot[i] ?? 0) >>> 0, true);
@@ -633,6 +662,7 @@ function validateStackPairKind(bottomKind: number, topKind: number): number {
   }
   if (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) return 8;
   if (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) return 64;
+  // LogisticsDistributor mounts on top of an 8-layer depot stack as a 9th physical entity.
   if (
     topKind === KIND_CODE.LogisticsDistributor &&
     (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.DepotMkII)
@@ -717,10 +747,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
 
   const denseEnd = HEADER_BYTES + count * DENSE_BYTES_PER_BUILDING;
 
-  const store = createFactoryStore(Math.max(64, count));
-  store.nextId = nextId;
-  store.count = count;
-  reserveDecodedStoreCapacities(store, {
+  const store = createFactoryStoreForDecode(count, nextId, {
     edges: connectionCount,
     sorters: sorterCount,
     splitters: splitterCount,
@@ -732,7 +759,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     stations: stationCount,
   });
 
-  const expYawWire = new Float32Array(count);
+  const expYawColumnOffset = HEADER_BYTES + count * 39;
   if (count > 0) {
     if (IS_LITTLE_ENDIAN) {
       let rPos = HEADER_BYTES;
@@ -747,7 +774,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       rPos = readTypedColumn(bytes, rPos, store.endPosZ, count);
       rPos = readTypedColumn(bytes, rPos, store.yaw, count);
       rPos = readTypedColumn(bytes, rPos, store.tilt, count);
-      rPos = readTypedColumn(bytes, rPos, expYawWire, count);
+      rPos += count * 4; // expYawWire validated inline without allocating a full column buffer
       rPos = readTypedColumn(bytes, rPos, store.flags, count);
       rPos = readTypedColumn(bytes, rPos, store.recipeId, count);
       rPos = readTypedColumn(bytes, rPos, store.filterId, count);
@@ -765,8 +792,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       const offEndZ = offEndY + count * 4;
       const offYaw = offEndZ + count * 4;
       const offTilt = offYaw + count * 4;
-      const offExpYaw = offTilt + count * 4;
-      const offFlags = offExpYaw + count * 4;
+      const offFlags = offTilt + count * 8;
       const offRecipe = offFlags + count * 4;
       const offFilter = offRecipe + count * 2;
       const offStackBottom = offFilter + count * 2;
@@ -783,7 +809,6 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         store.endPosZ[slot] = view.getFloat32(offEndZ + slot * 4, true);
         store.yaw[slot] = view.getFloat32(offYaw + slot * 4, true);
         store.tilt[slot] = view.getFloat32(offTilt + slot * 4, true);
-        expYawWire[slot] = view.getFloat32(offExpYaw + slot * 4, true);
         store.flags[slot] = view.getUint32(offFlags + slot * 4, true);
         store.recipeId[slot] = view.getUint16(offRecipe + slot * 2, true);
         store.filterId[slot] = view.getUint16(offFilter + slot * 2, true);
@@ -802,23 +827,202 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   let actualTanks = 0;
   let actualStations = 0;
   let actualHoloBeacons = 0;
+  let actualProduction = 0;
+  let actualPort4 = 0;
+  let actualFractionators = 0;
   let actualBelts = 0;
 
-  const specsMap = BUILDING_SPECS as Record<number, (typeof BUILDING_SPECS)[BuildingItemId]>;
+  const expYawView =
+    IS_LITTLE_ENDIAN && (bytes.byteOffset + expYawColumnOffset) % 4 === 0
+      ? new Float32Array(bytes.buffer, bytes.byteOffset + expYawColumnOffset, count)
+      : null;
+  let hasStacks = false;
+
+  const buildingIdCol = store.buildingId;
+  const itemIdCol = store.itemId;
+  const variantCol = store.variant;
+  const posXCol = store.posX;
+  const posYCol = store.posY;
+  const posZCol = store.posZ;
+  const endPosXCol = store.endPosX;
+  const endPosYCol = store.endPosY;
+  const endPosZCol = store.endPosZ;
+  const yawCol = store.yaw;
+  const tiltCol = store.tilt;
+  const flagsCol = store.flags;
+  const recipeIdCol = store.recipeId;
+  const filterIdCol = store.filterId;
+  const stackBottomCol = store.stackBottomSlot;
+  const stackTopCol = store.stackTopSlot;
+  const kindCol = store.kind;
+  const slotGenCol = store.slotGen;
+  const idToSlot = store.idToSlot;
+  const denseIdLen = idToSlot.length;
 
   for (let slot = 0; slot < count; slot += 1) {
-    const id = store.buildingId[slot] ?? 0;
-    if (id < 1 || id >= nextId || slotOf(store, id) >= 0) {
+    const id = buildingIdCol[slot]!;
+    if (id < 1 || id >= nextId) {
       throw invalidBytes(`Invalid or duplicate buildingId ${id} at slot ${slot}.`);
     }
+    if (id < denseIdLen) {
+      if (idToSlot[id] !== -1) {
+        throw invalidBytes(`Invalid or duplicate buildingId ${id} at slot ${slot}.`);
+      }
+      idToSlot[id] = slot;
+    } else {
+      if (slotOf(store, id) >= 0) {
+        throw invalidBytes(`Invalid or duplicate buildingId ${id} at slot ${slot}.`);
+      }
+      indexBuildingId(store, id, slot);
+    }
 
-    const itemId = store.itemId[slot] ?? 0;
-    const spec = specsMap[itemId];
-    if (spec === undefined) {
+    const itemId = itemIdCol[slot]!;
+    const kindCodeVal = itemId < 4096 ? KIND_CODE_BY_ITEM_ID[itemId]! : 255;
+    if (kindCodeVal === 255) {
       throw invalidBytes(`Unsupported building itemId ${itemId} at slot ${slot}.`);
     }
-    const kindCode = KIND_TO_CODE[spec.kind] as KindCode;
-    const variant = store.variant[slot] ?? 0;
+    const kindCode = kindCodeVal as KindCode;
+    const variant = variantCol[slot]!;
+    const posX = posXCol[slot]!;
+    const posY = posYCol[slot]!;
+    const posZ = posZCol[slot]!;
+    const endPosX = endPosXCol[slot]!;
+    const endPosY = endPosYCol[slot]!;
+    const endPosZ = endPosZCol[slot]!;
+    const yaw = yawCol[slot]!;
+    const tilt = tiltCol[slot]!;
+    const bFlags = flagsCol[slot]!;
+    const recipeId = recipeIdCol[slot]!;
+    const filterId = filterIdCol[slot]!;
+
+    // Fast paths for the two dominant kinds (~76% of typical DSP factories: belts + sorters).
+    if (kindCode === KIND_CODE.ConveyorBelt) {
+      if (variant !== 0) {
+        throw invalidBytes(`Non-zero variant ${variant} for non-splitter at slot ${slot}.`);
+      }
+      if (
+        !(
+          posX >= -FAST_FINITE_POS_F32 &&
+          posX <= FAST_FINITE_POS_F32 &&
+          posY >= -FAST_FINITE_POS_F32 &&
+          posY <= FAST_FINITE_POS_F32 &&
+          posZ >= -FAST_FINITE_POS_F32 &&
+          posZ <= FAST_FINITE_POS_F32
+        ) &&
+        !isFinitePosition(posX, posY, posZ)
+      ) {
+        throw invalidBytes(`Non-finite building position at slot ${slot}.`);
+      }
+      if (endPosX !== posX || endPosY !== posY || endPosZ !== posZ) {
+        throw invalidBytes(`Non-sorter endPos mismatch at slot ${slot}.`);
+      }
+      if (
+        !(
+          yaw >= -FAST_FINITE_ANGLE_F32 &&
+          yaw <= FAST_FINITE_ANGLE_F32 &&
+          tilt >= -FAST_FINITE_ANGLE_F32 &&
+          tilt <= FAST_FINITE_ANGLE_F32
+        ) &&
+        (!isFiniteF32(yaw) || !isFiniteF32(tilt))
+      ) {
+        throw invalidBytes(`Non-finite orientation angle at slot ${slot}.`);
+      }
+      // v1 wire compatibility: `expYaw` equals `yaw` for ConveyorBelts and `NaN` for all other kinds.
+      const beltExplicitYaw =
+        expYawView !== null
+          ? expYawView[slot]!
+          : view.getFloat32(expYawColumnOffset + slot * 4, true);
+      if (
+        !Number.isNaN(beltExplicitYaw) &&
+        (!isFiniteF32(beltExplicitYaw) || beltExplicitYaw !== yaw)
+      ) {
+        throw invalidBytes(`Invalid explicit belt yaw at slot ${slot}.`);
+      }
+      if (bFlags !== 0) {
+        throw invalidBytes(`Unexpected flags ${bFlags} at slot ${slot}.`);
+      }
+      if (recipeId !== 0) {
+        throw invalidBytes(`Invalid recipeId ${recipeId} for kind ConveyorBelt at slot ${slot}.`);
+      }
+      if (filterId !== 0) {
+        throw invalidBytes(`Unexpected filterId ${filterId} on kind ConveyorBelt at slot ${slot}.`);
+      }
+      if (stackBottomCol[slot] !== -1 || stackTopCol[slot] !== -1) {
+        hasStacks = true;
+      }
+      actualBelts += 1;
+      kindCol[slot] = kindCode;
+      slotGenCol[slot] = slot + 1;
+      continue;
+    }
+
+    if (kindCode === KIND_CODE.Sorter) {
+      if (variant !== 0) {
+        throw invalidBytes(`Non-zero variant ${variant} for non-splitter at slot ${slot}.`);
+      }
+      if (
+        !(
+          posX >= -FAST_FINITE_POS_F32 &&
+          posX <= FAST_FINITE_POS_F32 &&
+          posY >= -FAST_FINITE_POS_F32 &&
+          posY <= FAST_FINITE_POS_F32 &&
+          posZ >= -FAST_FINITE_POS_F32 &&
+          posZ <= FAST_FINITE_POS_F32
+        ) &&
+        !isFinitePosition(posX, posY, posZ)
+      ) {
+        throw invalidBytes(`Non-finite building position at slot ${slot}.`);
+      }
+      if (
+        !(
+          endPosX >= -FAST_FINITE_POS_F32 &&
+          endPosX <= FAST_FINITE_POS_F32 &&
+          endPosY >= -FAST_FINITE_POS_F32 &&
+          endPosY <= FAST_FINITE_POS_F32 &&
+          endPosZ >= -FAST_FINITE_POS_F32 &&
+          endPosZ <= FAST_FINITE_POS_F32
+        ) &&
+        !isFinitePosition(endPosX, endPosY, endPosZ)
+      ) {
+        throw invalidBytes(`Non-finite building position at slot ${slot}.`);
+      }
+      if (yaw !== 0 || tilt !== 0) {
+        throw invalidBytes(
+          yaw !== 0
+            ? `Sorter must have yaw 0 at slot ${slot}.`
+            : `Non-belt has belt-only orientation fields at slot ${slot}.`,
+        );
+      }
+      // v1 wire compatibility: `expYaw` equals `yaw` for ConveyorBelts and `NaN` for all other kinds.
+      const beltExplicitYaw =
+        expYawView !== null
+          ? expYawView[slot]!
+          : view.getFloat32(expYawColumnOffset + slot * 4, true);
+      if (!Number.isNaN(beltExplicitYaw)) {
+        throw invalidBytes(`Non-belt has belt-only orientation fields at slot ${slot}.`);
+      }
+      if (bFlags !== 0) {
+        throw invalidBytes(`Unexpected flags ${bFlags} at slot ${slot}.`);
+      }
+      if (recipeId !== 0) {
+        throw invalidBytes(`Invalid recipeId ${recipeId} for kind Sorter at slot ${slot}.`);
+      }
+      if (filterId !== 0 && !isValidItemId(filterId)) {
+        throw invalidBytes(`Unknown filterId ${filterId} at slot ${slot}.`);
+      }
+      if (actualSorters >= sorterCount) {
+        throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
+      }
+      if (stackBottomCol[slot] !== -1 || stackTopCol[slot] !== -1) {
+        hasStacks = true;
+      }
+      actualSorters += 1;
+      kindCol[slot] = kindCode;
+      slotGenCol[slot] = slot + 1;
+      continue;
+    }
+
+    const spec = SPEC_BY_ITEM_ID[itemId]!;
     if (kindCode === KIND_CODE.Splitter) {
       if (variant !== 0 && variant !== 1 && variant !== 2) {
         throw invalidBytes(`Invalid splitter variant ${variant} at slot ${slot}.`);
@@ -827,53 +1031,47 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       throw invalidBytes(`Non-zero variant ${variant} for non-splitter at slot ${slot}.`);
     }
 
-    const posX = store.posX[slot] ?? 0;
-    const posY = store.posY[slot] ?? 0;
-    const posZ = store.posZ[slot] ?? 0;
-    const endPosX = store.endPosX[slot] ?? 0;
-    const endPosY = store.endPosY[slot] ?? 0;
-    const endPosZ = store.endPosZ[slot] ?? 0;
-    if (!isFinitePosition(posX, posY, posZ) || !isFinitePosition(endPosX, endPosY, endPosZ)) {
+    if (
+      !(
+        posX >= -FAST_FINITE_POS_F32 &&
+        posX <= FAST_FINITE_POS_F32 &&
+        posY >= -FAST_FINITE_POS_F32 &&
+        posY <= FAST_FINITE_POS_F32 &&
+        posZ >= -FAST_FINITE_POS_F32 &&
+        posZ <= FAST_FINITE_POS_F32
+      ) &&
+      !isFinitePosition(posX, posY, posZ)
+    ) {
       throw invalidBytes(`Non-finite building position at slot ${slot}.`);
     }
-    if (
-      kindCode !== KIND_CODE.Sorter &&
-      (endPosX !== posX || endPosY !== posY || endPosZ !== posZ)
-    ) {
+    if (endPosX !== posX || endPosY !== posY || endPosZ !== posZ) {
       throw invalidBytes(`Non-sorter endPos mismatch at slot ${slot}.`);
     }
 
-    const yaw = store.yaw[slot] ?? 0;
-    const tilt = store.tilt[slot] ?? 0;
-    const beltExplicitYaw = expYawWire[slot] ?? Number.NaN;
-    if (!isFiniteF32(yaw) || !isFiniteF32(tilt)) {
+    const beltExplicitYaw =
+      expYawView !== null
+        ? expYawView[slot]!
+        : view.getFloat32(expYawColumnOffset + slot * 4, true);
+    if (
+      !(
+        yaw >= -FAST_FINITE_ANGLE_F32 &&
+        yaw <= FAST_FINITE_ANGLE_F32 &&
+        tilt >= -FAST_FINITE_ANGLE_F32 &&
+        tilt <= FAST_FINITE_ANGLE_F32
+      ) &&
+      (!isFiniteF32(yaw) || !isFiniteF32(tilt))
+    ) {
       throw invalidBytes(`Non-finite orientation angle at slot ${slot}.`);
     }
-    if (kindCode === KIND_CODE.ConveyorBelt) {
-      if (!Number.isNaN(beltExplicitYaw)) {
-        if (!isFiniteF32(beltExplicitYaw) || beltExplicitYaw !== yaw) {
-          throw invalidBytes(`Invalid explicit belt yaw at slot ${slot}.`);
-        }
-      }
-    } else {
-      if (tilt !== 0 || !Number.isNaN(beltExplicitYaw)) {
-        throw invalidBytes(`Non-belt has belt-only orientation fields at slot ${slot}.`);
-      }
-      if (kindCode === KIND_CODE.Sorter && yaw !== 0) {
-        throw invalidBytes(`Sorter must have yaw 0 at slot ${slot}.`);
-      }
+    if (tilt !== 0 || !Number.isNaN(beltExplicitYaw)) {
+      throw invalidBytes(`Non-belt has belt-only orientation fields at slot ${slot}.`);
     }
-
-    const bFlags = store.flags[slot] ?? 0;
-    const recipeId = store.recipeId[slot] ?? 0;
-    const filterId = store.filterId[slot] ?? 0;
 
     if (recipeId !== 0 && !isValidRecipeForKind(kindCode, recipeId)) {
       throw invalidBytes(`Invalid recipeId ${recipeId} for kind ${spec.kind} at slot ${slot}.`);
     }
     if (filterId !== 0) {
       if (
-        kindCode !== KIND_CODE.Sorter &&
         kindCode !== KIND_CODE.Splitter &&
         kindCode !== KIND_CODE.TrafficMonitor &&
         kindCode !== KIND_CODE.LogisticsDistributor
@@ -991,15 +1189,6 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     }
 
     switch (kindCode) {
-      case KIND_CODE.ConveyorBelt:
-        actualBelts += 1;
-        break;
-      case KIND_CODE.Sorter:
-        if (actualSorters >= sorterCount) {
-          throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
-        }
-        actualSorters += 1;
-        break;
       case KIND_CODE.Splitter:
         if (actualSplitters >= splitterCount) {
           throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
@@ -1049,14 +1238,38 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       case KIND_CODE.HoloBeacon:
         actualHoloBeacons += 1;
         break;
+      case KIND_CODE.RayReceiver:
+      case KIND_CODE.EnergyExchanger:
+      case KIND_CODE.MiningMachine:
+      case KIND_CODE.WaterPump:
+      case KIND_CODE.OilExtractor:
+      case KIND_CODE.AutomaticPiler:
+        actualPort4 += 1;
+        break;
+      case KIND_CODE.Fractionator:
+        actualFractionators += 1;
+        break;
+      case KIND_CODE.AssemblingMachine:
+      case KIND_CODE.Smelter:
+      case KIND_CODE.ChemicalPlant:
+      case KIND_CODE.OilRefinery:
+      case KIND_CODE.MiniatureParticleCollider:
+      case KIND_CODE.ThermalPowerPlant:
+      case KIND_CODE.ArtificialStar:
+      case KIND_CODE.MiniFusionPowerPlant:
+      case KIND_CODE.EMRailEjector:
+      case KIND_CODE.VerticalLaunchingSilo:
+        actualProduction += 1;
+        break;
     }
 
-    store.kind[slot] = kindCode;
-    store.slotGen[slot] = slot + 1;
-    indexBuildingId(store, id, slot);
-    allocDecodedSparseEntry(store, slot, kindCode);
+    if (stackBottomCol[slot] !== -1 || stackTopCol[slot] !== -1) {
+      hasStacks = true;
+    }
+    kindCol[slot] = kindCode;
+    slotGenCol[slot] = slot + 1;
   }
-  store.nextGen = count + 1;
+  store.nextGen = (count + 1) >>> 0 || 1;
 
   if (
     actualSorters !== sorterCount ||
@@ -1073,65 +1286,82 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     throw invalidBytes("Header sparse pool counts do not match dense building kinds.");
   }
 
+  reserveRemainingDecodedPools(store, {
+    production: actualProduction,
+    port4: actualPort4,
+    fractionators: actualFractionators,
+    holoBeacons: actualHoloBeacons,
+  });
+  for (let slot = 0; slot < count; slot += 1) {
+    const k = store.kind[slot] as KindCode;
+    if (k !== KIND_CODE.ConveyorBelt) {
+      allocDecodedSparseEntry(store, slot, k);
+    }
+  }
+
+  // Each edge touches at most 2 belts plus up to 1 belt per signal record, bounding initial `beltPool` capacity.
   if (connectionCount > 0 || beltSignalCount > 0) {
     reserveBeltPoolCapacity(store, Math.min(actualBelts, connectionCount * 2 + beltSignalCount));
   }
 
-  // Validate stack links
-  for (let slot = 0; slot < count; slot += 1) {
-    const bottom = store.stackBottomSlot[slot] ?? -1;
-    const top = store.stackTopSlot[slot] ?? -1;
-    if (bottom < -1 || bottom >= count || bottom === slot) {
-      throw invalidBytes(`Invalid stackBottomSlot ${bottom} at slot ${slot}.`);
-    }
-    if (top < -1 || top >= count || top === slot) {
-      throw invalidBytes(`Invalid stackTopSlot ${top} at slot ${slot}.`);
-    }
-  }
-
-  const stackVisited = new Uint8Array(count);
-  for (let slot = 0; slot < count; slot += 1) {
-    const bottom = store.stackBottomSlot[slot] ?? -1;
-    const top = store.stackTopSlot[slot] ?? -1;
-    if (bottom >= 0 && store.stackTopSlot[bottom] !== slot) {
-      throw invalidBytes(`Asymmetric stackBottomSlot link at slot ${slot}.`);
-    }
-    if (top >= 0 && store.stackBottomSlot[top] !== slot) {
-      throw invalidBytes(`Asymmetric stackTopSlot link at slot ${slot}.`);
-    }
-    if (bottom < 0) {
-      let cur = slot;
-      let height = 0;
-      const rootRecipe = store.recipeId[slot] ?? 0;
-      const rootFlags = store.flags[slot] ?? 0;
-      while (cur >= 0) {
-        if (stackVisited[cur] !== 0) {
-          throw invalidBytes("Cycle detected in building stack.");
-        }
-        stackVisited[cur] = 1;
-        height += 1;
-        const nextTop = store.stackTopSlot[cur] ?? -1;
-        if (nextTop >= 0) {
-          const maxH = validateStackPairKind(store.kind[cur] ?? 0, store.kind[nextTop] ?? 0);
-          if (maxH === 0) {
-            throw invalidBytes("Incompatible stacked building kinds.");
-          }
-          if (height >= maxH) {
-            throw invalidBytes(`Stack height exceeds maximum of ${maxH} layers.`);
-          }
-          if ((store.kind[cur] ?? 0) === KIND_CODE.Lab) {
-            if (store.recipeId[nextTop] !== rootRecipe || store.flags[nextTop] !== rootFlags) {
-              throw invalidBytes("Conflicting settings across stacked lab layers.");
-            }
-          }
-        }
-        cur = nextTop;
+  // Validate stack links (skip allocations & 3 passes when no slot participates in a stack)
+  if (hasStacks) {
+    for (let slot = 0; slot < count; slot += 1) {
+      const bottom = store.stackBottomSlot[slot] ?? -1;
+      const top = store.stackTopSlot[slot] ?? -1;
+      if (bottom < -1 || bottom >= count || bottom === slot) {
+        throw invalidBytes(`Invalid stackBottomSlot ${bottom} at slot ${slot}.`);
+      }
+      if (top < -1 || top >= count || top === slot) {
+        throw invalidBytes(`Invalid stackTopSlot ${top} at slot ${slot}.`);
       }
     }
-  }
-  for (let slot = 0; slot < count; slot += 1) {
-    if (stackVisited[slot] === 0) {
-      throw invalidBytes("Detached cycle detected in building stack.");
+
+    const stackVisited = new Uint8Array(count);
+    for (let slot = 0; slot < count; slot += 1) {
+      const bottom = store.stackBottomSlot[slot] ?? -1;
+      const top = store.stackTopSlot[slot] ?? -1;
+      if (bottom >= 0 && store.stackTopSlot[bottom] !== slot) {
+        throw invalidBytes(`Asymmetric stackBottomSlot link at slot ${slot}.`);
+      }
+      if (top >= 0 && store.stackBottomSlot[top] !== slot) {
+        throw invalidBytes(`Asymmetric stackTopSlot link at slot ${slot}.`);
+      }
+      if (bottom < 0) {
+        let cur = slot;
+        let height = 0;
+        const rootRecipe = store.recipeId[slot] ?? 0;
+        const rootFlags = store.flags[slot] ?? 0;
+        while (cur >= 0) {
+          if (stackVisited[cur] !== 0) {
+            throw invalidBytes("Cycle detected in building stack.");
+          }
+          stackVisited[cur] = 1;
+          height += 1;
+          const nextTop = store.stackTopSlot[cur] ?? -1;
+          if (nextTop >= 0) {
+            const maxH = validateStackPairKind(store.kind[cur] ?? 0, store.kind[nextTop] ?? 0);
+            if (maxH === 0) {
+              throw invalidBytes("Incompatible stacked building kinds.");
+            }
+            if (height >= maxH) {
+              throw invalidBytes(`Stack height exceeds maximum of ${maxH} layers.`);
+            }
+            if ((store.kind[cur] ?? 0) === KIND_CODE.Lab) {
+              if (store.recipeId[nextTop] !== rootRecipe || store.flags[nextTop] !== rootFlags) {
+                throw invalidBytes("Conflicting settings across stacked lab layers.");
+              }
+            }
+          }
+          cur = nextTop;
+        }
+      }
+    }
+    // Second pass catches isolated stack cycles with no root (`bottom < 0`).
+    for (let slot = 0; slot < count; slot += 1) {
+      if (stackVisited[slot] === 0) {
+        throw invalidBytes("Detached cycle detected in building stack.");
+      }
     }
   }
 
@@ -1141,33 +1371,38 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   if (pos + connectionCount * EDGE_BYTES > payloadEnd) {
     throw invalidBytes("Snapshot truncated in connections section.");
   }
-  for (let e = 0; e < connectionCount; e += 1) {
-    const edgeKind = bytes[pos] ?? 0;
-    const fromIndex = bytes[pos + 1] ?? 0;
-    const toIndex = bytes[pos + 2] ?? 0;
-    const offset = view.getInt8(pos + 3);
-    const fromSlot = view.getUint32(pos + 4, true);
-    const toSlot = view.getUint32(pos + 8, true);
-    pos += EDGE_BYTES;
+  try {
+    for (let e = 0; e < connectionCount; e += 1) {
+      const edgeKind = bytes[pos]!;
+      const fromIndex = bytes[pos + 1]!;
+      const toIndex = bytes[pos + 2]!;
+      const offset = view.getInt8(pos + 3);
+      const fromSlot = view.getUint32(pos + 4, true);
+      const toSlot = view.getUint32(pos + 8, true);
+      pos += EDGE_BYTES;
 
-    if (edgeKind > 6 || fromSlot >= count || toSlot >= count) {
-      throw invalidBytes("Invalid connection edge record.");
-    }
-    if (
-      (edgeKind === 0 && (fromIndex !== 0 || toIndex < 1 || toIndex > 3 || offset !== 0)) ||
-      (edgeKind === 1 && (fromIndex < 4 || fromIndex > 11 || toIndex !== 1)) ||
-      (edgeKind === 2 && (fromIndex !== 0 || toIndex < 4 || toIndex > 11)) ||
-      (edgeKind === 3 && (toIndex !== 1 || offset !== 0)) ||
-      (edgeKind === 4 && (fromIndex !== 0 || offset !== 0)) ||
-      (edgeKind === 5 && (fromIndex !== 0 || offset !== 0)) ||
-      (edgeKind === 6 && (toIndex !== 1 || offset !== 0))
-    ) {
-      throw invalidBytes("Invalid connection edge endpoint index or offset.");
-    }
-    try {
-      const preferred =
-        edgeKind === 0 || edgeKind === 2 ? toIndex : edgeKind === 1 ? fromIndex : undefined;
-      connectEdgeDirect(
+      if (edgeKind > 6 || fromSlot >= count || toSlot >= count) {
+        throw invalidBytes("Invalid connection edge record.");
+      }
+      if (edgeKind === 0) {
+        if (fromIndex !== 0 || toIndex < 1 || toIndex > 3 || offset !== 0) {
+          throw invalidBytes("Invalid connection edge endpoint index or offset.");
+        }
+        connectDecodedEdge(store, 0, fromSlot, fromIndex, toSlot, toIndex, 0, toIndex);
+        continue;
+      }
+      if (
+        (edgeKind === 1 && (fromIndex < 4 || fromIndex > 11 || toIndex !== 1)) ||
+        (edgeKind === 2 && (fromIndex !== 0 || toIndex < 4 || toIndex > 11)) ||
+        (edgeKind === 3 && (toIndex !== 1 || offset !== 0)) ||
+        (edgeKind === 4 && (fromIndex !== 0 || offset !== 0)) ||
+        (edgeKind === 5 && (fromIndex !== 0 || offset !== 0)) ||
+        (edgeKind === 6 && (toIndex !== 1 || offset !== 0))
+      ) {
+        throw invalidBytes("Invalid connection edge endpoint index or offset.");
+      }
+      const preferred = edgeKind === 2 ? toIndex : edgeKind === 1 ? fromIndex : undefined;
+      connectDecodedEdge(
         store,
         edgeKind as EdgeKind,
         fromSlot,
@@ -1177,12 +1412,12 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
         offset,
         preferred,
       );
-    } catch (err) {
-      if (err instanceof FactoryError) {
-        throw invalidBytes(err.message);
-      }
-      throw err;
     }
+  } catch (err) {
+    if (err instanceof FactoryError) {
+      throw invalidBytes(err.message);
+    }
+    throw err;
   }
 
   const seenSlots = new Uint8Array(count);
@@ -1191,6 +1426,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
   if (pos + beltSignalCount * BELT_SIGNAL_BYTES > payloadEnd) {
     throw invalidBytes("Snapshot truncated in belt signals section.");
   }
+  const beltPool = store.beltPool;
   for (let i = 0; i < beltSignalCount; i += 1) {
     const slot = view.getUint32(pos, true);
     const iconId = view.getUint16(pos + 4, true);
@@ -1208,9 +1444,18 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       throw invalidBytes("Invalid belt signal record.");
     }
     seenSlots[slot] = 1;
-    const bIdx = ensureBeltPoolEntry(store, slot);
-    store.beltPool.signalIconId[bIdx] = iconId;
-    store.beltPool.signalNumber[bIdx] = num;
+    let bIdx = store.sparseIndex[slot] ?? -1;
+    if (bIdx < 0) {
+      if (beltPool.count < beltPool.capacity) {
+        bIdx = beltPool.count++;
+        beltPool.ownerSlot[bIdx] = slot;
+        store.sparseIndex[slot] = bIdx;
+      } else {
+        bIdx = ensureBeltPoolEntry(store, slot);
+      }
+    }
+    beltPool.signalIconId[bIdx] = iconId;
+    beltPool.signalNumber[bIdx] = num;
   }
 
   // Read sorters
@@ -1583,6 +1828,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
     stp.vesselRange[stIdx] = vesselRange;
     stp.warpDistance[stIdx] = warpDistance;
 
+    // ILS `maxBinding = 5` includes the dedicated Space Warper slot (`0..4` normal, `5` warper).
     const maxBinding = isAdvancedMiner ? -1 : isInterstellar ? 5 : 3;
     const base12 = stIdx * STATION_PORT_STRIDE;
     for (let p = 0; p < STATION_PORT_STRIDE; p += 1) {
@@ -1744,6 +1990,7 @@ export function decodeFactoryStoreV1(bytes: Uint8Array): FactoryStore {
       }
       const tagCount = view.getUint32(pos, true);
       pos += 4;
+      // Guard against OOM allocation when a corrupt header advertises more tags than remaining bytes.
       if (tagCount > payloadEnd - pos) {
         throw invalidBytes("Holo beacon tag count exceeds remaining payload bytes.");
       }

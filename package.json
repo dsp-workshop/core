@@ -63,7 +63,8 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "check:spec": "node ./scripts/check-spec.mjs",
-    "test": "vitest run",
+    "test": "vitest run --exclude tests/bench/** && vitest run tests/bench/benchmark.test.ts",
+    "bench": "vitest run tests/bench/benchmark.test.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm check:spec && pnpm test",
     "prepublishOnly": "pnpm check && pnpm build"
   },

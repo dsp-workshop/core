@@ -45,6 +45,12 @@ function validateOptionalPositiveInt(value: unknown, name: string): number | und
 
 /**
  * Attaches a new undo/redo {@link FactoryHistory} tracker to `factory`.
+ *
+ * Every subsequent committed `editFactory` session on `factory` is recorded automatically.
+ *
+ * @param factory - Target factory to track.
+ * @param options - Optional retention limits (`maxSteps`, `maxBytes`).
+ * @throws {@link FactoryError} (`INVALID_ARGUMENT`) if `maxSteps` or `maxBytes` is not a positive integer.
  */
 export function createHistory(factory: Factory, options?: HistoryOptions): FactoryHistory {
   const store = requireFactoryStore(factory);
@@ -55,25 +61,45 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
   const maxBytes = validateOptionalPositiveInt(options?.maxBytes, "options.maxBytes");
 
   const entries: HistoryEntry[] = [];
+  // Logical queue start; evicted front slots are cleared to `undefined` so GC can reclaim patches in O(1).
+  let head = 0;
   let cursor = 0;
   let nextStepId = 1;
   let totalBytes = 0;
   let disposed = false;
+  // Latches on external replay or unexpected `stateVersion` jump until `clear()` or `dispose()`.
   let outOfSync = false;
   let applyingOwnPatch = false;
   let expectedStateVersion = store.stateVersion;
-  let stepsSnapshot: readonly HistoryStep[] = EMPTY_STEPS;
+  let stepsSnapshot: readonly HistoryStep[] | null = EMPTY_STEPS;
 
-  const rebuildStepsSnapshot = (): void => {
-    if (entries.length === 0) {
-      stepsSnapshot = EMPTY_STEPS;
-      return;
+  const entryCount = (): number => entries.length - head;
+
+  const compactQueue = (): void => {
+    if (head === 0) return;
+    const len = entries.length - head;
+    for (let i = 0; i < len; i += 1) {
+      entries[i] = entries[head + i]!;
     }
-    const list = new Array<HistoryStep>(entries.length);
-    for (let i = 0; i < entries.length; i += 1) {
-      list[i] = entries[i]!.step;
+    entries.length = len;
+    head = 0;
+  };
+
+  const getStepsSnapshot = (): readonly HistoryStep[] => {
+    if (stepsSnapshot !== null) {
+      return stepsSnapshot;
+    }
+    const len = entryCount();
+    if (len === 0) {
+      stepsSnapshot = EMPTY_STEPS;
+      return EMPTY_STEPS;
+    }
+    const list = new Array<HistoryStep>(len);
+    for (let i = 0; i < len; i += 1) {
+      list[i] = entries[head + i]!.step;
     }
     stepsSnapshot = Object.freeze(list);
+    return stepsSnapshot;
   };
 
   const unsubscribe = subscribeCommit(store, (rawPatch, origin) => {
@@ -81,21 +107,23 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
       return;
     }
     if (origin === "replay") {
-      if (!applyingOwnPatch && entries.length > 0) {
+      if (!applyingOwnPatch && entryCount() > 0) {
         outOfSync = true;
       }
       return;
     }
-    if (entries.length > 0 && store.stateVersion !== expectedStateVersion + 1) {
+    if (entryCount() > 0 && store.stateVersion !== expectedStateVersion + 1) {
       outOfSync = true;
     }
     expectedStateVersion = store.stateVersion;
     const patch = rawPatch as FactoryPatch;
-    if (cursor < entries.length) {
-      for (let i = cursor; i < entries.length; i += 1) {
+    const len = entryCount();
+    if (cursor < len) {
+      const end = entries.length;
+      for (let i = head + cursor; i < end; i += 1) {
         totalBytes -= entries[i]!.step.byteLength;
       }
-      entries.length = cursor;
+      entries.length = head + cursor;
     }
 
     const step: HistoryStep = Object.freeze({
@@ -104,21 +132,35 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
     });
     entries.push({ step, patch });
     totalBytes += step.byteLength;
-    cursor = entries.length;
+    cursor = entryCount();
 
-    while (
-      (maxSteps !== undefined && entries.length > maxSteps) ||
-      (maxBytes !== undefined && entries.length > 1 && totalBytes > maxBytes)
-    ) {
-      const evicted = entries.shift();
-      if (evicted === undefined) break;
-      totalBytes -= evicted.step.byteLength;
-      if (cursor > 0) {
-        cursor -= 1;
+    const evictForBudget = (allowTailRedoEviction: boolean): void => {
+      while (
+        (maxSteps !== undefined && entryCount() > maxSteps) ||
+        (maxBytes !== undefined && entryCount() > 1 && totalBytes > maxBytes)
+      ) {
+        // Evict the oldest undo entry when `cursor > 0`; when `cursor === 0` only redo tail remains.
+        if (allowTailRedoEviction && cursor === 0) {
+          const evicted = entries.pop()!;
+          totalBytes -= evicted.step.byteLength;
+        } else {
+          const evicted = entries[head]!;
+          entries[head] = undefined as unknown as HistoryEntry;
+          head += 1;
+          totalBytes -= evicted.step.byteLength;
+          if (cursor > 0) {
+            cursor -= 1;
+          }
+        }
       }
-    }
+      if (head >= 64 && head * 2 >= entries.length) {
+        compactQueue();
+      }
+    };
 
-    rebuildStepsSnapshot();
+    evictForBudget(false);
+
+    stepsSnapshot = null;
   });
 
   const history: FactoryHistory = {
@@ -131,10 +173,10 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
       return !disposed && cursor > 0;
     },
     get canRedo(): boolean {
-      return !disposed && cursor < entries.length;
+      return !disposed && cursor < entryCount();
     },
     get steps(): readonly HistoryStep[] {
-      return stepsSnapshot;
+      return getStepsSnapshot();
     },
     get cursor(): number {
       return cursor;
@@ -168,9 +210,10 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
           "FactoryHistory is out of sync with the factory state.",
         );
       }
-      const entry = entries[cursor - 1]!;
+      const entry = entries[head + cursor - 1]!;
       applyingOwnPatch = true;
       try {
+        // Skip `applyPatch`'s version check because `FactoryHistory` guards sync via `expectedStateVersion`.
         const redoPatch = applyPatch(store, entry.patch, undefined, true);
         totalBytes += redoPatch.byteLength - entry.step.byteLength;
         entry.patch = redoPatch;
@@ -179,8 +222,24 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
           byteLength: redoPatch.byteLength,
         });
         cursor -= 1;
+        // Re-check `maxBytes` because the swapped reverse patch can be larger than the applied patch.
+        while (maxBytes !== undefined && entryCount() > 1 && totalBytes > maxBytes) {
+          if (cursor > 0) {
+            const evicted = entries[head]!;
+            entries[head] = undefined as unknown as HistoryEntry;
+            head += 1;
+            totalBytes -= evicted.step.byteLength;
+            cursor -= 1;
+          } else {
+            const evicted = entries.pop()!;
+            totalBytes -= evicted.step.byteLength;
+          }
+        }
+        if (head >= 64 && head * 2 >= entries.length) {
+          compactQueue();
+        }
         expectedStateVersion = store.stateVersion;
-        rebuildStepsSnapshot();
+        stepsSnapshot = null;
         return true;
       } finally {
         applyingOwnPatch = false;
@@ -200,7 +259,7 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
           "Cannot redo while an editFactory session is active.",
         );
       }
-      if (cursor >= entries.length) {
+      if (cursor >= entryCount()) {
         return false;
       }
       if (outOfSync || store.stateVersion !== expectedStateVersion) {
@@ -209,9 +268,10 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
           "FactoryHistory is out of sync with the factory state.",
         );
       }
-      const entry = entries[cursor]!;
+      const entry = entries[head + cursor]!;
       applyingOwnPatch = true;
       try {
+        // Skip `applyPatch`'s version check because `FactoryHistory` guards sync via `expectedStateVersion`.
         const undoPatch = applyPatch(store, entry.patch, undefined, true);
         totalBytes += undoPatch.byteLength - entry.step.byteLength;
         entry.patch = undoPatch;
@@ -220,8 +280,24 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
           byteLength: undoPatch.byteLength,
         });
         cursor += 1;
+        // Re-check `maxBytes` because the swapped reverse patch can be larger than the applied patch.
+        while (maxBytes !== undefined && entryCount() > 1 && totalBytes > maxBytes) {
+          if (cursor > 0) {
+            const evicted = entries[head]!;
+            entries[head] = undefined as unknown as HistoryEntry;
+            head += 1;
+            totalBytes -= evicted.step.byteLength;
+            cursor -= 1;
+          } else {
+            const evicted = entries.pop()!;
+            totalBytes -= evicted.step.byteLength;
+          }
+        }
+        if (head >= 64 && head * 2 >= entries.length) {
+          compactQueue();
+        }
         expectedStateVersion = store.stateVersion;
-        rebuildStepsSnapshot();
+        stepsSnapshot = null;
         return true;
       } finally {
         applyingOwnPatch = false;
@@ -236,6 +312,7 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
         );
       }
       entries.length = 0;
+      head = 0;
       cursor = 0;
       totalBytes = 0;
       outOfSync = false;
@@ -250,6 +327,7 @@ export function createHistory(factory: Factory, options?: HistoryOptions): Facto
       disposed = true;
       unsubscribe();
       entries.length = 0;
+      head = 0;
       cursor = 0;
       totalBytes = 0;
       stepsSnapshot = EMPTY_STEPS;

@@ -163,7 +163,7 @@ describe("diagnostics calibration parity", () => {
         }
       }
 
-      expect(checked).toBe(100);
+      expect(checked).toBe(109);
       expect(validFailures, JSON.stringify(validFailures, null, 2)).toEqual([]);
     },
   );

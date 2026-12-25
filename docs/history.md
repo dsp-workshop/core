@@ -29,10 +29,12 @@ history.dispose(); // detaches observer permanently
 
 ## Design Invariants
 
-- Calling `undo()` applies the recorded inverse patch directly to the factory in place and swaps the forward/reverse patch into the redo stack without re-allocating the factory.
+- Calling `undo()` reverts the recorded step directly in place on the existing `Factory`, without reallocating the factory.
+- Committing a new edit after `undo()` truncates any redo steps past `history.cursor`.
 - An `editFactory` callback that makes zero effective state changes does not push an empty step.
 - Thrown callbacks roll back automatically and are never recorded in history.
-- When `maxSteps` or the soft `maxBytes` budget is exceeded, the oldest steps are evicted from the bottom of the undo stack.
+- `maxBytes` is a soft budget: at least one step is always retained even if that single step exceeds `maxBytes`. When `maxSteps` or `maxBytes` is exceeded, the oldest steps are evicted from the bottom of the undo stack; eviction may also run during `undo()` or `redo()`.
+- `history.clear()` drops all retained undo/redo steps while staying attached, and resyncs the tracker with the factory's current revision if it was out of sync.
 - `history.undo()` and `history.redo()` check that the factory's state version matches the tracker's expected version. Calling them after `dispose()` or after external unrecorded mutations throws `FactoryError("INVALID_STATE")`.
 - Attaching multiple concurrent `FactoryHistory` instances to the same `Factory` and interleaving `undo()` / `redo()` is unsupported. If an external replay happens, `canUndo` and `canRedo` continue reflecting the cursor position so subsequent `undo()` / `redo()` calls fail loudly with `FactoryError("INVALID_STATE")` rather than silently appearing disabled.
 - Calling `undo()` or `redo()` while an `editFactory` session is open throws `FactoryError("EDIT_ACTIVE")`.

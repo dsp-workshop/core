@@ -15,13 +15,13 @@ export interface WaterPumpInitOptions extends UprightBuildingInitOptions {
   readonly itemId: typeof ItemId.WaterPump;
 }
 
-/** Read-only water pump with one conveyor belt output port and power consumption. */
+/** Read-only water pump with one conveyor belt port (output in-game; physically bidirectional in `@dspws/core`) and power consumption. */
 export interface WaterPump extends UprightBuilding, HasPorts, CanConsumePower {
   /** Fixed building kind tag (`"WaterPump"`). */
   readonly kind: typeof BuildingKind.WaterPump;
   /** Fixed water pump item identifier. */
   readonly itemId: typeof ItemId.WaterPump;
-  /** Single physical conveyor belt output port (`[ports[0]]`). */
+  /** Single physical conveyor belt port (`[ports[0]]`, physically bidirectional in `@dspws/core`). */
   readonly ports: readonly [Port];
   /**
    * Resolves the four water-intake locations in factory grid coordinates (all four intakes must

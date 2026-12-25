@@ -48,8 +48,11 @@ import {
   yawQuaternion,
 } from "../math/vec3.js";
 
+// Why: 3x3x3 cell probes require cell size >= max horizontal probe reach. Largest addon probe
+// reach is `Math.hypot(TURRET_LARGE_HALF_LEN = 3.9, 0.3) ~= 3.91 m < 4 m`.
 const ADDON_CELL_METRES = 4;
 const MAX_ADDON_LATERAL_SQ = Math.fround(Math.fround(0.3) * Math.fround(0.3));
+// Prefab half-extents are scaled by 1.5x to match DSP's runtime addon probe tube length.
 const SPRAY_CARGO_HALF_LEN = Math.fround(Math.fround(2.4) * Math.fround(1.5));
 const DEFAULT_ADDON_HALF_LEN = Math.fround(Math.fround(0.7) * Math.fround(1.5));
 const TURRET_SMALL_HALF_LEN = Math.fround(Math.fround(1.258) * Math.fround(1.5));
@@ -77,6 +80,8 @@ export interface AddonProbe {
   readonly halfLength: number;
 }
 
+// Caches only raw spatial buckets keyed by geometryRevision (never resolved topology), so
+// filtered views sharing a store stay isolated and apply includesSlot during lookup.
 interface AddonSpatialCache {
   readonly geometryRevision: number;
   readonly editRef: unknown;
@@ -220,6 +225,8 @@ export function canAttachProbe(beltWorldPos: Vector3, probe: AddonProbe): boolea
 
 /**
  * Exact native DSP `AddonPass` check: verifies proximity/tube around `addon` and alignment with `belt`'s outgoing direction.
+ * Uses a widened `halfLength * 2` collision-exemption corridor (plus a `< 0.05 m²` probe-center fast pass)
+ * and accepts dead-end belts (`beltOutPos === null`) so unlinked endpoints inside the corridor do not collide.
  */
 export function addonPassesBeltPose(
   addonPos: Vector3,

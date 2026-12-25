@@ -97,6 +97,7 @@ export const GRID_ANGLE: number = Math.fround((Math.PI * 2) / 1000);
 
 const RADIANS_PER_DEGREE_F32 = Math.fround(Math.PI / 180);
 const DEGREES_PER_RADIAN_F32 = Math.fround(180 / Math.PI);
+// Used where DSP converts degrees to radians in double precision before rounding the result to float32.
 const RADIANS_PER_DEGREE_F64 = Math.PI / 180;
 
 /** Creates a `float32`-aligned {@link Vector3}. */
@@ -206,6 +207,7 @@ export function validateQuat(value: Quaternion, name = "rotation"): Quaternion {
   if (Math.abs(lenSq - 1) <= 1e-6) {
     return { x: fx, y: fy, z: fz, w: fw };
   }
+  // Re-normalize only when drift exceeds `1e-6` so already-unit quaternions stay bit-exact.
   const invLen = Math.fround(1 / Math.fround(Math.sqrt(lenSq)));
   return {
     x: Math.fround(fx * invLen),
@@ -244,7 +246,7 @@ export function toGrid(metres: Vector3): Vector3 {
   };
 }
 
-/** Maps local equatorial grid coordinates onto 3D spherical planet surface metres. */
+/** Maps local equatorial grid coordinates onto 3D spherical planet surface metres (DSP longitude `0` faces `-Z`). */
 export function toWorld(local: Vector3): Vector3 {
   const latitude = Math.fround(Math.fround(local.y) * GRID_ANGLE);
   const longitude = Math.fround(Math.fround(local.x) * GRID_ANGLE);
@@ -418,6 +420,7 @@ export function quatToEulerYawPitchTilt(local: Quaternion): {
 
   const horizontal = Math.sqrt(forward.x * forward.x + forward.z * forward.z);
   const pitchRad = Math.atan2(-forward.y, horizontal);
+  // Degenerate near-vertical pitch falls back to `right` vector to recover yaw around the gimbal pole.
   const yawRad =
     horizontal > 1e-6 ? Math.atan2(forward.x, forward.z) : Math.atan2(-right.z, right.x);
   const tiltRad = horizontal > 1e-6 ? Math.atan2(right.y, up.y) : 0;

@@ -313,7 +313,7 @@ describe("Combat and defense buildings", () => {
       for (let i = 0; i < 80; i += 1) {
         d.buildings.add({
           itemId: ItemId.PlanetaryShieldGenerator,
-          position: { x: (i % 10) * 40, y: Math.floor(i / 10) * 40, z: 0 },
+          position: { x: (i % 20) * 50, y: -60 + Math.floor(i / 20) * 40, z: 0 },
         });
       }
     });
@@ -323,7 +323,7 @@ describe("Combat and defense buildings", () => {
     editFactory(capIncoming, (d) => {
       d.buildings.add({
         itemId: ItemId.PlanetaryShieldGenerator,
-        position: { x: 0, y: 400, z: 0 },
+        position: { x: 0, y: 100, z: 0 },
       });
     });
     const mergeCapDiags = diagnoseMerge(capTarget, capIncoming);
@@ -332,7 +332,7 @@ describe("Combat and defense buildings", () => {
     editFactory(capTarget, (d) => {
       d.buildings.add({
         itemId: ItemId.PlanetaryShieldGenerator,
-        position: { x: 0, y: 400, z: 0 },
+        position: { x: 0, y: 100, z: 0 },
       });
     });
     expect(diagnoseFactory(capTarget).map((x) => x.code)).toEqual([

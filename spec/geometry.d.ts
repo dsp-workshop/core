@@ -1,13 +1,15 @@
 /**
- * 3D coordinate or vector in factory units.
+ * 3D coordinate or vector in unified planetary factory grid units.
  *
- * Horizontal coordinates (`x`, `y`) are expressed in planet grid cells aligned to `float32`,
- * and vertical elevation (`z`) is expressed in height layers aligned to `float32`.
+ * Horizontal coordinates are aligned to `float32` on the native DSP planet sphere (`R = 200.2 m`,
+ * `0.36°/grid`): `x` is east-west equatorial angle grids (periodic modulo `1000`), `y` is
+ * north-south absolute latitude rows (`[-245, +245]`, `0` at equator), and `z` is vertical
+ * elevation in height layers (`4/3 m` per layer).
  */
 export interface Vector3 {
-  /** Horizontal X coordinate in grid cells (`float32`). */
+  /** East-West equatorial angle coordinate in grid units (`float32`, periodic mod `1000`). */
   readonly x: number;
-  /** Horizontal Y coordinate in grid cells (`float32`). */
+  /** North-South absolute latitude row coordinate (`float32`, buildable range `[-245, +245]`). */
   readonly y: number;
   /** Vertical elevation in height layers (`float32`). */
   readonly z: number;
@@ -53,7 +55,7 @@ export interface CircularSector {
   readonly center: Vector3;
   /** Central facing direction yaw in degrees (clockwise from `+Y`, matching {@link UprightBuilding.yaw}). */
   readonly yaw: number;
-  /** Sector radius in horizontal grid cells. */
+  /** Sector radius in equatorial grid cells (`metres / GRID_METRES`). */
   readonly radius: number;
   /** Half opening angle in degrees (total opening angle is `2 * halfAngle`). */
   readonly halfAngle: number;
@@ -65,8 +67,8 @@ export interface OrientedRect {
   readonly center: Vector3;
   /** Primary axis orientation yaw in degrees (clockwise from `+Y`, matching {@link UprightBuilding.yaw}). */
   readonly yaw: number;
-  /** Half length along the primary axis in horizontal grid cells. */
+  /** Half length along the primary axis in equatorial grid cells (`metres / GRID_METRES`). */
   readonly halfLength: number;
-  /** Half width perpendicular to the primary axis in horizontal grid cells. */
+  /** Half width perpendicular to the primary axis in equatorial grid cells (`metres / GRID_METRES`). */
   readonly halfWidth: number;
 }

@@ -18,7 +18,8 @@ export interface AutomaticPilerInitOptions extends UprightBuildingInitOptions {
 /**
  * Read-only automatic piler (2 belt ports, vertically stackable with matching yaw, consumes power).
  *
- * Port `0` lies on the front (`+Z`) end and port `1` on the rear (`-Z`) end. Cargo flowing forward
+ * Port `0` lies on the front (prefab local `+Z`, facing `+Y` North at `yaw = 0°`) end and port `1`
+ * on the rear (prefab local `-Z`, facing `-Y` South at `yaw = 0°`) end. Cargo flowing forward
  * from `ports[1]` (input) to `ports[0]` (output) is piled into higher stacks; cargo flowing in
  * reverse from `ports[0]` (input) to `ports[1]` (output) is split. Unlike depots and splitters,
  * stacked pilers are bounded only by planetary build height (`OUT_OF_HEIGHT`) rather than an

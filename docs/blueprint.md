@@ -2,7 +2,7 @@
 
 English | [简体中文](./blueprint.zh-CN.md)
 
-`blueprintToFactory` and `factoryToBlueprint` convert losslessly between `@dspws/core` factories and `@dspws/blueprint` `Blueprint` objects.
+`blueprintToFactory` and `factoryToBlueprint` convert between `@dspws/core` factories and `@dspws/blueprint` `Blueprint` objects across both single-area and multi-area layouts.
 
 ## Usage
 
@@ -20,16 +20,36 @@ const text = encodeBlueprint(bp);
 const imported = blueprintToFactory(decodeBlueprint(text));
 ```
 
-## Supported Scope & Fidelity
+## Supported Scope & Projection Rules
 
-Single-area planar blueprints covering all 48 `BuildingKind` types / 60 buildable planetary items are supported. Multi-area blueprints or factories whose X or Y span exceeds `32767` (`INT16_MAX`) throw `FactoryError("INVALID_BLUEPRINT")`. Unknown or non-planetary items throw `FactoryError("UNSUPPORTED_BUILDING")`, and calling `factoryToBlueprint` while an `editFactory` transaction is active throws `FactoryError("EDIT_ACTIVE")`.
+Both single-area and multi-area planetary blueprints covering all 48 `BuildingKind` types / 60 buildable planetary items are supported. Unknown or non-planetary item IDs throw `FactoryError("UNSUPPORTED_BUILDING")`, and calling `factoryToBlueprint` while an `editFactory` transaction is active throws `FactoryError("EDIT_ACTIVE")`.
 
 Terrain and foundation reform rectangles (`BlueprintReform`, native `BPReformData`) are not modeled by `@dspws/core`. `blueprintToFactory` ignores `blueprint.reformData`, and `factoryToBlueprint` does not emit foundation data; use `@dspws/blueprint` directly if you need to inspect or preserve `reformData`.
 
-Native DSP details preserved on round-trips:
+### Coordinate Mapping & Tropics
 
-- Export automatically rebases coordinates on integer grid steps (shifting factories, including all-positive layouts, by `floor(minX)` / `floor(minY)` so the minimum coordinate lands in `[0, 1)`) and validates post-shift `float32` precision.
-- Vertical conveyor belt micro-slope tapers are normalized to crisp `(x, y)` coordinates on `blueprintToFactory` import and re-applied on `factoryToBlueprint` export.
+- **Buildable validation**: `factoryToBlueprint` checks that all visible building endpoints lie within buildable planetary latitude rows (`[-245, +245]`).
+- **Longitude arc export**: Factories compute the minimum circular longitude arc covering all visible buildings, emitting a full-ring area when the layout wraps around the planet.
+- **Single-area blueprints (`areas.length === 1`)**: Factories confined to a single latitude band export as one area using that band's local longitude pitch. On import, `blueprintToFactory` preserves raw `(localOffsetX, localOffsetY)` at `stepX = 1` when `localOffsetY` lies in `[-80, +80]`, and centers `y` onto `[-80, +80]` only on overflow.
+- **Multi-area blueprints (`areas.length >= 2`)**: Factories spanning multiple latitude bands split along native tropic boundaries with native tropic anchor offsets. On import, `blueprintToFactory` reconstructs absolute planetary latitude rows from the unique adjacent `areaSegments` tropic sequence, preserves native `areaIndex = 0` overflow offsets, and normalizes `x` modulo `1000`.
+
+### `INVALID_BLUEPRINT` Triggers
+
+`blueprintToFactory` throws `FactoryError("INVALID_BLUEPRINT")` when encountering:
+
+- Duplicate or non-contiguous area or building indices, or missing/invalid `areaIndex` references.
+- Ambiguous, unknown, or non-contiguous multi-area `areaSegments` tropic sequences.
+- Invalid building parameters, recipes, filters, or facility settings (such as out-of-range numeric parameters or invalid port/slot bindings).
+
+`factoryToBlueprint` throws `FactoryError("INVALID_BLUEPRINT")` when encountering:
+
+- Visible building endpoints outside buildable latitude rows (`[-245, +245]`).
+- Area dimensions exceeding native `int16` blueprint limits (`32767`).
+- Visible state that cannot be represented cleanly in a blueprint (such as invalid post-rebase `float32` precision).
+
+## Native Details Preserved on Round-Trips
+
+- Vertical conveyor belt micro-slope tapers are normalized to clean `(x, y)` coordinates on import and re-applied on export.
 - Dual-endpoint sorter Euler pitch, yaw, and tilt round-trip cleanly with automatic slot snapping.
 - Splitter priorities/filters and Logistics Station output port bindings are restored in a second pass after connections are wired.
 - 128-int Traffic Monitor parameters, Depot/BattleBase cell filters and partitions, Turret priorities/groups, and HoloBeacon UTF-8 text (`word`, `tags`, `name`, `comment`, `commentColors`) are preserved verbatim.

@@ -1,18 +1,15 @@
 /**
- * Power-grid connectivity, supply coverage, terminal, and plug-point analysis.
+ * Power-grid connectivity, supply coverage, terminal, and plug-point analysis on the DSP sphere.
  *
  * Game-rule & caching design:
- * - Planar Euclidean distance checks in factory grid XY (`withinPlanarDistance`):
- *   - Two power nodes link when their horizontal distance is within `max(nodeA.connectDistance,
- *     nodeB.connectDistance)`.
- *   - A power supplier covers a consumer when its `powerCoverRadius > 0` covers the consumer's
- *     effective plug point (`getConsumerPowerPoint`).
+ * - Spherical surface distance checks (ignoring Z elevation to match native DSP power-grid rules)
+ *   using 3D `toWorld({ x, y, z: 0 })` Euclidean chord distance, which natively handles longitude
+ *   wraparound across the `0 / 1000` seam and cross-pole coverage near `±88.2°`.
  * - Multi-level Lab power inheritance: stacked `Lab` layers draw power through the lowest
  *   visible layer in their stack (`stackBottomSlot` chain), matching DSP's stack-base plug rule.
- * - Integer-packed 2D spatial hash (`POWER_CACHE_MAP` WeakMap, `packPowerCoords`): Buckets
- *   nodes at `49`-grid cells (`NODE_CELL_GRIDS`, exceeding max substation link distance) and
- *   consumers at `22`-grid cells (`CONSUMER_CELL_GRIDS`) so all neighborhood queries probe only
- *   3x3 cells and invalidate automatically on `geometryRevision` or mid-edit op-count changes.
+ * - Lazy 3D spatial-hash cache (`POWER_CACHE_MAP` WeakMap) keyed by 3D world-metre cells so
+ *   all neighborhood queries probe only 3×3×3 cells and invalidate automatically on
+ *   `geometryRevision` or mid-edit op-count changes.
  */
 import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { PowerConsumer, PowerNode, PowerSupplier } from "../contracts.js";
@@ -21,28 +18,43 @@ import { FactoryError, FactoryErrorCode } from "../engine/error.js";
 import { type FactoryStore, KIND_CODE, slotOf } from "../engine/factory-store.js";
 import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade/read.js";
 import {
-  exchangeRotation,
-  GRID_METRES,
-  toGrid,
+  localOffsetToWorld,
+  sphericalLocalQuatToWorld,
+  worldToPlanetGrid,
+} from "../math/planet.js";
+import {
+  toWorld,
   transformVec3ByQuat,
   type Vector3,
   vec3Add,
-  yawQuaternion,
+  vec3DistanceSq,
 } from "../math/vec3.js";
 
-const NODE_CELL_GRIDS = 49.0;
-const CONSUMER_CELL_GRIDS = 22.0;
+// Why: 3x3x3 cell probes require cell size >= maximum query radius so no valid link/coverage
+// edge can span past immediate neighbor cells. Derive cell sizes directly from `BUILDING_SPECS`
+// so future catalog radius increases cannot silently drop power connections.
+const [NODE_CELL_METRES, CONSUMER_CELL_METRES] = (() => {
+  let maxConnect = 61;
+  let maxCover = 27;
+  for (const spec of Object.values(BUILDING_SPECS)) {
+    if (spec.powerConnectDistance > maxConnect) maxConnect = spec.powerConnectDistance;
+    if (spec.powerCoverRadius > maxCover) maxCover = spec.powerCoverRadius;
+  }
+  return [Math.ceil(maxConnect + 1), Math.ceil(maxCover + 1)] as const;
+})();
+// Guard against malformed or cyclic stackBottomSlot links when walking Lab stacks.
+const MAX_STACK_WALK = 128;
 
-const POWER_AXIS_MIN = -0x800000;
-const POWER_AXIS_MAX = 0x7fffff;
-const POWER_AXIS_BIAS = 0x800000;
-const POWER_AXIS_STRIDE = 0x1000000;
+const POWER_AXIS_MIN = -0x10000;
+const POWER_AXIS_MAX = 0xffff;
+const POWER_AXIS_BIAS = 0x10000;
+const POWER_AXIS_STRIDE = 0x20000;
 
 type BucketKey = number | string;
 
 interface NodeEntry {
   readonly id: number;
-  readonly pos: Vector3;
+  readonly surfaceWorld: Vector3;
   readonly coverRadius: number;
   readonly connectDistance: number;
 }
@@ -50,6 +62,7 @@ interface NodeEntry {
 interface ConsumerEntry {
   readonly id: number;
   readonly point: Vector3;
+  readonly surfaceWorld: Vector3;
 }
 
 interface PowerSpatialCache {
@@ -65,28 +78,33 @@ const EMPTY_NODES: readonly PowerNode[] = Object.freeze([]);
 const EMPTY_SUPPLIERS: readonly PowerSupplier[] = Object.freeze([]);
 const EMPTY_CONSUMERS: readonly PowerConsumer[] = Object.freeze([]);
 
-// Intentionally checks 2D horizontal distance (ignoring Z elevation) to match native DSP power-grid rules.
-function withinPlanarDistance(first: Vector3, second: Vector3, metres: number): boolean {
-  const dx = first.x - second.x;
-  const dy = first.y - second.y;
-  const radius = metres / GRID_METRES;
-  return dx * dx + dy * dy <= radius * radius;
+function surfaceWorldOf(pos: Vector3): Vector3 {
+  return toWorld({ x: pos.x, y: pos.y, z: 0 });
 }
 
-function packPowerCoords(gx: number, gy: number): BucketKey {
+function packPowerCoords3D(cx: number, cy: number, cz: number): BucketKey {
   if (
-    gx >= POWER_AXIS_MIN &&
-    gx <= POWER_AXIS_MAX &&
-    gy >= POWER_AXIS_MIN &&
-    gy <= POWER_AXIS_MAX
+    cx >= POWER_AXIS_MIN &&
+    cx <= POWER_AXIS_MAX &&
+    cy >= POWER_AXIS_MIN &&
+    cy <= POWER_AXIS_MAX &&
+    cz >= POWER_AXIS_MIN &&
+    cz <= POWER_AXIS_MAX
   ) {
-    return (gx + POWER_AXIS_BIAS) * POWER_AXIS_STRIDE + (gy + POWER_AXIS_BIAS);
+    return (
+      ((cx + POWER_AXIS_BIAS) * POWER_AXIS_STRIDE + (cy + POWER_AXIS_BIAS)) * POWER_AXIS_STRIDE +
+      (cz + POWER_AXIS_BIAS)
+    );
   }
-  return `${gx},${gy}`;
+  return `${cx},${cy},${cz}`;
 }
 
-function powerBucketKey(x: number, y: number, cellSize: number): BucketKey {
-  return packPowerCoords(Math.floor(x / cellSize), Math.floor(y / cellSize));
+function powerBucketKey(worldPos: Vector3, cellMetres: number): BucketKey {
+  return packPowerCoords3D(
+    Math.floor(worldPos.x / cellMetres),
+    Math.floor(worldPos.y / cellMetres),
+    Math.floor(worldPos.z / cellMetres),
+  );
 }
 
 function getConsumerPowerPoint(
@@ -103,7 +121,7 @@ function getConsumerPowerPoint(
   let targetSlot = slot;
   let localPoint = spec.powerPoint;
   if ((store.kind[slot] ?? 0) === KIND_CODE.Lab) {
-    while (true) {
+    for (let steps = 0; steps < MAX_STACK_WALK; steps += 1) {
       const nextBottom = store.stackBottomSlot[targetSlot] ?? -1;
       if (nextBottom < 0 || (includesSlot !== undefined && !includesSlot(nextBottom))) {
         break;
@@ -120,7 +138,11 @@ function getConsumerPowerPoint(
     z: store.posZ[targetSlot] ?? 0,
   };
 
+  if (localPoint.x === 0 && localPoint.y === 0 && localPoint.z === 0) {
+    return pos;
+  }
   if ((store.kind[targetSlot] ?? 0) === KIND_CODE.Sorter) {
+    // Sorter power points orient with sorterPool.inRot rather than the unused scalar yaw field.
     const sIdx = store.sparseIndex[targetSlot] ?? -1;
     const sp = store.sorterPool;
     const inRot = {
@@ -129,13 +151,13 @@ function getConsumerPowerPoint(
       z: sp.inRotZ[sIdx] ?? 0,
       w: sp.inRotW[sIdx] ?? 1,
     };
-    return vec3Add(pos, toGrid(transformVec3ByQuat(localPoint, exchangeRotation(inRot))));
+    const worldRot = sphericalLocalQuatToWorld(pos, inRot);
+    const worldPoint = vec3Add(toWorld(pos), transformVec3ByQuat(localPoint, worldRot));
+    return worldToPlanetGrid(worldPoint, pos.x);
   }
 
-  return vec3Add(
-    pos,
-    toGrid(transformVec3ByQuat(localPoint, yawQuaternion(store.yaw[targetSlot] ?? 0))),
-  );
+  const worldPoint = localOffsetToWorld(pos, store.yaw[targetSlot] ?? 0, localPoint);
+  return worldToPlanetGrid(worldPoint, pos.x);
 }
 
 function getOrCreatePowerCache(store: FactoryStore): PowerSpatialCache {
@@ -178,12 +200,12 @@ function ensureNodeGrid(
     if (spec === undefined || !spec.isPowerNode) {
       continue;
     }
-    const pos: Vector3 = {
+    const surfaceWorld = surfaceWorldOf({
       x: store.posX[slot] ?? 0,
       y: store.posY[slot] ?? 0,
-      z: store.posZ[slot] ?? 0,
-    };
-    const key = powerBucketKey(pos.x, pos.y, NODE_CELL_GRIDS);
+      z: 0,
+    });
+    const key = powerBucketKey(surfaceWorld, NODE_CELL_METRES);
     let bucket = grid.get(key);
     if (bucket === undefined) {
       bucket = [];
@@ -191,7 +213,7 @@ function ensureNodeGrid(
     }
     bucket.push({
       id: store.buildingId[slot] ?? 0,
-      pos,
+      surfaceWorld,
       coverRadius: spec.powerCoverRadius,
       connectDistance: spec.powerConnectDistance,
     });
@@ -200,6 +222,8 @@ function ensureNodeGrid(
   return grid;
 }
 
+// View-invariant cache: stacked Labs share the base layer's (x, y) and are projected onto z = 0,
+// so consumer buckets do not change with view filtering.
 function ensureConsumerGrid(
   store: FactoryStore,
   cache: PowerSpatialCache,
@@ -213,7 +237,8 @@ function ensureConsumerGrid(
     if (point === null) {
       continue;
     }
-    const key = powerBucketKey(point.x, point.y, CONSUMER_CELL_GRIDS);
+    const surfaceWorld = surfaceWorldOf(point);
+    const key = powerBucketKey(surfaceWorld, CONSUMER_CELL_METRES);
     let bucket = grid.get(key);
     if (bucket === undefined) {
       bucket = [];
@@ -222,6 +247,7 @@ function ensureConsumerGrid(
     bucket.push({
       id: store.buildingId[slot] ?? 0,
       point,
+      surfaceWorld,
     });
   }
   cache.consumerGrid = grid;
@@ -239,28 +265,32 @@ export function resolveConnectedPowerNodes(node: PowerNode): readonly PowerNode[
   }
   const cache = getOrCreatePowerCache(store);
   const grid = ensureNodeGrid(store, cache);
-  const pos: Vector3 = {
+  const surfaceWorld = surfaceWorldOf({
     x: store.posX[slot] ?? 0,
     y: store.posY[slot] ?? 0,
-    z: store.posZ[slot] ?? 0,
-  };
+    z: 0,
+  });
   const nodeConnectDistance = spec.powerConnectDistance;
-  const cx = Math.floor(pos.x / NODE_CELL_GRIDS);
-  const cy = Math.floor(pos.y / NODE_CELL_GRIDS);
+  const cx = Math.floor(surfaceWorld.x / NODE_CELL_METRES);
+  const cy = Math.floor(surfaceWorld.y / NODE_CELL_METRES);
+  const cz = Math.floor(surfaceWorld.z / NODE_CELL_METRES);
 
   const matchedSlots: number[] = [];
   for (let dx = -1; dx <= 1; dx += 1) {
     for (let dy = -1; dy <= 1; dy += 1) {
-      const bucket = grid.get(packPowerCoords(cx + dx, cy + dy));
-      if (bucket === undefined) continue;
-      for (let i = 0; i < bucket.length; i += 1) {
-        const candidate = bucket[i];
-        if (candidate === undefined || candidate.id === id) continue;
-        const limit = Math.max(nodeConnectDistance, candidate.connectDistance);
-        if (withinPlanarDistance(pos, candidate.pos, limit)) {
-          const cSlot = slotOf(store, candidate.id);
-          if (cSlot >= 0 && viewBinding.includesSlot(cSlot)) {
-            matchedSlots.push(cSlot);
+      for (let dz = -1; dz <= 1; dz += 1) {
+        const bucket = grid.get(packPowerCoords3D(cx + dx, cy + dy, cz + dz));
+        if (bucket === undefined) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const candidate = bucket[i];
+          if (candidate === undefined || candidate.id === id) continue;
+          // DSP allows two power nodes to link when either node's connectDistance reaches the other.
+          const limit = Math.max(nodeConnectDistance, candidate.connectDistance);
+          if (vec3DistanceSq(surfaceWorld, candidate.surfaceWorld) <= limit * limit) {
+            const cSlot = slotOf(store, candidate.id);
+            if (cSlot >= 0 && viewBinding.includesSlot(cSlot)) {
+              matchedSlots.push(cSlot);
+            }
           }
         }
       }
@@ -280,7 +310,7 @@ export function resolveConnectedPowerNodes(node: PowerNode): readonly PowerNode[
 }
 
 /**
- * Resolves `node`'s 3D transmission-line terminal point in factory grid coordinates.
+ * Resolves `node`'s 3D transmission-line terminal point in unified planetary grid coordinates.
  */
 export function resolvePowerTerminal(node: PowerNode): Vector3 {
   const { store, slot } = requireLiveHandleInfo(node, undefined, "power node");
@@ -293,10 +323,11 @@ export function resolvePowerTerminal(node: PowerNode): Vector3 {
     y: store.posY[slot] ?? 0,
     z: store.posZ[slot] ?? 0,
   };
-  const worldOffset = toGrid(
-    transformVec3ByQuat(spec.powerPoint, yawQuaternion(store.yaw[slot] ?? 0)),
-  );
-  return Object.freeze(vec3Add(pos, worldOffset));
+  if (spec.powerPoint.x === 0 && spec.powerPoint.y === 0 && spec.powerPoint.z === 0) {
+    return Object.freeze(pos);
+  }
+  const worldPoint = localOffsetToWorld(pos, store.yaw[slot] ?? 0, spec.powerPoint);
+  return Object.freeze(worldToPlanetGrid(worldPoint, pos.x));
 }
 
 /**
@@ -312,40 +343,37 @@ export function resolvePoweredBuildings(node: PowerSupplier): readonly PowerCons
   if (coverMetres <= 0) {
     return EMPTY_CONSUMERS;
   }
+  const coverSq = coverMetres * coverMetres;
   const cache = getOrCreatePowerCache(store);
-  const pos: Vector3 = {
+  const surfaceWorld = surfaceWorldOf({
     x: store.posX[slot] ?? 0,
     y: store.posY[slot] ?? 0,
-    z: store.posZ[slot] ?? 0,
-  };
-  const radiusGrids = coverMetres / GRID_METRES;
+    z: 0,
+  });
 
   const matchedSlots: number[] = [];
-  if (!viewBinding.isFiltered) {
-    const grid = ensureConsumerGrid(store, cache);
-    const minX = Math.floor((pos.x - radiusGrids) / CONSUMER_CELL_GRIDS);
-    const maxX = Math.floor((pos.x + radiusGrids) / CONSUMER_CELL_GRIDS);
-    const minY = Math.floor((pos.y - radiusGrids) / CONSUMER_CELL_GRIDS);
-    const maxY = Math.floor((pos.y + radiusGrids) / CONSUMER_CELL_GRIDS);
-    for (let gx = minX; gx <= maxX; gx += 1) {
-      for (let gy = minY; gy <= maxY; gy += 1) {
-        const bucket = grid.get(packPowerCoords(gx, gy));
+  const grid = ensureConsumerGrid(store, cache);
+  const minX = Math.floor((surfaceWorld.x - coverMetres) / CONSUMER_CELL_METRES);
+  const maxX = Math.floor((surfaceWorld.x + coverMetres) / CONSUMER_CELL_METRES);
+  const minY = Math.floor((surfaceWorld.y - coverMetres) / CONSUMER_CELL_METRES);
+  const maxY = Math.floor((surfaceWorld.y + coverMetres) / CONSUMER_CELL_METRES);
+  const minZ = Math.floor((surfaceWorld.z - coverMetres) / CONSUMER_CELL_METRES);
+  const maxZ = Math.floor((surfaceWorld.z + coverMetres) / CONSUMER_CELL_METRES);
+  const filtered = viewBinding.isFiltered;
+  for (let gx = minX; gx <= maxX; gx += 1) {
+    for (let gy = minY; gy <= maxY; gy += 1) {
+      for (let gz = minZ; gz <= maxZ; gz += 1) {
+        const bucket = grid.get(packPowerCoords3D(gx, gy, gz));
         if (bucket === undefined) continue;
         for (let i = 0; i < bucket.length; i += 1) {
           const entry = bucket[i];
-          if (entry !== undefined && withinPlanarDistance(pos, entry.point, coverMetres)) {
+          if (entry !== undefined && vec3DistanceSq(surfaceWorld, entry.surfaceWorld) <= coverSq) {
             const cSlot = slotOf(store, entry.id);
-            if (cSlot >= 0) matchedSlots.push(cSlot);
+            if (cSlot >= 0 && (!filtered || viewBinding.includesSlot(cSlot))) {
+              matchedSlots.push(cSlot);
+            }
           }
         }
-      }
-    }
-  } else {
-    const includesFn = (s: number) => viewBinding.includesSlot(s);
-    for (const cSlot of viewBinding.collectSlots()) {
-      const point = getConsumerPowerPoint(store, cSlot, includesFn);
-      if (point !== null && withinPlanarDistance(pos, point, coverMetres)) {
-        matchedSlots.push(cSlot);
       }
     }
   }
@@ -374,27 +402,32 @@ export function resolvePowerSuppliers(building: PowerConsumer): readonly PowerSu
   if (point === null) {
     return EMPTY_SUPPLIERS;
   }
+  const pointSurface = surfaceWorldOf(point);
 
   const cache = getOrCreatePowerCache(store);
   const grid = ensureNodeGrid(store, cache);
-  const cx = Math.floor(point.x / NODE_CELL_GRIDS);
-  const cy = Math.floor(point.y / NODE_CELL_GRIDS);
+  const cx = Math.floor(pointSurface.x / NODE_CELL_METRES);
+  const cy = Math.floor(pointSurface.y / NODE_CELL_METRES);
+  const cz = Math.floor(pointSurface.z / NODE_CELL_METRES);
 
   const matchedSlots: number[] = [];
   for (let dx = -1; dx <= 1; dx += 1) {
     for (let dy = -1; dy <= 1; dy += 1) {
-      const bucket = grid.get(packPowerCoords(cx + dx, cy + dy));
-      if (bucket === undefined) continue;
-      for (let i = 0; i < bucket.length; i += 1) {
-        const candidate = bucket[i];
-        if (
-          candidate !== undefined &&
-          candidate.coverRadius > 0 &&
-          withinPlanarDistance(candidate.pos, point, candidate.coverRadius)
-        ) {
-          const nSlot = slotOf(store, candidate.id);
-          if (nSlot >= 0 && viewBinding.includesSlot(nSlot)) {
-            matchedSlots.push(nSlot);
+      for (let dz = -1; dz <= 1; dz += 1) {
+        const bucket = grid.get(packPowerCoords3D(cx + dx, cy + dy, cz + dz));
+        if (bucket === undefined) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const candidate = bucket[i];
+          if (
+            candidate !== undefined &&
+            candidate.coverRadius > 0 &&
+            vec3DistanceSq(candidate.surfaceWorld, pointSurface) <=
+              candidate.coverRadius * candidate.coverRadius
+          ) {
+            const nSlot = slotOf(store, candidate.id);
+            if (nSlot >= 0 && viewBinding.includesSlot(nSlot)) {
+              matchedSlots.push(nSlot);
+            }
           }
         }
       }
@@ -414,7 +447,7 @@ export function resolvePowerSuppliers(building: PowerConsumer): readonly PowerSu
 }
 
 /**
- * Resolves `building`'s effective power reception plug point in factory grid coordinates.
+ * Resolves `building`'s effective power reception plug point in unified planetary grid coordinates.
  */
 export function resolvePowerPlug(building: PowerConsumer): Vector3 {
   const { viewBinding, store, slot } = requireLiveHandleInfo(building, undefined, "power consumer");

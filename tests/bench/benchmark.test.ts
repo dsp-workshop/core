@@ -19,6 +19,7 @@ import {
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
 import { BUILDING_SPECS, type BuildingItemId } from "../../src/catalog.js";
+import { PLANET_ZONES } from "../../src/math/planet.js";
 
 interface BenchmarkRow {
   readonly scale: number;
@@ -34,14 +35,128 @@ interface BenchmarkRow {
   readonly redoMs: number;
   readonly fullCloneMs: number;
   readonly subsetCloneMs: number;
+  readonly sparseMerge50Ms: number;
+  readonly coldDiagMs?: number;
+  readonly incrDiagMs?: number;
+  readonly merge200Ms?: number;
+  readonly merge2kMs?: number;
   readonly bpExportMs?: number;
   readonly bpImportMs?: number;
+  readonly bpAreas?: number;
+}
+
+const ALL_SPECIALTY_ITEMS = [
+  ItemId.ChemicalPlant,
+  ItemId.OilRefinery,
+  ItemId.MiniatureParticleCollider,
+  ItemId.MatrixLab,
+  ItemId.TrafficMonitor,
+  ItemId.SprayCoater,
+  ItemId.Fractionator,
+  ItemId.DepotMkI,
+  ItemId.DepotMkII,
+  ItemId.StorageTank,
+  ItemId.PlanetaryLogisticsStation,
+  ItemId.InterstellarLogisticsStation,
+  ItemId.WindTurbine,
+  ItemId.ThermalPowerPlant,
+  ItemId.SolarPanel,
+  ItemId.Accumulator,
+  ItemId.RayReceiver,
+  ItemId.EnergyExchanger,
+  ItemId.ArtificialStar,
+  ItemId.MiniFusionPowerPlant,
+  ItemId.GeothermalPowerStation,
+  ItemId.MiningMachine,
+  ItemId.WaterPump,
+  ItemId.OilExtractor,
+  ItemId.AdvancedMiningMachine,
+  ItemId.EMRailEjector,
+  ItemId.VerticalLaunchingSilo,
+  ItemId.AutomaticPiler,
+  ItemId.LogisticsDistributor,
+  ItemId.GaussTurret,
+  ItemId.LaserTurret,
+  ItemId.ImplosionCannon,
+  ItemId.PlasmaTurret,
+  ItemId.MissileTurret,
+  ItemId.JammerTower,
+  ItemId.SignalTower,
+  ItemId.PlanetaryShieldGenerator,
+  ItemId.BattlefieldAnalysisBase,
+  ItemId.SRPlasmaTurret,
+  ItemId.HoloBeacon,
+] as const;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[sorted.length >> 1] ?? 0;
 }
 
 /**
- * Deterministically synthesizes a valid factory across all 18 supported building kinds:
- * 56% belts (chained in local segments), 24% sorters, 10% assemblers, 6% smelters, 2% splitters,
- * 1% power nodes (Tesla, Wireless, Substation), and 1% specialty logistics/chemical/oil/collider/lab/storage.
+ * Generates deterministic non-overlapping planetary coordinates covering all 21 zones
+ * (`y in [-245, +245]`). Steps `z` layers only when a scale exceeds single-layer surface capacity.
+ */
+function buildPlanetCoordCursor(): () => { x: number; y: number; z: number } {
+  // Latitude-compensated spherical grid cursor on z = 0 starting at the equator-most band
+  // so 10k-100k facilities sit cleanly on ground with non-overlapping spacing.
+  const usableZones = [...PLANET_ZONES]
+    .sort((a, b) => Math.abs(a.minRow + a.maxRow) - Math.abs(b.minRow + b.maxRow))
+    .map((zone) => ({
+      minRow: zone.minRow,
+      maxRow: zone.maxRow,
+      longitudeGrids: zone.longitudeGrids,
+      stepX: zone.stepX,
+    }));
+  let zLayer = 0;
+  let zoneIdx = 0;
+  let row = usableZones[0]!.minRow;
+  let col = 0;
+  const rowStep = 3;
+
+  return () => {
+    const z = usableZones[zoneIdx]!;
+    const out = { x: Math.fround(col * z.stepX), y: Math.fround(row), z: zLayer };
+    const cosLat = Math.max(0.08, Math.cos((Math.abs(row) * 2 * Math.PI) / 1000));
+    const colStep = Math.max(3, Math.ceil(3.5 / (z.stepX * cosLat)));
+    col += colStep;
+    if (col >= z.longitudeGrids) {
+      col = 0;
+      row += rowStep;
+      if (row > z.maxRow) {
+        zoneIdx += 1;
+        if (zoneIdx >= usableZones.length) {
+          zoneIdx = 0;
+          zLayer += 4;
+        }
+        row = usableZones[zoneIdx]!.minRow;
+      }
+    }
+    return out;
+  };
+}
+
+function buildSpacedCoordCursor(): () => { x: number; y: number; z: number } {
+  // Places wide-spacing buildings >= 38 m apart across mid/equatorial latitude rows on z = 0.
+  const rows = [-60, -25, 10, 45, 95, -95, 135, -135];
+  let rowIdx = 0;
+  let lonDeg = 0;
+  return () => {
+    const y = rows[rowIdx % rows.length]!;
+    const cosLat = Math.max(0.25, Math.cos((Math.abs(y) * 2 * Math.PI) / 1000));
+    const x = Math.fround(lonDeg % 1000);
+    lonDeg += Math.ceil(38 / (1.25789 * cosLat));
+    if (lonDeg >= 960) {
+      lonDeg = (rowIdx * 17) % 30;
+      rowIdx += 1;
+    }
+    return { x, y: Math.fround(y), z: 0 };
+  };
+}
+
+/**
+ * Deterministically synthesizes a full-planet factory covering ALL 48 supported `BuildingKind`s
+ * across all 21 planetary zones (`[-245, +245]`).
  */
 function synthesizeFactory(targetBuildings: number): {
   readonly factory: Factory;
@@ -49,14 +164,14 @@ function synthesizeFactory(targetBuildings: number): {
   readonly asmIds: readonly number[];
   readonly expectedChecksum: number;
 } {
-  const beltCount = Math.round(targetBuildings * 0.56);
-  const sorterCount = Math.round(targetBuildings * 0.24);
-  const asmCount = Math.round(targetBuildings * 0.1);
-  const smelterCount = Math.round(targetBuildings * 0.06);
+  const beltCount = Math.round(targetBuildings * 0.54);
+  const sorterCount = Math.round(targetBuildings * 0.22);
+  let asmCount = Math.round(targetBuildings * 0.09);
+  const smelterCount = Math.round(targetBuildings * 0.05);
   const splitterCount = Math.round(targetBuildings * 0.02);
-  const teslaCount = Math.floor(targetBuildings * 0.005);
-  const wirelessCount = Math.floor(targetBuildings * 0.0025);
-  const subCount = Math.floor(targetBuildings * 0.0025);
+  const teslaCount = Math.max(1, Math.floor(targetBuildings * 0.004));
+  const wirelessCount = Math.max(1, Math.floor(targetBuildings * 0.002));
+  const subCount = Math.max(1, Math.floor(targetBuildings * 0.002));
   const remaining =
     targetBuildings -
     (beltCount +
@@ -68,42 +183,85 @@ function synthesizeFactory(targetBuildings: number): {
       wirelessCount +
       subCount);
 
-  const otherPerKind = Math.floor(remaining / 10);
-  const otherRem = remaining - otherPerKind * 10;
+  const otherPerKind = Math.floor(remaining / ALL_SPECIALTY_ITEMS.length);
+  const otherRem = remaining - otherPerKind * ALL_SPECIALTY_ITEMS.length;
+
+  // Cap planet-limited and wide-spacing kinds at realistic counts; route surplus to assemblers.
+  const isWideSpacing = (itemId: number): boolean =>
+    itemId === ItemId.PlanetaryShieldGenerator ||
+    itemId === ItemId.InterstellarLogisticsStation ||
+    itemId === ItemId.PlanetaryLogisticsStation ||
+    itemId === ItemId.AdvancedMiningMachine ||
+    itemId === ItemId.WindTurbine ||
+    itemId === ItemId.GeothermalPowerStation ||
+    itemId === ItemId.EMRailEjector ||
+    itemId === ItemId.PlasmaTurret ||
+    itemId === ItemId.SRPlasmaTurret ||
+    itemId === ItemId.BattlefieldAnalysisBase;
+  const specialtyCap = (itemId: number): number => {
+    if (isWideSpacing(itemId)) return 10;
+    if (itemId === ItemId.HoloBeacon) return 120;
+    return 15;
+  };
+  const specialtyCounts = ALL_SPECIALTY_ITEMS.map((itemId, k) => {
+    const raw = Math.max(1, otherPerKind + (k < otherRem ? 1 : 0));
+    const cap = specialtyCap(itemId);
+    if (raw > cap) {
+      asmCount += raw - cap;
+      return cap;
+    }
+    return raw;
+  });
 
   const beltIds: number[] = [];
   const asmIds: number[] = [];
   let expectedChecksum = 0;
 
+  const nextCoord = buildPlanetCoordCursor();
+  const nextSpacedCoord = buildSpacedCoordCursor();
   const factory = createFactory();
   editFactory(factory, (d) => {
-    const gridWidth = 2000;
-    let placed = 0;
-
-    const placeCoord = (idx: number, z = 0) => {
-      const col = idx % gridWidth;
-      const row = Math.floor(idx / gridWidth);
-      const x = Math.fround(col * 2);
-      const y = Math.fround(350 + row * 2);
-      expectedChecksum += x + y + z;
-      return { x, y, z };
+    const placeCoord = (zOffset = 0) => {
+      const p = nextCoord();
+      const z = zOffset === 0 ? p.z : Math.fround(p.z + zOffset);
+      expectedChecksum += p.x + p.y + z;
+      return { x: p.x, y: p.y, z };
     };
 
-    // 1. Conveyor belts (Mk.I / Mk.II / Mk.III), paired adjacently per 8-segment lane
+    // 1. Conveyor belts (seed 1 belt per zone so all 21 zones are guaranteed populated)
     const beltItems = [
       ItemId.ConveyorBeltMkI,
       ItemId.ConveyorBeltMkII,
       ItemId.ConveyorBeltMkIII,
     ] as const;
+    let placedBelts = 0;
+    for (let zIdx = 0; zIdx < PLANET_ZONES.length && placedBelts < beltCount; zIdx += 1) {
+      const zone = PLANET_ZONES[zIdx]!;
+      const x = 0;
+      const y = Math.fround(Math.floor((zone.minRow + zone.maxRow) / 2));
+      const z = 20;
+      expectedChecksum += x + y + z;
+      const belt = d.buildings.add({
+        itemId: beltItems[zIdx % 3] ?? ItemId.ConveyorBeltMkIII,
+        position: { x, y, z },
+        yaw: 0,
+      });
+      beltIds.push(belt.id);
+      placedBelts += 1;
+    }
+
     let prevBelt: ReturnType<typeof d.buildings.add> | null = null;
-    for (let i = 0; i < beltCount; i += 1) {
-      const laneIdx = Math.floor(i / 8);
-      const stepInLane = i % 8;
-      const baseCol = (laneIdx % 1000) * 2;
-      const baseRow = Math.floor(laneIdx / 1000) * 9;
-      const x = Math.fround(baseCol);
+    for (let i = placedBelts; i < beltCount; i += 1) {
+      const localIdx = i - placedBelts;
+      const laneIdx = Math.floor(localIdx / 8);
+      const stepInLane = localIdx % 8;
+      const meridianIdx = laneIdx % 200;
+      const stripe = Math.floor(laneIdx / 200);
+      const rowBands = [-158, -133, -83, -40, 0, 40, 77, 127, 152, 177];
+      const baseRow = rowBands[stripe % rowBands.length]!;
+      const z = 20 + Math.floor(stripe / rowBands.length) * 2;
+      const x = Math.fround((meridianIdx * 5) % 1000);
       const y = Math.fround(baseRow + stepInLane);
-      const z = 0;
       expectedChecksum += x + y + z;
       const belt = d.buildings.add({
         itemId: beltItems[i % 3] ?? ItemId.ConveyorBeltMkIII,
@@ -123,10 +281,10 @@ function synthesizeFactory(targetBuildings: number): {
       }
       prevBelt = belt;
       beltIds.push(belt.id);
-      placed += 1;
     }
 
-    // 2. Sorters
+    // 2. Sorters on elevated z = 1 (ground-optional) along meridional north-south spans
+    //    (x = meridian * 5 + 2, offset cleanly from elevated belt lanes at meridian * 5, z = 2+).
     const sorterItems = [
       ItemId.SorterMkI,
       ItemId.SorterMkII,
@@ -134,9 +292,19 @@ function synthesizeFactory(targetBuildings: number): {
       ItemId.PileSorter,
     ] as const;
     const identity = { x: 0, y: 0, z: 0, w: 1 } as const;
+    const sorterRowBands = [-158, -133, -83, -40, 0, 40, 77, 127, 152, 177];
     for (let i = 0; i < sorterCount; i += 1) {
-      const pos = placeCoord(placed, 0);
-      const outPos = { x: Math.fround(pos.x + 1), y: pos.y, z: pos.z };
+      const laneIdx = Math.floor(i / 4);
+      const stepInLane = i % 4;
+      const meridianIdx = laneIdx % 200;
+      const stripe = Math.floor(laneIdx / 200);
+      const baseRow = sorterRowBands[stripe % sorterRowBands.length]!;
+      const z = 19 + Math.floor(stripe / sorterRowBands.length) * 2;
+      const x = Math.fround((meridianIdx * 5 + 2) % 1000);
+      const y = Math.fround(baseRow + stepInLane * 3);
+      expectedChecksum += x + y + z;
+      const pos = { x, y, z };
+      const outPos = { x, y: Math.fround(y + 2), z };
       const s = d.buildings.add({
         itemId: sorterItems[i % 4] ?? ItemId.SorterMkIII,
         input: { position: pos, rotation: identity },
@@ -145,7 +313,6 @@ function synthesizeFactory(targetBuildings: number): {
       if (i % 16 === 0) {
         s.filterId = ItemId.CopperIngot;
       }
-      placed += 1;
     }
 
     // 3. Assembling machines
@@ -156,7 +323,7 @@ function synthesizeFactory(targetBuildings: number): {
       ItemId.ReComposingAssembler,
     ] as const;
     for (let i = 0; i < asmCount; i += 1) {
-      const pos = placeCoord(placed, 0);
+      const pos = placeCoord(0);
       const asm = d.buildings.add({
         itemId: asmItems[i % 4] ?? ItemId.AssemblingMachineMkIII,
         position: pos,
@@ -167,7 +334,6 @@ function synthesizeFactory(targetBuildings: number): {
         if (i % 4 === 0) asm.forceAcceleration = true;
       }
       asmIds.push(asm.id);
-      placed += 1;
     }
 
     // 4. Smelters
@@ -177,62 +343,50 @@ function synthesizeFactory(targetBuildings: number): {
       ItemId.NegentropySmelter,
     ] as const;
     for (let i = 0; i < smelterCount; i += 1) {
-      const pos = placeCoord(placed, 0);
       const sm = d.buildings.add({
         itemId: smelterItems[i % 3] ?? ItemId.ArcSmelter,
-        position: pos,
+        position: placeCoord(0),
       });
       if (sm.kind === BuildingKind.Smelter) {
         sm.recipeId = RecipeId.IronIngot;
       }
-      placed += 1;
     }
 
     // 5. Splitters
     const splitterLayouts = [SplitterLayout.A, SplitterLayout.B, SplitterLayout.C] as const;
     for (let i = 0; i < splitterCount; i += 1) {
-      const pos = placeCoord(placed, 0);
       d.buildings.add({
         itemId: ItemId.Splitter,
         layout: splitterLayouts[i % 3] ?? SplitterLayout.A,
-        position: pos,
+        position: placeCoord(0),
       });
-      placed += 1;
     }
 
-    // 6. Power grid
+    // 6. Power nodes
     for (let i = 0; i < teslaCount; i += 1) {
-      d.buildings.add({ itemId: ItemId.TeslaTower, position: placeCoord(placed, 0) });
-      placed += 1;
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: placeCoord(0) });
     }
     for (let i = 0; i < wirelessCount; i += 1) {
-      d.buildings.add({ itemId: ItemId.WirelessPowerTower, position: placeCoord(placed, 0) });
-      placed += 1;
+      d.buildings.add({ itemId: ItemId.WirelessPowerTower, position: placeCoord(0) });
     }
     for (let i = 0; i < subCount; i += 1) {
-      d.buildings.add({ itemId: ItemId.SatelliteSubstation, position: placeCoord(placed, 0) });
-      placed += 1;
+      d.buildings.add({ itemId: ItemId.SatelliteSubstation, position: placeCoord(0) });
     }
 
-    // 7. Remaining 10 building kinds
-    const specialtyItems = [
-      ItemId.ChemicalPlant,
-      ItemId.OilRefinery,
-      ItemId.MiniatureParticleCollider,
-      ItemId.MatrixLab,
-      ItemId.TrafficMonitor,
-      ItemId.SprayCoater,
-      ItemId.Fractionator,
-      ItemId.DepotMkI,
-      ItemId.DepotMkII,
-      ItemId.StorageTank,
-    ] as const;
-    for (let k = 0; k < specialtyItems.length; k += 1) {
-      const countForKind = otherPerKind + (k < otherRem ? 1 : 0);
-      const itemId = specialtyItems[k] ?? ItemId.StorageTank;
+    // 7. All remaining 40 building kinds (total 48/48 kinds)
+    for (let k = 0; k < ALL_SPECIALTY_ITEMS.length; k += 1) {
+      const countForKind = specialtyCounts[k]!;
+      const itemId = ALL_SPECIALTY_ITEMS[k]!;
+      const useSpaced = isWideSpacing(itemId);
       for (let i = 0; i < countForKind; i += 1) {
-        const pos = placeCoord(placed, 0);
-        const b = d.buildings.add({ itemId, position: pos });
+        const rawPos = useSpaced ? nextSpacedCoord() : placeCoord(0);
+        if (useSpaced) {
+          expectedChecksum += rawPos.x + rawPos.y + rawPos.z;
+        }
+        const b = d.buildings.add({
+          itemId,
+          position: rawPos,
+        } as Parameters<typeof d.buildings.add>[0]);
         if (b.kind === BuildingKind.Lab) {
           b.recipeId = RecipeId.ElectromagneticMatrix;
         } else if (b.kind === BuildingKind.ChemicalPlant) {
@@ -241,8 +395,9 @@ function synthesizeFactory(targetBuildings: number): {
           b.recipeId = RecipeId.PlasmaRefining;
         } else if (b.kind === BuildingKind.MiniatureParticleCollider) {
           b.recipeId = RecipeId.Deuterium;
+        } else if (b.kind === BuildingKind.HoloBeacon && i < 8) {
+          b.comment = `Beacon #${i}`;
         }
-        placed += 1;
       }
     }
   });
@@ -272,69 +427,58 @@ function measureSoaFootprintBytes(factory: Factory): number {
   );
 }
 
-interface BenchmarkRow {
-  readonly scale: number;
-  readonly soaBytes: number;
-  readonly bytesPerBuilding: number;
-  readonly scanMs: number;
-  readonly encodeMs: number;
-  readonly decodeMs: number;
-  readonly snapshotBytes: number;
-  readonly editMs: number;
-  readonly patchBytes: number;
-  readonly undoMs: number;
-  readonly redoMs: number;
-  readonly fullCloneMs: number;
-  readonly subsetCloneMs: number;
-  readonly diagnoseMs?: number;
-  readonly diagnoseMergeMs?: number;
-  readonly bpExportMs?: number;
-  readonly bpImportMs?: number;
-}
-
 function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): BenchmarkRow {
   const { factory, beltIds, asmIds, expectedChecksum } = synthesizeFactory(scale);
-  expect(factory.buildings.columns.count).toBe(scale);
-  if (scale >= 10_000) {
-    const kindsSeen = new Set<BuildingKind>();
-    const itemIds = factory.buildings.columns.itemId;
-    for (let i = 0; i < itemIds.length; i += 1) {
-      const id = itemIds[i] as BuildingItemId | undefined;
-      if (id !== undefined) {
-        kindsSeen.add(BUILDING_SPECS[id].kind);
-      }
+  expect(factory.buildings.columns.count).toBeGreaterThanOrEqual(scale);
+  const actualCount = factory.buildings.columns.count;
+
+  const kindsSeen = new Set<BuildingKind>();
+  const itemIds = factory.buildings.columns.itemId;
+  for (let i = 0; i < itemIds.length; i += 1) {
+    const id = itemIds[i] as BuildingItemId | undefined;
+    if (id !== undefined) {
+      kindsSeen.add(BUILDING_SPECS[id].kind);
     }
-    expect(kindsSeen.size).toBe(18);
   }
+  expect(kindsSeen.size).toBe(48);
 
   const soaBytes = measureSoaFootprintBytes(factory);
-  const bytesPerBuilding = soaBytes / scale;
+  const bytesPerBuilding = soaBytes / actualCount;
 
-  // 1. Zero-copy dense columns linear scan
-  const tScan0 = performance.now();
-  const { posX, posY, posZ, count } = factory.buildings.columns;
-  let sum = 0;
-  for (let i = 0; i < count; i += 1) {
-    sum += (posX[i] ?? 0) + (posY[i] ?? 0) + (posZ[i] ?? 0);
+  // 1. Zero-copy dense columns linear scan (median of 3)
+  const scanSamples: number[] = [];
+  for (let r = 0; r < 3; r += 1) {
+    const t0 = performance.now();
+    const { posX, posY, posZ, count } = factory.buildings.columns;
+    let sum = 0;
+    for (let i = 0; i < count; i += 1) {
+      sum += (posX[i] ?? 0) + (posY[i] ?? 0) + (posZ[i] ?? 0);
+    }
+    scanSamples.push(performance.now() - t0);
+    if (r === 0) expect(sum).toBeCloseTo(expectedChecksum, 0);
   }
-  const scanMs = performance.now() - tScan0;
-  expect(sum).toBeCloseTo(expectedChecksum, 0);
+  const scanMs = median(scanSamples);
 
-  // 2. Binary v1 encode/decode
-  let encodeMs = 0;
-  let decodeMs = 0;
-  let snapshotBytesLen = 0;
-  {
+  // 2. Binary v1 encode/decode (median of 3)
+  const encSamples: number[] = [];
+  let snapshotBytes!: Uint8Array;
+  for (let r = 0; r < 3; r += 1) {
     const tEnc0 = performance.now();
-    const snapshotBytes = encodeFactory(factory);
-    encodeMs = performance.now() - tEnc0;
-    snapshotBytesLen = snapshotBytes.byteLength;
-
-    const tDec0 = performance.now();
-    const decoded = decodeFactory(snapshotBytes);
-    decodeMs = performance.now() - tDec0;
-    expect(decoded.buildings.columns.count).toBe(scale);
+    snapshotBytes = encodeFactory(factory);
+    encSamples.push(performance.now() - tEnc0);
   }
+  const encodeMs = median(encSamples);
+  const snapshotBytesLen = snapshotBytes.byteLength;
+
+  const decSamples: number[] = [];
+  let decoded!: Factory;
+  for (let r = 0; r < 3; r += 1) {
+    const tDec0 = performance.now();
+    decoded = decodeFactory(snapshotBytes);
+    decSamples.push(performance.now() - tDec0);
+  }
+  const decodeMs = median(decSamples);
+  expect(decoded.buildings.columns.count).toBe(actualCount);
 
   // 3. Incremental editFactory() + createHistory() undo/redo
   const history = createHistory(factory);
@@ -360,81 +504,153 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
   const patchBytes = history.steps[0]?.byteLength ?? 0;
 
   const tUndo0 = performance.now();
-  const undone = history.undo();
+  expect(history.undo()).toBe(true);
   const undoMs = performance.now() - tUndo0;
-  expect(undone).toBe(true);
 
   const tRedo0 = performance.now();
-  const redone = history.redo();
+  expect(history.redo()).toBe(true);
   const redoMs = performance.now() - tRedo0;
-  expect(redone).toBe(true);
   history.undo();
   history.dispose();
 
-  // 4. Full clone & subset clone
-  let fullCloneMs = 0;
-  {
-    const tClone0 = performance.now();
-    const fullClone = cloneFactory(factory);
-    fullCloneMs = performance.now() - tClone0;
-    expect(fullClone.buildings.columns.count).toBe(scale);
-  }
+  // 4. Full clone, subset clone, and sparse 50-building merge into a draft
+  const tClone0 = performance.now();
+  const fullClone = cloneFactory(factory);
+  const fullCloneMs = performance.now() - tClone0;
+  expect(fullClone.buildings.columns.count).toBe(actualCount);
 
-  let subsetCloneMs = 0;
-  {
-    const selection = Array.from(
-      factory.buildings.columns.buildingId.subarray(0, Math.min(1000, scale)),
-    );
-    const tSub0 = performance.now();
-    const subClone = cloneFactory(filterFactory(factory, selection));
-    subsetCloneMs = performance.now() - tSub0;
-    expect(subClone.buildings.columns.count).toBe(selection.length);
-  }
+  const selection = Array.from(
+    factory.buildings.columns.buildingId.subarray(0, Math.min(1000, actualCount)),
+  );
+  const tSub0 = performance.now();
+  const subClone = cloneFactory(filterFactory(factory, selection));
+  const subsetCloneMs = performance.now() - tSub0;
+  expect(subClone.buildings.columns.count).toBe(selection.length);
 
-  // 5. Incremental BVH diagnostics & ghost merge diagnostics (up to 100k target scale)
-  let diagnoseMs: number | undefined;
-  let diagnoseMergeMs: number | undefined;
+  const sparse50 = filterFactory(factory, selection.slice(0, 50));
+  const mergeDest = createFactory();
+  const tSparse0 = performance.now();
+  editFactory(mergeDest, (d) => {
+    d.merge(sparse50);
+  });
+  const sparseMerge50Ms = performance.now() - tSparse0;
+  expect(mergeDest.buildings.size).toBe(50);
+
+  // 5. Cold vs incremental diagnoseFactory + realistic cross-zone diagnoseMerge workloads
+  let coldDiagMs: number | undefined;
+  let incrDiagMs: number | undefined;
+  let merge200Ms: number | undefined;
+  let merge2kMs: number | undefined;
   if (scale <= 100_000) {
-    const ghost = createFactory();
-    editFactory(ghost, (d) => {
-      for (let i = 0; i < 4; i += 1) {
-        d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: i * 4, y: 0, z: 0 } });
-        d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: i, y: 1, z: 0 } });
+    // 200-building 2-area blueprint crossing 28.8 deg N (with ejectors, ILS, Tesla, and belts)
+    const ghost2Area = createFactory();
+    editFactory(ghost2Area, (d) => {
+      for (let i = 0; i < 50; i += 1) {
+        const x = (i * 5) % 1000;
+        const b0 = d.buildings.add({
+          itemId: ItemId.ConveyorBeltMkIII,
+          position: { x, y: 79, z: 0 },
+        });
+        const b1 = d.buildings.add({
+          itemId: ItemId.ConveyorBeltMkIII,
+          position: { x, y: 80, z: 0 },
+        });
+        const b2 = d.buildings.add({
+          itemId: ItemId.ConveyorBeltMkIII,
+          position: { x, y: 81, z: 0 },
+        });
+        d.buildings.connect(b0, b1);
+        d.buildings.connect(b1, b2);
+        const cap =
+          i % 10 === 0
+            ? ItemId.EMRailEjector
+            : i % 15 === 0
+              ? ItemId.InterstellarLogisticsStation
+              : ItemId.TeslaTower;
+        d.buildings.add({ itemId: cap, position: { x, y: 77, z: 0 } });
       }
     });
-    // Warm up BVH once, then measure incremental diagnoseFactory + diagnoseMerge
-    diagnoseFactory(factory);
-    editFactory(factory, (d) => {
-      const first = d.buildings.get(beltIds[0] ?? 1);
-      if (first?.kind === BuildingKind.ConveyorBelt) {
-        first.itemId = ItemId.ConveyorBeltMkII;
-      }
-    });
-    const tDiag0 = performance.now();
-    diagnoseFactory(factory);
-    diagnoseMs = performance.now() - tDiag0;
 
-    const tMergeDiag0 = performance.now();
-    diagnoseMerge(factory, ghost, { origin: { x: 0, y: 0, z: 0 } });
-    diagnoseMergeMs = performance.now() - tMergeDiag0;
+    // 2,000-building single-band blueprint pasted Band 0 -> Band 1 (yaw=90, xScale=1.25)
+    const ghost2k = createFactory();
+    editFactory(ghost2k, (d) => {
+      for (let i = 0; i < 1000; i += 1) {
+        const x = (i % 50) * 4;
+        const y = -20 + Math.floor(i / 50) * 2;
+        d.buildings.add({ itemId: ItemId.ConveyorBeltMkIII, position: { x, y, z: 0 } });
+        d.buildings.add({
+          itemId:
+            i % 20 === 0
+              ? ItemId.EMRailEjector
+              : i % 5 === 0
+                ? ItemId.TeslaTower
+                : ItemId.AssemblingMachineMkI,
+          position: { x: x + 2, y, z: 0 },
+        });
+      }
+    });
+
+    const coldSamples: number[] = [];
+    for (let r = 0; r < 3; r += 1) {
+      const fresh = cloneFactory(factory);
+      const tCold0 = performance.now();
+      diagnoseFactory(fresh);
+      coldSamples.push(performance.now() - tCold0);
+    }
+    coldDiagMs = median(coldSamples);
+    diagnoseFactory(factory);
+
+    const incrSamples: number[] = [];
+    for (let r = 0; r < 3; r += 1) {
+      editFactory(factory, (d) => {
+        const first = d.buildings.get(beltIds[r] ?? 1);
+        if (first?.kind === BuildingKind.ConveyorBelt) {
+          const { x, y, z } = first.position;
+          d.buildings.remove(first);
+          d.buildings.add({ itemId: ItemId.ConveyorBeltMkII, position: { x, y, z: z + 1 } });
+        }
+      });
+      const tIncr0 = performance.now();
+      diagnoseFactory(factory);
+      incrSamples.push(performance.now() - tIncr0);
+    }
+    incrDiagMs = median(incrSamples);
+
+    const tMerge200 = performance.now();
+    diagnoseMerge(factory, ghost2Area, {
+      origin: { x: 0, y: 80, z: 0 },
+      anchor: { x: 0, y: 180, z: 0 },
+    });
+    merge200Ms = performance.now() - tMerge200;
+
+    const tMerge2k = performance.now();
+    diagnoseMerge(factory, ghost2k, {
+      origin: { x: 0, y: 0, z: 0 },
+      anchor: { x: 0, y: 105, z: 0 },
+      yaw: 90,
+    });
+    merge2kMs = performance.now() - tMerge2k;
   }
 
   let bpExportMs: number | undefined;
   let bpImportMs: number | undefined;
+  let bpAreas: number | undefined;
   if (includeBlueprintRoundTrip) {
     const tBpOut0 = performance.now();
     const bp = factoryToBlueprint(factory, { shortDesc: `Benchmark ${scale}` });
     bpExportMs = performance.now() - tBpOut0;
-    expect(bp.buildings).toHaveLength(scale);
+    bpAreas = bp.areas.length;
+    expect(bp.buildings).toHaveLength(actualCount);
+    expect(bp.areas).toHaveLength(21);
 
     const tBpIn0 = performance.now();
     const roundTripped = blueprintToFactory(bp);
     bpImportMs = performance.now() - tBpIn0;
-    expect(roundTripped.buildings.columns.count).toBe(scale);
+    expect(roundTripped.buildings.columns.count).toBe(actualCount);
   }
 
   return {
-    scale,
+    scale: actualCount,
     soaBytes,
     bytesPerBuilding,
     scanMs,
@@ -447,17 +663,27 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
     redoMs,
     fullCloneMs,
     subsetCloneMs,
-    diagnoseMs,
-    diagnoseMergeMs,
+    sparseMerge50Ms,
+    coldDiagMs,
+    incrDiagMs,
+    merge200Ms,
+    merge2kMs,
     bpExportMs,
     bpImportMs,
+    bpAreas,
   };
 }
 
-describe("@dspws/core 10k-500k SoA & Blueprint projection benchmarks", () => {
-  it("benchmarks 10k, 50k, 100k (with blueprint round-trip), and 500k synthetic 18-kind factories", {
+describe("@dspws/core 10k-500k full-planet 48-kind 21-zone benchmarks", () => {
+  it("benchmarks 10k, 50k, 100k (with 21-area blueprint round-trip), and 500k full-planet 48-kind factories", {
     timeout: 60_000,
   }, () => {
+    // JIT warm-up across all 48 kinds before collecting timed rows
+    const warmup = synthesizeFactory(2_000).factory;
+    diagnoseFactory(warmup);
+    decodeFactory(encodeFactory(warmup));
+    blueprintToFactory(factoryToBlueprint(warmup));
+
     const scales: Array<{ readonly n: number; readonly withBlueprint: boolean }> = [
       { n: 10_000, withBlueprint: true },
       { n: 50_000, withBlueprint: false },
@@ -472,26 +698,30 @@ describe("@dspws/core 10k-500k SoA & Blueprint projection benchmarks", () => {
 
     const lines = [
       "",
-      "| Scale | SoA Bytes (B/bldg) | Scan (ms) | Encode (ms) | Decode (ms) | Snapshot | Edit (ms) | Patch (B) | Undo/Redo (ms) | Full Clone (ms) | Subset Clone 1k (ms) | Diag / Merge (ms) | BP Export / Import (ms) |",
-      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| Scale | SoA (B/bldg) | Scan (ms) | Enc / Dec (ms) | Snapshot | Edit / Patch | Undo/Redo (ms) | Clone / Sub1k / Merge50 (ms) | Cold / Incr Diag (ms) | Merge 200b / 2k (ms) | 21z BP Exp / Imp (ms) |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ];
     for (const r of rows) {
       const bpCol =
         r.bpExportMs !== undefined && r.bpImportMs !== undefined
-          ? `${r.bpExportMs.toFixed(1)} / ${r.bpImportMs.toFixed(1)}`
+          ? `${r.bpExportMs.toFixed(1)} / ${r.bpImportMs.toFixed(1)} (${r.bpAreas}z)`
           : "—";
       const diagCol =
-        r.diagnoseMs !== undefined && r.diagnoseMergeMs !== undefined
-          ? `${r.diagnoseMs.toFixed(2)} / ${r.diagnoseMergeMs.toFixed(2)}`
+        r.coldDiagMs !== undefined && r.incrDiagMs !== undefined
+          ? `${r.coldDiagMs.toFixed(1)} / ${r.incrDiagMs.toFixed(2)}`
+          : "—";
+      const mergeCol =
+        r.merge200Ms !== undefined && r.merge2kMs !== undefined
+          ? `${r.merge200Ms.toFixed(2)} / ${r.merge2kMs.toFixed(2)}`
           : "—";
       lines.push(
-        `| ${r.scale.toLocaleString("en-US")} | ${r.soaBytes.toLocaleString("en-US")} (${r.bytesPerBuilding.toFixed(1)}) | ${r.scanMs.toFixed(2)} | ${r.encodeMs.toFixed(1)} | ${r.decodeMs.toFixed(1)} | ${(r.snapshotBytes / (1024 * 1024)).toFixed(2)} MB | ${r.editMs.toFixed(2)} | ${r.patchBytes} | ${r.undoMs.toFixed(2)} / ${r.redoMs.toFixed(2)} | ${r.fullCloneMs.toFixed(1)} | ${r.subsetCloneMs.toFixed(2)} | ${diagCol} | ${bpCol} |`,
+        `| ${r.scale.toLocaleString("en-US")} | ${r.bytesPerBuilding.toFixed(1)} | ${r.scanMs.toFixed(2)} | ${r.encodeMs.toFixed(1)} / ${r.decodeMs.toFixed(1)} | ${(r.snapshotBytes / (1024 * 1024)).toFixed(2)} MB | ${r.editMs.toFixed(2)} / ${r.patchBytes}B | ${r.undoMs.toFixed(2)} / ${r.redoMs.toFixed(2)} | ${r.fullCloneMs.toFixed(1)} / ${r.subsetCloneMs.toFixed(2)} / ${r.sparseMerge50Ms.toFixed(2)} | ${diagCol} | ${mergeCol} | ${bpCol} |`,
       );
     }
     const mem = process.memoryUsage();
     lines.push(
       "",
-      `Process memory after 500k suite: heapUsed=${(mem.heapUsed / (1024 * 1024)).toFixed(1)} MB, arrayBuffers=${(mem.arrayBuffers / (1024 * 1024)).toFixed(1)} MB`,
+      `Process memory after 500k 48-kind suite: heapUsed=${(mem.heapUsed / (1024 * 1024)).toFixed(1)} MB, arrayBuffers=${(mem.arrayBuffers / (1024 * 1024)).toFixed(1)} MB`,
     );
     console.info(lines.join("\n"));
 
@@ -499,6 +729,26 @@ describe("@dspws/core 10k-500k SoA & Blueprint projection benchmarks", () => {
     expect(mem.heapUsed).toBeLessThan(1024 * 1024 * 1024);
     for (const row of rows) {
       expect(row.bytesPerBuilding).toBeCloseTo(55, 0);
+    }
+    const row100k = rows[2]!;
+    const row500k = rows[3]!;
+    // Jitter-resilient regression guardrails for default CI / `pnpm check`
+    expect(row100k.coldDiagMs).toBeLessThan(1000);
+    expect(row100k.incrDiagMs).toBeLessThan(20);
+    expect(row100k.sparseMerge50Ms).toBeLessThan(10);
+    expect(row500k.decodeMs).toBeLessThan(350);
+    expect(row500k.sparseMerge50Ms).toBeLessThan(10);
+    expect(row100k.merge200Ms).toBeLessThan(150);
+    expect(row100k.merge2kMs).toBeLessThan(500);
+    expect(row100k.bpExportMs).toBeLessThan(2000);
+    expect(row100k.bpImportMs).toBeLessThan(2000);
+    // Strict hardware target gates (opt-in via `DSPWS_BENCH_STRICT=1 pnpm bench`)
+    if (process.env.DSPWS_BENCH_STRICT === "1") {
+      expect(row100k.coldDiagMs).toBeLessThan(441.6);
+      expect(row100k.incrDiagMs).toBeLessThan(5);
+      expect(row100k.sparseMerge50Ms).toBeLessThan(5);
+      expect(row500k.decodeMs).toBeLessThan(150);
+      expect(row500k.sparseMerge50Ms).toBeLessThan(5);
     }
   });
 });

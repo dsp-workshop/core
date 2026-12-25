@@ -5,11 +5,17 @@
  * Game-rule fidelity:
  * - Native squared-metre placement limits are enforced at edit time: belt-to-belt (`<= 5.3`),
  *   belt-to-port / port-to-belt (`<= 16`, or `<= 28` for OilExtractor due to its wider base),
- *   sorter-to-belt (`<= 5`), and strict slot coincidence (`<= 1e-8` grid squared) for sorters
- *   attached to facility slots.
+ *   sorter-to-belt (`<= 5`), and strict slot coincidence (`<= 1e-4 m²` in 3D world metres,
+ *   i.e. `0.01 m` radius) for sorters attached to facility slots.
+ * - Edit-time vs diagnostics boundary: this module enforces hard topological and placement-reach
+ *   invariants immediately during edits, while soft blueprint-paste rules (collisions, belt overlap,
+ *   sorter skew, spacing, height/latitude bounds) are evaluated later by `diagnostics/index.ts`.
  * - Capacity invariants: a conveyor belt supports at most 1 outgoing link, 3 merging incoming
- *   belts (`BELT_INPUT_CAPACITY`), and 8 sorter endpoints (`BELT_SORTER_CAPACITY`), and cannot
- *   mix port links with conflicting belt links on the same end.
+ *   belts (`BELT_INPUT_CAPACITY`), and 8 sorter endpoints (`BELT_SORTER_CAPACITY`). Each belt node
+ *   takes a single port-link role (either port-fed or port-draining) and cannot mix port links
+ *   with conflicting belt links on the same end.
+ * - Sorter endpoint sub-indices: `0` is output, `1` is input (`connectBeltToSorter` uses `1`,
+ *   `connectSorterToBelt` uses `0`, matching `SORTER_ENDPOINT`).
  * - Native DSP allows any building port to attach a belt in either direction (input or output),
  *   so `connectBeltToPort`, `connectPortToBelt`, and `reverseBeltChain` intentionally do not
  *   enforce fixed-direction ports.
@@ -39,23 +45,24 @@ import {
   slotOf,
 } from "../engine/factory-store.js";
 import {
+  computePlanetaryBearingYaw,
+  computeSphericalSlotGrid,
+  computeSphericalSlotWorld,
+} from "../math/planet.js";
+import {
   exchangeRotation,
   type Quaternion,
   quatMultiply,
-  toGrid,
   toWorld,
-  transformVec3ByQuat,
   type Vector3,
-  vec3Add,
   vec3DistanceSq,
-  yawQuaternion,
 } from "../math/vec3.js";
 
 const BELT_CONNECTION_MAX_DIST_SQ = Math.fround(5.3);
 const PORT_CONNECTION_MAX_DIST_SQ = Math.fround(16);
 const OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ = Math.fround(28);
 const SORTER_BELT_MAX_DIST_SQ = Math.fround(5);
-const SORTER_SLOT_COINCIDENCE_MAX_DIST_SQ = Math.fround(1e-8);
+const SORTER_SLOT_COINCIDENCE_MAX_WORLD_DIST_SQ = Math.fround(1e-4);
 
 function getPortConnectionMaxDistSq(kindCode: number): number {
   return kindCode === KIND_CODE.OilExtractor
@@ -86,7 +93,7 @@ function readSorterEndPos(store: FactoryStore, slot: number, end: "in" | "out"):
   };
 }
 
-/** Computes world-grid coordinates of a building's slot at `slotIndex`. */
+/** Computes unified planetary grid coordinates of a building's slot at `slotIndex`. */
 export function computeSlotWorldGridPosition(
   store: FactoryStore,
   buildingSlot: number,
@@ -99,8 +106,7 @@ export function computeSlotWorldGridPosition(
     throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Slot index ${slotIndex} out of range.`);
   }
   const buildingPos = readSlotPos(store, buildingSlot);
-  const yawQuat = yawQuaternion(store.yaw[buildingSlot] ?? 0);
-  return vec3Add(buildingPos, toGrid(transformVec3ByQuat(slotPose.position, yawQuat)));
+  return computeSphericalSlotGrid(buildingPos, store.yaw[buildingSlot] ?? 0, slotPose.position);
 }
 
 function hasAvailableBeltSorterEndpoint(store: FactoryStore, beltSlot: number): boolean {
@@ -225,7 +231,7 @@ export function connectBeltToBelt(
   session.connect(EDGE_KIND.BeltToBelt, fromBeltId, 0, toBeltId, 0);
 }
 
-/** Connects `beltId` output into `portBuildingId` port `portIndex` (distSq <= 16.0). */
+/** Connects `beltId` output into `portBuildingId` port `portIndex` (distSq <= 16.0, or <= 28.0 for OilExtractor). */
 export function connectBeltToPort(
   session: EditSession,
   beltId: number,
@@ -285,7 +291,7 @@ export function connectBeltToPort(
   session.connect(EDGE_KIND.BeltToPort, beltId, 0, portBuildingId, portIndex);
 }
 
-/** Connects `portBuildingId` port `portIndex` into `beltId` input (distSq <= 16.0). */
+/** Connects `portBuildingId` port `portIndex` into `beltId` input (distSq <= 16.0, or <= 28.0 for OilExtractor). */
 export function connectPortToBelt(
   session: EditSession,
   portBuildingId: number,
@@ -408,7 +414,7 @@ export function connectBeltToSorter(
   session.connect(EDGE_KIND.BeltToSorter, beltId, 0, sorterId, 1, validOffset);
 }
 
-/** Connects `sorterId`'s output endpoint to `beltId` at signed tick `offset` (distSq <= 5.0). */
+/** Connects `sorterId`'s output endpoint (sub-index `0`) to `beltId` at signed tick `offset` (distSq <= 5.0). */
 export function connectSorterToBelt(
   session: EditSession,
   sorterId: number,
@@ -471,7 +477,7 @@ export function connectSorterToBelt(
   session.connect(EDGE_KIND.SorterToBelt, sorterId, 0, beltId, 0, validOffset);
 }
 
-/** Connects `slotBuildingId` slot `slotIndex` to `sorterId` input endpoint (distSq <= 1e-8). */
+/** Connects `slotBuildingId` slot `slotIndex` to `sorterId` input endpoint (distSq <= 1e-4 m², 0.01 m radius). */
 export function connectSlotToSorter(
   session: EditSession,
   slotBuildingId: number,
@@ -528,9 +534,18 @@ export function connectSlotToSorter(
     );
   }
 
-  const slotPos = computeSlotWorldGridPosition(store, buildingSlot, slotIndex);
-  const endPos = readSorterEndPos(store, sorterSlot, "in");
-  if (vec3DistanceSq(endPos, slotPos) > SORTER_SLOT_COINCIDENCE_MAX_DIST_SQ) {
+  const slotPose =
+    BUILDING_SPECS[(store.itemId[buildingSlot] ?? 0) as BuildingItemId].slotPoses[slotIndex];
+  if (slotPose === undefined) {
+    throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Slot index ${slotIndex} out of range.`);
+  }
+  const slotWorld = computeSphericalSlotWorld(
+    readSlotPos(store, buildingSlot),
+    store.yaw[buildingSlot] ?? 0,
+    slotPose.position,
+  );
+  const endWorld = toWorld(readSorterEndPos(store, sorterSlot, "in"));
+  if (vec3DistanceSq(endWorld, slotWorld) > SORTER_SLOT_COINCIDENCE_MAX_WORLD_DIST_SQ) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
       "Sorter input endpoint must coincide with the facility slot.",
@@ -594,9 +609,18 @@ export function connectSorterToSlot(
     );
   }
 
-  const slotPos = computeSlotWorldGridPosition(store, buildingSlot, slotIndex);
-  const endPos = readSorterEndPos(store, sorterSlot, "out");
-  if (vec3DistanceSq(endPos, slotPos) > SORTER_SLOT_COINCIDENCE_MAX_DIST_SQ) {
+  const slotPose =
+    BUILDING_SPECS[(store.itemId[buildingSlot] ?? 0) as BuildingItemId].slotPoses[slotIndex];
+  if (slotPose === undefined) {
+    throw new FactoryError(FactoryErrorCode.OUT_OF_RANGE, `Slot index ${slotIndex} out of range.`);
+  }
+  const slotWorld = computeSphericalSlotWorld(
+    readSlotPos(store, buildingSlot),
+    store.yaw[buildingSlot] ?? 0,
+    slotPose.position,
+  );
+  const endWorld = toWorld(readSorterEndPos(store, sorterSlot, "out"));
+  if (vec3DistanceSq(endWorld, slotWorld) > SORTER_SLOT_COINCIDENCE_MAX_WORLD_DIST_SQ) {
     throw new FactoryError(
       FactoryErrorCode.OUT_OF_RANGE,
       "Sorter output endpoint must coincide with the facility slot.",
@@ -987,6 +1011,7 @@ export function reverseBeltChain(session: EditSession, startBeltId: number): voi
   while (true) {
     const outSlot = store.beltOutSlot[down] ?? -1;
     if (outSlot < 0) break;
+    // Stop at side branches or symmetric Y-junctions where this belt is not the downstream node's main input.
     if (resolveMainInputSlot(store, outSlot) !== down) break;
     if (visited.has(outSlot)) {
       const headSlot =
@@ -1119,17 +1144,18 @@ export function reverseBeltChain(session: EditSession, startBeltId: number): voi
 
     let newYaw = (((cur.yaw + 180) % 360) + 360) % 360;
     if (n > 1) {
-      if (next && Math.hypot(next.x - cur.x, next.y - cur.y) > 1e-4) {
-        newYaw =
-          ((Math.round((Math.atan2(next.x - cur.x, next.y - cur.y) * 180) / Math.PI) % 360) + 360) %
-          360;
-      } else if (prev && Math.hypot(cur.x - prev.x, cur.y - prev.y) > 1e-4) {
-        newYaw =
-          ((Math.round((Math.atan2(cur.x - prev.x, cur.y - prev.y) * 180) / Math.PI) % 360) + 360) %
-          360;
+      const fwdYaw = next ? computePlanetaryBearingYaw(cur.x, cur.y, next.x, next.y) : null;
+      if (fwdYaw !== null) {
+        newYaw = ((Math.round(fwdYaw) % 360) + 360) % 360;
+      } else if (prev) {
+        const backYaw = computePlanetaryBearingYaw(prev.x, prev.y, cur.x, cur.y);
+        if (backYaw !== null) {
+          newYaw = ((Math.round(backYaw) % 360) + 360) % 360;
+        }
       }
     }
 
+    // Preserve flat (0°) and inverted (±180°) tilt values; negate only non-zero bank angles.
     const newTilt = Math.abs(cur.tilt) > 1e-4 && Math.abs(cur.tilt) < 179.99 ? -cur.tilt : cur.tilt;
 
     session.setDenseField(id, "yaw", newYaw, true);
@@ -1195,7 +1221,7 @@ export function reverseSorter(session: EditSession, sorterId: number): void {
     disconnectSorterEndpoint(session, sorterId, "out");
   }
 
-  // 2. Swap endpoint positions and flip both endpoint rotations 180° around local up.
+  // 2. Swap endpoint positions and flip both endpoint rotations 180° around Unity local +Y (up).
   const nextInRot = flipSorterEndpointRotation(oldOutRot);
   const nextOutRot = flipSorterEndpointRotation(oldInRot);
   session.setSorterPoses(sorterId, {

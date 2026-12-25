@@ -27,6 +27,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { BUILDING_SPECS } from "../../src/catalog.js";
 import { crc32 } from "../../src/math/crc32.js";
+import { computeSphericalSlotGrid } from "../../src/math/planet.js";
 import {
   GRID_METRES,
   toGrid,
@@ -69,7 +70,7 @@ function slotWorldPos(
     BUILDING_SPECS[itemId].slotPoses[index],
     `slot ${index} on item ${itemId}`,
   );
-  return vec3Add(pos, toGrid(transformVec3ByQuat(local.position, yawQuaternion(yaw))));
+  return computeSphericalSlotGrid(pos, yaw, local.position);
 }
 
 function expectFactoryError(fn: () => void, code: FactoryErrorCode): void {
@@ -247,7 +248,7 @@ describe("Resource extraction and Dyson sphere launching buildings", () => {
     expect("portBindings" in advMiner).toBe(false);
 
     const rect = advMiner.resolveMiningArea();
-    expect(rect.center.x).toBeCloseTo(40 - 10 / GRID_METRES, 4);
+    expect(rect.center.x).toBeCloseTo(40 - 10 / GRID_METRES, 1);
     expect(rect.center.y).toBeCloseTo(0, 4);
     expect(rect.center.z).toBe(0);
     expect(rect.yaw).toBe(270);

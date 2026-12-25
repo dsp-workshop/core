@@ -236,19 +236,19 @@ export interface Building {
   readonly itemId: BuildingItemId;
 }
 
-/** Base read-only handle for single-pose upright buildings placed at a grid coordinate with horizontal yaw (`float32`). */
+/** Base read-only handle for single-pose upright buildings placed at a unified planetary grid coordinate with horizontal yaw (`float32`). */
 export interface UprightBuilding extends Building {
-  /** Building position in factory grid coordinates. */
+  /** Building position in unified planetary grid coordinates (`x` mod `1000`, `y ∈ [-245, +245]`, `z` elevation layers). */
   readonly position: Vector3;
-  /** Horizontal yaw angle around the vertical axis in degrees. */
+  /** Horizontal yaw angle in degrees, clockwise from `+Y` North. */
   readonly yaw: number;
 }
 
 /** Shared initialization options for {@link UprightBuilding} (`yaw` defaults to `0`). */
 export interface UprightBuildingInitOptions {
-  /** Building position in factory grid coordinates. */
+  /** Building position in unified planetary grid coordinates (`x` mod `1000`, `y ∈ [-245, +245]`, `z` elevation layers). */
   readonly position: Vector3;
-  /** Horizontal yaw angle around the vertical axis in degrees (defaults to `0`). */
+  /** Horizontal yaw angle in degrees, clockwise from `+Y` North (defaults to `0`). */
   readonly yaw?: number;
 }
 

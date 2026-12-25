@@ -11,7 +11,7 @@ import {
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
 import { BUILDING_SPECS } from "../../src/catalog.js";
-import { toGrid, transformVec3ByQuat, vec3Add, yawQuaternion } from "../../src/math/vec3.js";
+import { computeSphericalSlotGrid } from "../../src/math/planet.js";
 
 function mustAt<T>(items: readonly T[], index: number): T {
   const value = items[index];
@@ -27,7 +27,7 @@ function slotWorldPos(
 ) {
   const local = BUILDING_SPECS[itemId].slotPoses[index];
   if (local === undefined) throw new Error(`Missing slot ${index}`);
-  return vec3Add(pos, toGrid(transformVec3ByQuat(local.position, yawQuaternion(yaw))));
+  return computeSphericalSlotGrid(pos, yaw, local.position);
 }
 
 function expectFactoryError(fn: () => void, code: FactoryErrorCode): void {
