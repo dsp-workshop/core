@@ -5,6 +5,12 @@ All notable changes to `@dspws/core` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-25
+
+### Added
+
+- Added `DiagnosticCode.SORTER_OVERLAP` to detect same-tier sorters that collapse onto identical native blueprint deduplication coordinates, and `DiagnosticCode.SORTER_BURIED` to detect sorters buried underground.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

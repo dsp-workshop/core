@@ -1,6 +1,6 @@
 {
   "name": "@dspws/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Dyson Sphere Program factory topology engine, native collision and placement diagnostics, binary snapshots, and lossless blueprint projection.",
   "license": "MIT",
   "type": "module",
