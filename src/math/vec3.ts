@@ -259,6 +259,43 @@ export function toWorld(local: Vector3): Vector3 {
   };
 }
 
+/**
+ * Computes the squared 3D spherical world distance between `(ax, ay, az)` and `(bx, by, bz)` in
+ * `float32` without allocating intermediate `Vector3` objects. Bit-identical to
+ * `vec3DistanceSq(toWorld({ x: ax, y: ay, z: az }), toWorld({ x: bx, y: by, z: bz }))`.
+ */
+export function toWorldDistanceSq(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+): number {
+  const latA = Math.fround(Math.fround(ay) * GRID_ANGLE);
+  const lonA = Math.fround(Math.fround(ax) * GRID_ANGLE);
+  const cosA = Math.fround(Math.cos(latA));
+  const radA = Math.fround(SURFACE_RADIUS + Math.fround(Math.fround(az) * LAYER_METRES));
+  const wax = Math.fround(Math.fround(cosA * Math.fround(Math.sin(lonA))) * radA);
+  const way = Math.fround(Math.fround(Math.sin(latA)) * radA);
+  const waz = Math.fround(Math.fround(-cosA * Math.fround(Math.cos(lonA))) * radA);
+
+  const latB = Math.fround(Math.fround(by) * GRID_ANGLE);
+  const lonB = Math.fround(Math.fround(bx) * GRID_ANGLE);
+  const cosB = Math.fround(Math.cos(latB));
+  const radB = Math.fround(SURFACE_RADIUS + Math.fround(Math.fround(bz) * LAYER_METRES));
+  const wbx = Math.fround(Math.fround(cosB * Math.fround(Math.sin(lonB))) * radB);
+  const wby = Math.fround(Math.fround(Math.sin(latB)) * radB);
+  const wbz = Math.fround(Math.fround(-cosB * Math.fround(Math.cos(lonB))) * radB);
+
+  const dx = Math.fround(wax - wbx);
+  const dy = Math.fround(way - wby);
+  const dz = Math.fround(waz - wbz);
+  return Math.fround(
+    Math.fround(Math.fround(dx * dx) + Math.fround(dy * dy)) + Math.fround(dz * dz),
+  );
+}
+
 /** Creates a Unity Y-up axis yaw quaternion from `degrees`. */
 export function yawQuaternion(degrees: number): Quaternion {
   const radians = Math.fround(Math.fround(Math.fround(degrees) % 360) * RADIANS_PER_DEGREE_F32);

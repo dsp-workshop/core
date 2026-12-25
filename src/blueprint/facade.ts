@@ -18,7 +18,7 @@ import {
  * Projects a {@link Factory} or filtered {@link FactoryView} into a native DSP {@link Blueprint} structure.
  *
  * Validates that all visible building endpoints lie within buildable planetary latitude rows
- * (`[-245, +245]`). Factories confined to a single latitude band project to a single-area
+ * (`[-250, +250]`). Factories confined to a single latitude band project to a single-area
  * blueprint (`areas.length === 1`) using that band's local longitude pitch; factories spanning
  * multiple bands split along native tropic boundaries (`areas.length >= 2`) using the minimum
  * circular longitude arc and native tropic anchor offsets. Connections or stacks pointing outside
@@ -39,10 +39,16 @@ export function projectFactoryToBlueprint(factory: FactoryView, options?: Bluepr
  * Projects a decoded native DSP {@link Blueprint} into a new {@link Factory} in unified planetary
  * coordinates `(x_eq, y_lat, z)`.
  *
- * Single-area blueprints (`areas.length === 1`) are centered onto the equatorial latitude band
- * (`[-80, +80]`). Multi-area blueprints (`areas.length > 1`) reconstruct their exact absolute
- * planetary latitude rows from the unique adjacent `areaSegments` tropic sequence, preserve
- * native `areaIndex = 0` overflow offsets, and normalize `x` modulo `1000`. Strictly rejects any
+ * Equatorial single-area blueprints (`areas.length === 1`, `areaSegments === 200`) preserve raw
+ * `(localOffsetX, localOffsetY)` at `stepX = 1` when `localOffsetY` lies within `[-80, +80]`,
+ * centering `y` onto `[-80, +80]` only on overflow. Non-equatorial single-area blueprints carry no
+ * absolute row anchor in native DSP, so they project into their matching northern latitude band
+ * using native `stepX` (starting at `band.firstRow`, shifting northward within the band only if
+ * needed to keep explicit connections within native spherical distance limits) and wrap `x` modulo
+ * `1000`; unknown `areaSegments` or heights exceeding that band's row capacity throw
+ * `INVALID_BLUEPRINT`. Multi-area blueprints (`areas.length > 1`) reconstruct their exact absolute
+ * planetary latitude rows from the unique adjacent `areaSegments` tropic sequence, preserve native
+ * `areaIndex = 0` overflow offsets, and normalize `x` modulo `1000`. Strictly rejects any
  * unsupported or unknown building item ID (such as non-ground items or modded/future buildings
  * outside the 48 supported ground kinds) with {@link FactoryError}.
  *

@@ -670,7 +670,9 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     });
     const highLatBeltBp = factoryToBlueprint(highLatBelt);
     expect(mustAt(highLatBeltBp.areas, 0).areaSegments).toBe(160);
-    const highLatBelts = [...blueprintToFactory(highLatBeltBp).buildings];
+    const highLatBeltRt = blueprintToFactory(highLatBeltBp);
+    expect(mustAt(factoryToBlueprint(highLatBeltRt).areas, 0).areaSegments).toBe(160);
+    const highLatBelts = [...highLatBeltRt.buildings];
     const firstBelt = mustAt(highLatBelts, 0);
     expect(firstBelt.kind === BuildingKind.ConveyorBelt && firstBelt.outputBelt?.id).toBe(
       mustAt(highLatBelts, 1).id,
@@ -691,17 +693,19 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     });
     const highLatSorterBp = factoryToBlueprint(highLatSorter);
     expect(mustAt(highLatSorterBp.areas, 0).areaSegments).toBe(120);
-    expect(blueprintToFactory(highLatSorterBp).buildings.size).toBe(2);
+    const highLatSorterRt = blueprintToFactory(highLatSorterBp);
+    expect(highLatSorterRt.buildings.size).toBe(2);
+    expect(mustAt(factoryToBlueprint(highLatSorterRt).areas, 0).areaSegments).toBe(120);
 
-    // Out-of-bounds latitude rows (|y| > 245) throw INVALID_BLUEPRINT
+    // Out-of-bounds latitude rows (|y| > 250) throw INVALID_BLUEPRINT
     const outOfLatNorth = createFactory();
     editFactory(outOfLatNorth, (d) => {
-      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 246, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 251, z: 0 } });
     });
     expectFactoryError(() => factoryToBlueprint(outOfLatNorth), FactoryErrorCode.INVALID_BLUEPRINT);
     const outOfLatSouth = createFactory();
     editFactory(outOfLatSouth, (d) => {
-      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: -246, z: 0 } });
+      d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: -251, z: 0 } });
     });
     expectFactoryError(() => factoryToBlueprint(outOfLatSouth), FactoryErrorCode.INVALID_BLUEPRINT);
 

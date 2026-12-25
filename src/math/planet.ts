@@ -2,8 +2,8 @@
  * Unified DSP spherical planet geometry and tangent-frame primitives.
  *
  * Single source of truth for:
- * - The 11 native latitude bands (`0..10`) and 21 directed planetary zones (`0..20`, south to north)
- *   on DSP's standard `segment = 200` sphere (`R = 200.2 m`, `0.36°/row`, buildable `[-245, +245]`).
+ * - The 12 native latitude bands (`0..11`) and 23 directed planetary zones (`0..22`, south to north)
+ *   on DSP's standard `segment = 200` sphere (`R = 200.2 m`, `0.36°/row`, buildable `[-250, +250]`).
  * - Periodic equatorial-angle longitude helpers (`x mod 1000`, shortest signed delta in `[-500, 500)`).
  * - Exact 3D tangent-frame orthonormal basis (`east, up, north`), quaternions matching Unity's
  *   `Maths.SphericalRotation(pos, yaw)`, and inverse spherical projection (`worldToPlanetGrid`).
@@ -39,11 +39,11 @@ export const LATITUDE_STEP_RAD = GRID_ANGLE;
 /** Degrees per meridional grid row (`360 / 1000 = 0.36 deg`). */
 export const DEGREES_PER_ROW = 0.36;
 
-/** Pole-most buildable meridional row index (`245 * 0.36° = 88.2°`). */
-export const MAX_BUILDABLE_ROW = 245;
+/** Pole-most buildable meridional row index (`250 * 0.36° = 90°`). */
+export const MAX_BUILDABLE_ROW = 250;
 
-/** Pole-most buildable planetary latitude in degrees (`88.2°`). */
-export const MAX_BUILDABLE_LATITUDE_DEG = 88.2;
+/** Pole-most buildable planetary latitude in degrees (`90°`). */
+export const MAX_BUILDABLE_LATITUDE_DEG = 90;
 
 /** Native DSP tolerance for aligning two meridians across a tropic boundary (`0.001 rad`). */
 export const TROPIC_OFFSET_RAD_EPSILON = 0.001;
@@ -51,7 +51,7 @@ export const TROPIC_OFFSET_RAD_EPSILON = 0.001;
 /** Equivalent tolerance in equatorial grid units (`0.001 / GRID_ANGLE ≈ 0.159 grids`). */
 export const TROPIC_OFFSET_EQ_EPSILON = TROPIC_OFFSET_RAD_EPSILON / GRID_ANGLE;
 
-/** Symmetric latitude band definition (`0..10`, equator to polar). */
+/** Symmetric latitude band definition (`0..11`, equator to polar). */
 export interface PlanetBand {
   readonly index: number;
   readonly firstRow: number;
@@ -65,7 +65,7 @@ export interface PlanetBand {
   readonly capacityRows: number;
 }
 
-/** Directed planetary latitude zone (`0..20`, ordered south to north). */
+/** Directed planetary latitude zone (`0..22`, ordered south to north). */
 export interface PlanetZone {
   readonly zoneIndex: number;
   readonly bandIndex: number;
@@ -98,9 +98,10 @@ const RAW_BANDS: readonly (readonly [number, number, number])[] = [
   [231, 235, 20],
   [236, 240, 16],
   [241, 245, 8],
+  [246, 250, 4],
 ];
 
-/** Precomputed symmetric DSP latitude bands (`0..10`). */
+/** Precomputed symmetric DSP latitude bands (`0..11`). */
 export const PLANET_BANDS: readonly PlanetBand[] = Object.freeze(
   RAW_BANDS.map(([firstRow, lastRow, areaSegments], index) => {
     const longitudeGrids = areaSegments * 5;
@@ -119,7 +120,7 @@ export const PLANET_BANDS: readonly PlanetBand[] = Object.freeze(
 
 function buildPlanetZones(): readonly PlanetZone[] {
   const zones: PlanetZone[] = [];
-  // Southern hemisphere: bands 10 down to 1 (ordered south -> north)
+  // Southern hemisphere: bands 11 down to 1 (ordered south -> north)
   for (let b = PLANET_BANDS.length - 1; b >= 1; b -= 1) {
     const band = PLANET_BANDS[b]!;
     zones.push(
@@ -151,7 +152,7 @@ function buildPlanetZones(): readonly PlanetZone[] {
       rows: eq.lastRow * 2 + 1,
     }),
   );
-  // Northern hemisphere: bands 1 up to 10 (ordered south -> north)
+  // Northern hemisphere: bands 1 up to 11 (ordered south -> north)
   for (let b = 1; b < PLANET_BANDS.length; b += 1) {
     const band = PLANET_BANDS[b]!;
     zones.push(
@@ -171,11 +172,60 @@ function buildPlanetZones(): readonly PlanetZone[] {
   return Object.freeze(zones);
 }
 
-/** Precomputed directed planetary latitude zones (`0..20`, south to north). */
+/** Precomputed directed planetary latitude zones (`0..22`, south to north). */
 export const PLANET_ZONES: readonly PlanetZone[] = buildPlanetZones();
 
 /** Index of the equatorial zone (`[-80, +80]`) in {@link PLANET_ZONES}. */
-export const EQUATORIAL_ZONE_INDEX = 10;
+export const EQUATORIAL_ZONE_INDEX = PLANET_BANDS.length - 1;
+
+/** Looks up the symmetric DSP latitude band (`0..11`) matching `areaSegments`, or `undefined`. */
+export function findBandByAreaSegments(areaSegments: number): PlanetBand | undefined {
+  for (let i = 0; i < PLANET_BANDS.length; i += 1) {
+    const band = PLANET_BANDS[i]!;
+    if (band.areaSegments === areaSegments) {
+      return band;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Returns `true` when latitude row `y` sits on the exact North or South Pole where DSP's
+ * `Maths.SphericalRotation` falls back from the meridian tangent frame to the fixed polar basis
+ * (`|cos(lat)| <= 1e-5`, covering exact `±250` and native float32 pole offsets like `±249.99975`).
+ */
+export function isPoleY(y: number): boolean {
+  if (!Number.isFinite(y) || Math.abs(Math.abs(y) - MAX_BUILDABLE_ROW) > 0.01) {
+    return false;
+  }
+  const cosLat = Math.fround(Math.cos(Math.fround(Math.fround(y) * GRID_ANGLE)));
+  return Math.abs(cosLat) <= 1e-5;
+}
+
+/**
+ * Checks whether a 2-zone source tropic pair `(srcZ0, srcZ1)` (ordered south-to-north after any
+ * 180° flip) may paste onto destination pair `(dstZ0, dstZ1)`.
+ *
+ * Mirrors native DSP `BlueprintUtils.SnapTropic`: ratio reuse is enabled only when the source's
+ * non-primary (pole-side) zone has `areaSegments > 4`. Polar-cap sources (`areaSegments === 4`)
+ * require exact segment equality, whereas non-polar sources (e.g. `16 -> 8`) may still paste
+ * by ratio onto the polar-cap boundary (`8 -> 4`).
+ */
+export function isTwoZoneTropicCompatible(
+  srcZ0: PlanetZone,
+  srcZ1: PlanetZone,
+  dstZ0: PlanetZone,
+  dstZ1: PlanetZone,
+): boolean {
+  const sourceTouchesPolarCap = srcZ0.areaSegments <= 4 || srcZ1.areaSegments <= 4;
+  if (sourceTouchesPolarCap) {
+    return srcZ0.areaSegments === dstZ0.areaSegments && srcZ1.areaSegments === dstZ1.areaSegments;
+  }
+  return (
+    Math.abs(srcZ0.areaSegments / srcZ1.areaSegments - dstZ0.areaSegments / dstZ1.areaSegments) <=
+    1e-4
+  );
+}
 
 /** Snaps a continuous latitude row `y` to the nearest integer row (half away from zero), matching DSP `GetSnappedLatitudeGridIdx`. */
 export function snapLatitudeRow(y: number): number {
@@ -194,7 +244,7 @@ const BAND_INDEX_BY_ABS_ROW = (() => {
   return table;
 })();
 
-/** Returns the directed zone index (`0..20`) containing integer latitude `row`, or `-1` outside `[-245, +245]`. */
+/** Returns the directed zone index (`0..22`) containing integer latitude `row`, or `-1` outside `[-250, +250]`. */
 export function getZoneIndexForRow(row: number): number {
   const absRow = Math.abs(row);
   if (absRow > MAX_BUILDABLE_ROW) return -1;
@@ -203,13 +253,13 @@ export function getZoneIndexForRow(row: number): number {
   return row < 0 ? EQUATORIAL_ZONE_INDEX - band : EQUATORIAL_ZONE_INDEX + band;
 }
 
-/** Returns the directed zone index (`0..20`) for continuous latitude `y`, or `-1` outside buildable bounds. */
+/** Returns the directed zone index (`0..22`) for continuous latitude `y`, or `-1` outside buildable bounds. */
 export function getZoneIndexForY(y: number): number {
   if (!Number.isFinite(y)) return -1;
   return getZoneIndexForRow(snapLatitudeRow(y));
 }
 
-/** Clamps continuous latitude `y` to the nearest valid zone index (`0..20`). */
+/** Clamps continuous latitude `y` to the nearest valid zone index (`0..22`). */
 export function clampZoneIndexForY(y: number): number {
   const row = snapLatitudeRow(Number.isFinite(y) ? y : 0);
   if (row < -MAX_BUILDABLE_ROW) return 0;
@@ -217,9 +267,9 @@ export function clampZoneIndexForY(y: number): number {
   return getZoneIndexForRow(row);
 }
 
-/** Returns `true` if `y` lies inside the buildable planetary latitude band range (`[-245, +245]`). */
+/** Returns `true` if `y` lies inside the buildable planetary latitude band range (`[-250, +250]`). */
 export function isBuildableY(y: number): boolean {
-  // Small `0.01` slack absorbs float32 rounding on entities placed at row `±245`.
+  // Small `0.01` slack absorbs float32 rounding on entities placed at row `±250`.
   return Number.isFinite(y) && Math.abs(y) <= MAX_BUILDABLE_ROW + 0.01;
 }
 
@@ -261,9 +311,9 @@ export function shortestLongitudeDelta(fromX: number, toX: number): number {
 }
 
 /**
- * Finds the starting directed zone index (`0..20`) whose contiguous sequence of `areaSegments`
+ * Finds the starting directed zone index (`0..22`) whose contiguous sequence of `areaSegments`
  * matches `segments` exactly (south to north). Every contiguous multi-area sequence (`length >= 2`)
- * across the 21 buildable zones is globally unique.
+ * across the 23 buildable zones is globally unique.
  */
 export function findZoneSequenceBySegments(segments: readonly number[]): number {
   const len = segments.length;
@@ -287,9 +337,12 @@ export function sphericalBasis(pos: Vector3): SphericalBasis {
   const center = toWorld(pos);
   const up = vec3Normalize(center);
   const eastRaw: Vector3 = { x: Math.fround(-up.z), y: 0, z: up.x };
-  // Fall back to world `+X` at the poles where `(-up.z, 0, up.x)` collapses to zero.
+  // Fall back to world `+X` at the poles using the exact same threshold as `isPoleY` and Unity's
+  // `Maths.SphericalRotation` (`Vector3.Cross(up, Vector3.up).normalized` `1e-5` magnitude epsilon).
   const east =
-    vec3LengthSq(eastRaw) > 1e-12 ? vec3Normalize(eastRaw) : ({ x: 1, y: 0, z: 0 } as Vector3);
+    !isPoleY(pos.y) && vec3LengthSq(eastRaw) > 1e-10
+      ? vec3Normalize(eastRaw)
+      : ({ x: 1, y: 0, z: 0 } as Vector3);
   const north = vec3Cross(east, up);
   return { center, up, east, north };
 }

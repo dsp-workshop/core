@@ -15,7 +15,7 @@
  */
 import type { BlueprintBuilding } from "@dspws/blueprint";
 import { type FactoryStore, KIND_CODE } from "../engine/factory-store.js";
-import { EQUATORIAL_GRIDS, shortestLongitudeDelta } from "../math/planet.js";
+import { EQUATORIAL_GRIDS, isPoleY, shortestLongitudeDelta } from "../math/planet.js";
 
 // Float64 angular step matching DSP's vertical-belt micro-slope formula; trig values within 1e-12 snap to exact 0.
 const GRID_RADIANS = (2 * Math.PI) / 1000;
@@ -279,8 +279,9 @@ export function normalizeVerticalBeltsOnImport(store: FactoryStore): void {
 
 /**
  * Re-applies DSP's native vertical-belt micro-slope taper to already area-local
- * {@link BlueprintBuilding} records. Single-area exports omit `areaStepXByIndex` (pitch `1`),
- * whereas multi-area exports pass per-band `areaStepX` so offsets convert from equatorial grids (`x_eq`).
+ * {@link BlueprintBuilding} records. Both single-area and multi-area exports pass per-area
+ * `areaStepXByIndex` (defaulting to equatorial pitch `1` when omitted) so tapers convert cleanly
+ * from equatorial grids (`x_eq`) into each band's local longitude pitch.
  */
 export function applyVerticalBeltOffsetsOnExport(
   store: FactoryStore,
@@ -307,15 +308,19 @@ export function applyVerticalBeltOffsetsOnExport(
       const rec = records[belt];
       if (rec === undefined) continue;
       const stepX = areaStepXByIndex?.[rec.areaIndex] ?? 1;
-      const dxLocal = stepX === 1 ? offset.x : Math.fround(offset.x / stepX);
       const fraction = Math.fround(Math.fround(sinkZ - (store.posZ[belt] ?? 0)) / dzTotal);
-      let nextX = Math.fround(rec.localOffsetX + Math.fround(dxLocal * fraction));
-      const areaMax = EQUATORIAL_GRIDS / stepX;
-      // `-0.5001` keeps a half-cell west overhang plus float32 epsilon aligned with `projection.ts`.
-      if (nextX < -0.5001) {
-        nextX = Math.fround(nextX + areaMax);
+      // Keep exact-pole `localOffsetX` strictly `0` (matching DSP `BlueprintUtils.GenerateBlueprintData`):
+      // longitude offsets at `y = ±250` are degenerate in 3D and would otherwise violate the pole-X invariant.
+      if (!isPoleY(store.posY[belt] ?? 0)) {
+        const dxLocal = stepX === 1 ? offset.x : Math.fround(offset.x / stepX);
+        let nextX = Math.fround(rec.localOffsetX + Math.fround(dxLocal * fraction));
+        const areaMax = EQUATORIAL_GRIDS / stepX;
+        // `-0.5001` keeps a half-cell west overhang plus float32 epsilon aligned with `projection.ts`.
+        if (nextX < -0.5001) {
+          nextX = Math.fround(nextX + areaMax);
+        }
+        rec.localOffsetX = nextX;
       }
-      rec.localOffsetX = nextX;
       rec.localOffsetY = Math.fround(rec.localOffsetY + Math.fround(offset.y * fraction));
     }
   }

@@ -60,6 +60,8 @@ import {
   computeSphericalSlotGrid,
   EQUATORIAL_GRIDS,
   isBuildableY,
+  isPoleY,
+  isTwoZoneTropicCompatible,
   localOffsetToWorld,
   PLANET_ZONES,
   TROPIC_OFFSET_EQ_EPSILON,
@@ -998,7 +1000,7 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
     };
     const yaw = store.yaw[slot] ?? 0;
 
-    // Latitude bounds check ([-245, +245])
+    // Latitude bounds check ([-250, +250])
     const outY =
       !isBuildableY(pos.y) ||
       (kindCode === KIND_CODE.Sorter && !isBuildableY(store.endPosY[slot] ?? 0));
@@ -2293,7 +2295,7 @@ function updateIncrementalDiagState(
  * Diagnoses a {@link Factory} or filtered {@link FactoryView} at its actual unified planetary
  * coordinates `(x_eq, y_lat, z)` against native DSP spherical blueprint-paste collision, belt
  * deduplication bucket overlap, ground/stack support, elevation, planetary latitude bounds
- * (`[-245, +245]`), sorter, and spacing rules.
+ * (`[-250, +250]`), sorter, and spacing rules.
  *
  * Buildings outside a filtered {@link FactoryView} are ignored.
  *
@@ -2593,24 +2595,11 @@ function getBeltDirectionWorld(
   return { outDir, inDir };
 }
 
-function checkMultiBandTropicPlacement(
-  sourceItems: readonly SourceItem[],
-  transform: ResolvedMergeTransform,
-  out: MergeDiagnostic[],
-): void {
-  const normYaw = ((Math.round(transform.yaw) % 360) + 360) % 360;
-  const yawDiff = Math.abs(transform.yaw - Math.round(transform.yaw));
-  if (yawDiff > 1e-3 || (normYaw !== 0 && normYaw !== 180)) {
-    pushMergeDiag(out, DiagnosticCode.BLUEPRINT_WRONG_TROPIC_RATIO, [], []);
-    return;
-  }
-
-  const srcMin = transform.sourceMinZoneIdx;
-  const srcMax = transform.sourceMaxZoneIdx;
-  const areaCount = srcMax - srcMin + 1;
-  const flipped = normYaw === 180;
-
-  // Measure transformed row bounds per source zone
+function scanMultiBandDestZones(sourceItems: readonly SourceItem[]): {
+  readonly outOfPolarRefs: DiagnosticRef[];
+  readonly destMinZone: number;
+  readonly destMaxZone: number;
+} {
   let destMinZone = PLANET_ZONES.length - 1;
   let destMaxZone = 0;
   const outOfPolarRefs: DiagnosticRef[] = [];
@@ -2631,6 +2620,56 @@ function checkMultiBandTropicPlacement(
       if (z2 > destMaxZone) destMaxZone = z2;
     }
   }
+  return { outOfPolarRefs, destMinZone, destMaxZone };
+}
+
+function checkTropicMeridianAlignment(
+  startZoneIdx: number,
+  areaCount: number,
+  rawShiftEq: number,
+  out: MergeDiagnostic[],
+): void {
+  const shiftEq = wrapLongitude(rawShiftEq);
+  for (let j = 0; j < areaCount; j += 1) {
+    const z = PLANET_ZONES[startZoneIdx + j]!;
+    const localShift = shiftEq / z.stepX;
+    if (Math.abs(localShift - Math.round(localShift)) > TROPIC_OFFSET_EQ_EPSILON) {
+      pushMergeDiag(out, DiagnosticCode.BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR, [], []);
+      return;
+    }
+  }
+}
+
+function checkMultiBandTropicPlacement(
+  sourceItems: readonly SourceItem[],
+  transform: ResolvedMergeTransform,
+  out: MergeDiagnostic[],
+): void {
+  const srcMin = transform.sourceMinZoneIdx;
+  const srcMax = transform.sourceMaxZoneIdx;
+  const areaCount = srcMax - srcMin + 1;
+
+  if (transform.isSamePolePivot) {
+    // A same-pole pivot spin preserves every building's latitude zone; validate polar bounds and
+    // shared meridian alignment for the effective longitude shift `poleSpinDeltaX`.
+    const { outOfPolarRefs } = scanMultiBandDestZones(sourceItems);
+    if (outOfPolarRefs.length > 0) {
+      pushMergeDiag(out, DiagnosticCode.BLUEPRINT_AREA_NOT_ENOUGH_SPACE, outOfPolarRefs, []);
+      return;
+    }
+    checkTropicMeridianAlignment(srcMin, areaCount, transform.poleSpinDeltaX, out);
+    return;
+  }
+
+  const normYaw = ((Math.round(transform.yaw) % 360) + 360) % 360;
+  const yawDiff = Math.abs(transform.yaw - Math.round(transform.yaw));
+  if (yawDiff > 1e-3 || (normYaw !== 0 && normYaw !== 180)) {
+    pushMergeDiag(out, DiagnosticCode.BLUEPRINT_WRONG_TROPIC_RATIO, [], []);
+    return;
+  }
+
+  const flipped = normYaw === 180;
+  const { outOfPolarRefs, destMinZone, destMaxZone } = scanMultiBandDestZones(sourceItems);
   if (outOfPolarRefs.length > 0) {
     pushMergeDiag(out, DiagnosticCode.BLUEPRINT_AREA_NOT_ENOUGH_SPACE, outOfPolarRefs, []);
     return;
@@ -2641,15 +2680,13 @@ function checkMultiBandTropicPlacement(
     return;
   }
 
-  // Check ratio (2-area) or exact segment sequence (3+ areas)
+  // Check 2-area ratio compatibility (polar-cap sources require exact match) or exact segment sequence (3+ areas)
   if (areaCount === 2) {
     const srcZ0 = PLANET_ZONES[flipped ? srcMax : srcMin]!;
     const srcZ1 = PLANET_ZONES[flipped ? srcMin : srcMax]!;
     const dstZ0 = PLANET_ZONES[destMinZone]!;
     const dstZ1 = PLANET_ZONES[destMaxZone]!;
-    const srcRatio = srcZ0.areaSegments / srcZ1.areaSegments;
-    const dstRatio = dstZ0.areaSegments / dstZ1.areaSegments;
-    if (Math.abs(srcRatio - dstRatio) > 1e-4) {
+    if (!isTwoZoneTropicCompatible(srcZ0, srcZ1, dstZ0, dstZ1)) {
       pushMergeDiag(out, DiagnosticCode.BLUEPRINT_WRONG_TROPIC_RATIO, [], []);
       return;
     }
@@ -2665,17 +2702,12 @@ function checkMultiBandTropicPlacement(
 
   // Check shared meridian alignment across every destination tropic boundary.
   // Works for same-segment, 2-area ratio-rescaled (`xScale != 1`), and 180-degree flipped pastes.
-  const shiftEq = wrapLongitude(
+  checkTropicMeridianAlignment(
+    destMinZone,
+    areaCount,
     transform.anchor.x - transform.origin.x * transform.cosYaw * transform.xScale,
+    out,
   );
-  for (let j = 0; j < areaCount; j += 1) {
-    const z = PLANET_ZONES[destMinZone + j]!;
-    const localShift = shiftEq / z.stepX;
-    if (Math.abs(localShift - Math.round(localShift)) > TROPIC_OFFSET_EQ_EPSILON) {
-      pushMergeDiag(out, DiagnosticCode.BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR, [], []);
-      return;
-    }
-  }
 }
 
 /**
@@ -2686,9 +2718,11 @@ function checkMultiBandTropicPlacement(
  *
  * Single-band sources automatically rescale local longitude pitch onto the destination latitude
  * band (supporting `0°/90°/180°/270°` rotation and slot-sorter re-snapping); multi-band sources
- * evaluate native `SnapTropic` rules (ratio reuse for 2-area layouts, exact segment sequence for
- * 3+ areas, shared meridian anchor alignment, and `180°` hemisphere flip). Pass an empty `target`
- * to test placing `source` at any latitude band or orientation without copying or mutating it.
+ * evaluate native `SnapTropic` rules (ratio reuse for non-polar-cap 2-area sources whose pole-side
+ * `areaSegments > 4`, exact segment equality for polar-cap 2-area sources and 3+ areas, shared
+ * meridian anchor alignment, and `180°` hemisphere flip). Pivoting around the same exact pole
+ * (`±250`) applies a rigid 3D spin around the planet's polar axis. Pass an empty `target` to test
+ * placing `source` at any latitude band or orientation without copying or mutating it.
  *
  * @param target - Existing destination factory or filtered ROI view (may be empty for standalone compatibility checks).
  * @param source - Incoming source factory or filtered ROI view.
@@ -2734,11 +2768,13 @@ export function diagnoseMerge(
       : getSyncedFactoryBvh(tgtStore);
   const queryScratch: number[] = [];
 
-  // 1. A pure east-west rigid shift rotates around the planet's polar axis, which is a 3D isometry:
-  //    pairwise distances, OBB overlaps, and sorter geometry stay invariant, so we reuse cached
-  //    self-diagnostics and strip only the 5 target/placement-dependent codes below.
+  // 1. A pure east-west rigid shift (or a same-pole rigid spin with zero Z change) rotates around
+  //    the planet's polar axis, which is a 3D isometry: pairwise distances, OBB overlaps, and
+  //    sorter geometry stay invariant, so we reuse cached self-diagnostics and strip only the
+  //    target/placement-dependent codes below.
   const isPureEastWestRigidShift =
     transform.isIdentity ||
+    (transform.isSamePolePivot && Math.abs(transform.anchor.z - transform.origin.z) <= 1e-6) ||
     (!transform.hasRotation &&
       Math.abs(transform.xScale - 1) <= 1e-6 &&
       Math.abs(transform.anchor.y - transform.origin.y) <= 1e-6 &&
@@ -2794,7 +2830,7 @@ export function diagnoseMerge(
     transformedYawByIdx[i] =
       kindCode === KIND_CODE.Sorter
         ? (srcStore.yaw[slot] ?? 0)
-        : transformScalarYaw(srcStore.yaw[slot] ?? 0, transform);
+        : transformScalarYaw(srcStore.yaw[slot] ?? 0, transform, srcStore.posY[slot] ?? 0, p);
   }
 
   // Re-snap slot-attached sorter endpoints in transformed preview space via computeSphericalSlotGrid
@@ -2894,6 +2930,8 @@ export function diagnoseMerge(
             w: sp.inRotW[sIdx] ?? 1,
           },
           transform,
+          srcStore.posY[slot] ?? 0,
+          pos,
         );
         outRot = transformLocalQuat(
           {
@@ -2903,6 +2941,8 @@ export function diagnoseMerge(
             w: sp.outRotW[sIdx] ?? 1,
           },
           transform,
+          srcStore.endPosY[slot] ?? srcStore.posY[slot] ?? 0,
+          endPos,
         );
       }
     }
@@ -2958,7 +2998,9 @@ export function diagnoseMerge(
   if (transform.isSingleZone) {
     const outOfLatRefs: DiagnosticRef[] = [];
     const crossTropicRefs: DiagnosticRef[] = [];
-    const anchorZoneIdx = clampZoneIndexForY(transform.anchor.y);
+    const anchorZoneIdx = transform.isSamePolePivot
+      ? transform.sourcePrimaryZoneIdx
+      : clampZoneIndexForY(transform.anchor.y);
     const anchorZone = PLANET_ZONES[anchorZoneIdx]!;
     const srcZone = PLANET_ZONES[transform.sourcePrimaryZoneIdx]!;
     const srcXs: number[] = [];
@@ -2977,9 +3019,15 @@ export function diagnoseMerge(
           crossTropicRefs.push(buildingRef(item.id));
         }
       }
-      srcXs.push(wrapLongitude(srcStore.posX[item.slot] ?? 0));
+      const srcY1 = srcStore.posY[item.slot] ?? 0;
+      if (!isPoleY(srcY1)) {
+        srcXs.push(wrapLongitude(srcStore.posX[item.slot] ?? 0));
+      }
       if (item.kindCode === KIND_CODE.Sorter) {
-        srcXs.push(wrapLongitude(srcStore.endPosX[item.slot] ?? 0));
+        const srcY2 = srcStore.endPosY[item.slot] ?? srcY1;
+        if (!isPoleY(srcY2)) {
+          srcXs.push(wrapLongitude(srcStore.endPosX[item.slot] ?? 0));
+        }
       }
     }
     if (outOfLatRefs.length > 0) {

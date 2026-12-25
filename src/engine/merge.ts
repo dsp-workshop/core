@@ -21,6 +21,11 @@ import type { FactoryMergeOptions } from "../contracts.js";
 import {
   clampZoneIndexForY,
   computeSphericalSlotGrid,
+  DEGREES_PER_ROW,
+  EQUATORIAL_GRIDS,
+  EQUATORIAL_ZONE_INDEX,
+  isPoleY,
+  isTwoZoneTropicCompatible,
   PLANET_ZONES,
   shortestLongitudeDelta,
   wrapLongitude,
@@ -66,11 +71,18 @@ export interface ResolvedMergeTransform {
   readonly xScale: number;
   /** Whether source endpoints span a single planetary zone (`true`) or multiple zones (`false`). */
   readonly isSingleZone: boolean;
-  /** Source latitude zone range (`0..20`). */
+  /** Source latitude zone range (`0..22`). */
   readonly sourceMinZoneIdx: number;
   readonly sourceMaxZoneIdx: number;
-  /** Source primary zone index (`0..20`, largest `areaSegments`, first south to north). */
+  /** Source primary zone index (`0..22`, largest `areaSegments`, first south to north). */
   readonly sourcePrimaryZoneIdx: number;
+  /**
+   * `true` when both `origin` and `anchor` sit on the same exact pole (`±250`), so horizontal
+   * `yaw` and `(anchor.x - origin.x)` act as a rigid 3D spin around the planet's polar axis.
+   */
+  readonly isSamePolePivot: boolean;
+  /** Effective equatorial longitude shift (grid units) for a same-pole rigid spin (`0` otherwise). */
+  readonly poleSpinDeltaX: number;
 }
 
 const IDENTITY_TRANSFORM: ResolvedMergeTransform = {
@@ -85,9 +97,11 @@ const IDENTITY_TRANSFORM: ResolvedMergeTransform = {
   localYawQuat: { x: 0, y: 0, z: 0, w: 1 },
   xScale: 1,
   isSingleZone: true,
-  sourceMinZoneIdx: 10,
-  sourceMaxZoneIdx: 10,
-  sourcePrimaryZoneIdx: 10,
+  sourceMinZoneIdx: EQUATORIAL_ZONE_INDEX,
+  sourceMaxZoneIdx: EQUATORIAL_ZONE_INDEX,
+  sourcePrimaryZoneIdx: EQUATORIAL_ZONE_INDEX,
+  isSamePolePivot: false,
+  poleSpinDeltaX: 0,
 };
 
 function computeTrigForClockwiseYaw(yaw: number): { readonly cos: number; readonly sin: number } {
@@ -119,17 +133,18 @@ export function resolveMergeTransform(options?: FactoryMergeOptions): ResolvedMe
   const yaw = options.yaw !== undefined ? validateFiniteAngle(options.yaw, "options.yaw") : 0;
 
   const hasRotation = yaw !== 0;
-  const hasTranslation =
-    origin.x !== 0 ||
-    origin.y !== 0 ||
-    origin.z !== 0 ||
-    anchor.x !== 0 ||
-    anchor.y !== 0 ||
-    anchor.z !== 0;
+  const hasTranslation = origin.x !== anchor.x || origin.y !== anchor.y || origin.z !== anchor.z;
 
   if (!hasRotation && !hasTranslation) {
     return IDENTITY_TRANSFORM;
   }
+
+  const isSamePolePivot =
+    isPoleY(origin.y) && isPoleY(anchor.y) && Math.sign(origin.y) === Math.sign(anchor.y);
+  // Clockwise yaw around the North Pole decreases longitude (`-yaw / 0.36°`); around the South Pole it increases longitude.
+  const poleSpinDeltaX = isSamePolePivot
+    ? anchor.x - origin.x - Math.sign(anchor.y) * ((yaw * EQUATORIAL_GRIDS) / 360)
+    : 0;
 
   const trig = hasRotation ? computeTrigForClockwiseYaw(yaw) : { cos: 1, sin: 0 };
   // Convert Unity Y-up yaw quaternion into the local factory `(east, north, up)` frame.
@@ -149,9 +164,11 @@ export function resolveMergeTransform(options?: FactoryMergeOptions): ResolvedMe
     localYawQuat,
     xScale: 1,
     isSingleZone: true,
-    sourceMinZoneIdx: 10,
-    sourceMaxZoneIdx: 10,
-    sourcePrimaryZoneIdx: 10,
+    sourceMinZoneIdx: EQUATORIAL_ZONE_INDEX,
+    sourceMaxZoneIdx: EQUATORIAL_ZONE_INDEX,
+    sourcePrimaryZoneIdx: EQUATORIAL_ZONE_INDEX,
+    isSamePolePivot,
+    poleSpinDeltaX,
   };
 }
 
@@ -196,12 +213,16 @@ export function resolvePlanetMergeTransform(
 
   const isSingleZone = minZone === maxZone;
   const sourceStepX = PLANET_ZONES[primaryZone]!.stepX;
-  const destZoneIdx = base.isIdentity ? primaryZone : clampZoneIndexForY(base.anchor.y);
+  const destZoneIdx =
+    base.isIdentity || base.isSamePolePivot ? primaryZone : clampZoneIndexForY(base.anchor.y);
   let xScale = 1;
-  if (isSingleZone) {
+  if (base.isSamePolePivot) {
+    // A same-pole pivot spin preserves every building's latitude row, so band pitch never changes.
+    xScale = 1;
+  } else if (isSingleZone) {
     const destStepX = PLANET_ZONES[destZoneIdx]!.stepX;
     xScale = destStepX / sourceStepX;
-  } else if (maxZone - minZone === 1 && base.hasTranslation) {
+  } else if (maxZone - minZone === 1 && !base.isIdentity) {
     // Allow cross-latitude rescaling only for 2-zone pairs with matching tropic ratios at 0°/180°;
     // 3+ zones require exact segment sequences, and 90°/270° would rotate the horizontal tropic seam vertically.
     const normYaw = ((Math.round(base.yaw) % 360) + 360) % 360;
@@ -229,12 +250,11 @@ export function resolvePlanetMergeTransform(
         }
       }
       if (destMaxZone - destMinZone === 1) {
-        const srcRatio =
-          PLANET_ZONES[flipped ? maxZone : minZone]!.areaSegments /
-          PLANET_ZONES[flipped ? minZone : maxZone]!.areaSegments;
-        const dstRatio =
-          PLANET_ZONES[destMinZone]!.areaSegments / PLANET_ZONES[destMaxZone]!.areaSegments;
-        if (Math.abs(srcRatio - dstRatio) <= 1e-4) {
+        const srcZ0 = PLANET_ZONES[flipped ? maxZone : minZone]!;
+        const srcZ1 = PLANET_ZONES[flipped ? minZone : maxZone]!;
+        const dstZ0 = PLANET_ZONES[destMinZone]!;
+        const dstZ1 = PLANET_ZONES[destMaxZone]!;
+        if (isTwoZoneTropicCompatible(srcZ0, srcZ1, dstZ0, dstZ1)) {
           const destPrimaryZone =
             destMinZone + (flipped ? maxZone - primaryZone : primaryZone - minZone);
           xScale = PLANET_ZONES[destPrimaryZone]!.stepX / sourceStepX;
@@ -275,6 +295,18 @@ export function transformGridPoint(
   if (t.isIdentity) {
     return { x, y, z };
   }
+  if (t.isSamePolePivot) {
+    // Rotating around an exact pole is a rigid 3D spin around the planet's polar axis: preserve
+    // every building's latitude row (and thus radius from the pole) while shifting longitude.
+    const outXRaw = Math.fround(x + t.poleSpinDeltaX);
+    const outX = Number.isFinite(outXRaw) ? wrapLongitude(outXRaw) : outXRaw;
+    const dz = Math.fround(t.anchor.z - t.origin.z);
+    return {
+      x: outX,
+      y: Math.fround(y),
+      z: Math.fround(z + dz),
+    };
+  }
   // Check raw float32 overflow before wrapping longitude; deltas beyond half the equator wrap across the 0/1000 seam.
   const rawDx = Math.fround(x - t.origin.x);
   if (!Number.isFinite(rawDx)) {
@@ -289,7 +321,11 @@ export function transformGridPoint(
   let outXRaw: number;
   let outY: number;
   if (t.isSingleZone) {
-    // Divide by `srcStepX` before rotating and multiply by `dstStepX` after so 1 local cell rotates 1:1 onto 1 lat row.
+    // Follow native DSP `BlueprintUtils.RefreshBuildPreview` lat/lon grid placement (dividing by
+    // `srcStepX` before rotating and multiplying by `dstStepX` after so 1 local cell rotates 1:1
+    // onto 1 lat row). Only `isSamePolePivot` above is a polar-axis rigid spin; placing an
+    // off-pole horizontal span onto the degenerate `y = ±250` parallel intentionally collapses
+    // onto the pole (and is flagged by `diagnoseMerge` as `BELT_OVERLAP`/`COLLIDE`) just like in-game.
     const srcStepX = PLANET_ZONES[t.sourcePrimaryZoneIdx]!.stepX;
     const dstStepX = srcStepX * t.xScale;
     const localDx = dx / srcStepX;
@@ -312,20 +348,82 @@ export function transformGridPoint(
   };
 }
 
-/** Transforms a building scalar yaw (degrees) by clockwise `transform.yaw`. */
-export function transformScalarYaw(srcYaw: number, t: ResolvedMergeTransform): number {
-  if (!t.hasRotation) {
-    return srcYaw;
+/**
+ * Computes the total clockwise yaw increment (degrees) for an entity transformed from `srcY` to
+ * `dstPos`.
+ *
+ * Why this is non-trivial at the poles:
+ * - Non-pole buildings live in a meridian-aligned tangent frame that co-rotates with longitude,
+ *   whereas exact-pole entities (`isPoleY(y)`) live in DSP's fixed polar basis (`Maths.SphericalRotation`),
+ *   which stays anchored to world `±Z` regardless of longitude.
+ * - Under a same-pole pivot (`isSamePolePivot`), every non-pole building already revolves around
+ *   the spin axis by `poleSpinDeltaX` so its meridian-local yaw stays unchanged (`0`), while
+ *   exact-pole buildings must explicitly rotate by `-sign(dstY) * poleSpinDeltaX * 0.36°`.
+ * - Under a non-pole pivot, an entity landing on an exact pole requires basis compensation:
+ *   pole→same-pole compensates `anchor.x - origin.x`, pole→opposite-pole (180° flip) compensates
+ *   `anchor.x + origin.x`, and non-pole→pole compensates the destination meridian `dstPos.x`.
+ */
+function computeEffectiveYawDelta(
+  t: ResolvedMergeTransform,
+  srcY: number,
+  dstPos: Vector3,
+): number {
+  if (t.isIdentity) {
+    return 0;
   }
-  return Math.fround(srcYaw + t.yaw);
+  if (t.isSamePolePivot) {
+    if (!isPoleY(dstPos.y) || Math.abs(t.poleSpinDeltaX) <= 1e-6) {
+      return 0;
+    }
+    return -Math.sign(dstPos.y) * t.poleSpinDeltaX * DEGREES_PER_ROW;
+  }
+  const baseYaw = t.hasRotation ? t.yaw : 0;
+  if (!isPoleY(dstPos.y)) {
+    return baseYaw;
+  }
+  if (isPoleY(srcY)) {
+    const sameHemisphere = Math.sign(srcY) === Math.sign(dstPos.y);
+    const shiftEq = sameHemisphere ? t.anchor.x - t.origin.x : t.anchor.x + t.origin.x;
+    if (Math.abs(shiftEq) <= 1e-6) {
+      return baseYaw;
+    }
+    return baseYaw - Math.sign(dstPos.y) * shiftEq * DEGREES_PER_ROW;
+  }
+  if (Math.abs(dstPos.x) <= 1e-6) {
+    return baseYaw;
+  }
+  return baseYaw - Math.sign(dstPos.y) * dstPos.x * DEGREES_PER_ROW;
 }
 
-/** Transforms a factory-local quaternion by clockwise `transform.yaw`. */
-export function transformLocalQuat(srcQ: Quaternion, t: ResolvedMergeTransform): Quaternion {
-  if (!t.hasRotation) {
+/** Transforms a building scalar yaw (degrees) under `t`, accounting for polar basis transitions. */
+export function transformScalarYaw(
+  srcYaw: number,
+  t: ResolvedMergeTransform,
+  srcY: number,
+  dstPos: Vector3,
+): number {
+  const totalYaw = computeEffectiveYawDelta(t, srcY, dstPos);
+  if (totalYaw === 0) {
+    return srcYaw;
+  }
+  return Math.fround(srcYaw + totalYaw);
+}
+
+/** Transforms a factory-local quaternion under `t`, accounting for polar basis transitions. */
+export function transformLocalQuat(
+  srcQ: Quaternion,
+  t: ResolvedMergeTransform,
+  srcY: number,
+  dstPos: Vector3,
+): Quaternion {
+  const totalYaw = computeEffectiveYawDelta(t, srcY, dstPos);
+  if (totalYaw === 0) {
     return srcQ;
   }
-  return quatMultiply(t.localYawQuat, srcQ);
+  if (!t.isSamePolePivot && t.hasRotation && totalYaw === t.yaw) {
+    return quatMultiply(t.localYawQuat, srcQ);
+  }
+  return quatMultiply(exchangeRotation(yawQuaternion(Math.fround(totalYaw))), srcQ);
 }
 
 function transformSnapshot(
@@ -352,14 +450,16 @@ function transformSnapshot(
         "output.position",
       )
     : pos;
-  const yaw = isSorter ? snap.yaw : validateFiniteAngle(transformScalarYaw(snap.yaw, t), "yaw");
+  const yaw = isSorter
+    ? snap.yaw
+    : validateFiniteAngle(transformScalarYaw(snap.yaw, t, snap.posY, pos), "yaw");
   const sorterInRot =
     isSorter && snap.sorterInRot !== undefined
-      ? transformLocalQuat(snap.sorterInRot, t)
+      ? transformLocalQuat(snap.sorterInRot, t, snap.posY, pos)
       : snap.sorterInRot;
   const sorterOutRot =
     isSorter && snap.sorterOutRot !== undefined
-      ? transformLocalQuat(snap.sorterOutRot, t)
+      ? transformLocalQuat(snap.sorterOutRot, t, snap.endPosY, endPos)
       : snap.sorterOutRot;
 
   return {

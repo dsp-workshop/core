@@ -18,7 +18,7 @@ Part of the [DSP Workshop](https://dspws.net) open-source ecosystem ([`@dspws/bl
 - Building handles expose lazy, revision-cached topology and spatial resolvers, including `belt.resolvePath()`, `belt.resolveMainInputBelt()`, `belt.resolveAttachedTrafficMonitors()`, `belt.resolveAttachedSprayCoaters()`, `belt.resolveAttachedTurrets()`, `powerNode.resolveConnectedPowerNodes()`, `powerSupplier.resolvePoweredBuildings()`, `powerConsumer.resolvePowerSuppliers()`, `miner.resolveMiningArea()`, and `pump.resolveWaterIntakes()`.
 - `diagnoseFactory(view)` and `diagnoseMerge(target, source, options)` implement 30 pure-TS placement diagnostic rules on the unified spherical planet model. They check 3D build collider collisions, native `BELT_OVERLAP` deduplication buckets, ground/stack/depot support, height and latitude/longitude bounds, tropic alignment/ratio/space rules for multi-area pastes, port and slot conflicts, sorter geometry, facility minimum spacing, EM-Rail Ejector muzzle clearance, and per-planet caps.
 - `encodeFactory` and `decodeFactory` serialize full factories or filtered views into uncompressed `"DSPW"` v1 binary snapshots with CRC-32 protection.
-- `blueprintToFactory` and `factoryToBlueprint` convert both single-area and multi-area DSP `Blueprint` objects across all 21 planetary latitude zones. They preserve all 48 building kinds, vertical belt micro-slope fitting, dual-endpoint sorter Euler orientations, station/distributor/turret/battle-base/holo-beacon/monitor parameters, stacks, and native tropic boundary splitting and reconstruction.
+- `blueprintToFactory` and `factoryToBlueprint` convert both single-area and multi-area DSP `Blueprint` objects across all 23 planetary latitude zones (including the polar caps). They preserve all 48 building kinds, vertical belt micro-slope fitting, dual-endpoint sorter Euler orientations, station/distributor/turret/battle-base/holo-beacon/monitor parameters, stacks, and native tropic boundary splitting and reconstruction.
 
 ## Installation
 
@@ -182,14 +182,14 @@ All validation, domain constraint, history, snapshot codec, and blueprint projec
 
 ## Performance Baseline
 
-Benchmarked with the 48-kind, 21-zone full-planet suite in [tests/bench/benchmark.test.ts](./tests/bench/benchmark.test.ts) on single-threaded Node.js v22+ (measuring SoA linear scans, binary snapshots, 150-building edit steps, full/1k subset clones, 50-building sparse merges, cold vs. incremental `diagnoseFactory`, 200-building and 2,000-building cross-zone `diagnoseMerge` probes, and 21-zone blueprint round-trips):
+Benchmarked with the 48-kind, 23-zone full-planet suite in [tests/bench/benchmark.test.ts](./tests/bench/benchmark.test.ts) on single-threaded Node.js v22+ (measuring SoA linear scans, binary snapshots, 150-building edit steps, full/1k subset clones, 50-building sparse merges, cold vs. incremental `diagnoseFactory`, 200-building and 2,000-building cross-zone `diagnoseMerge` probes, and 23-zone blueprint round-trips):
 
-| Scale | SoA Columns | Column Scan | Edit / Undo / Redo | Snapshot Encode / Decode | Full / 1k Clone / Merge 50 | Cold / Incr `diagnoseFactory` | Merge 200b / 2k | 21-Zone BP Export / Import |
+| Scale | SoA Columns | Column Scan | Edit / Undo / Redo | Snapshot Encode / Decode | Full / 1k Clone / Merge 50 | Cold / Incr `diagnoseFactory` | Merge 200b / 2k | 23-Zone BP Export / Import |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `10,000` | `55 B/bldg` | ~`0.5 ms` | ~`0.7 / 0.7 / 0.2 ms` (`3.7 KB` patch) | ~`2.5 / 7.2 ms` (`0.71 MB`) | ~`1.9 / 4.6 / 1.4 ms` | ~`43.8 / 0.22 ms` | ~`9.8 / 50.0 ms` | ~`17.6 / 20.1 ms` |
-| `50,000` | `55 B/bldg` | ~`2.1 ms` | ~`0.3 / 0.04 / 0.03 ms` (`3.7 KB` patch) | ~`6.7 / 17.4 ms` (`3.50 MB`) | ~`3.1 / 1.6 / 0.3 ms` | ~`172.5 / 0.48 ms` | ~`23.3 / 40.2 ms` | — |
-| `100,000` | `55 B/bldg` | ~`3.8 ms` | ~`0.2 / 0.04 / 0.03 ms` (`3.7 KB` patch) | ~`8.8 / 27.9 ms` (`6.98 MB`) | ~`5.6 / 1.7 / 0.2 ms` | ~`368.0 / 2.09 ms` | ~`54.4 / 41.1 ms` | ~`157.8 / 194.0 ms` |
-| `500,000` | `55 B/bldg` | ~`1.5 ms` | ~`0.3 / 0.12 / 0.08 ms` (`3.7 KB` patch) | ~`47.5 / 123.4 ms` (`34.87 MB`) | ~`19.6 / 1.1 / 0.3 ms` | — | — | — |
+| `10,000` | `55 B/bldg` | ~`0.4 ms` | ~`0.6 / 0.8 / 0.2 ms` (`3.7 KB` patch) | ~`2.4 / 8.3 ms` (`0.71 MB`) | ~`2.0 / 3.8 / 2.2 ms` | ~`69.9 / 0.50 ms` | ~`10.7 / 56.7 ms` | ~`20.6 / 23.3 ms` |
+| `50,000` | `55 B/bldg` | ~`2.3 ms` | ~`0.2 / 0.04 / 0.03 ms` (`3.7 KB` patch) | ~`8.1 / 16.0 ms` (`3.50 MB`) | ~`2.5 / 0.9 / 0.2 ms` | ~`188.6 / 0.74 ms` | ~`21.7 / 51.7 ms` | — |
+| `100,000` | `55 B/bldg` | ~`4.0 ms` | ~`0.3 / 0.04 / 0.03 ms` (`3.7 KB` patch) | ~`9.3 / 30.2 ms` (`6.98 MB`) | ~`6.5 / 1.0 / 0.1 ms` | ~`369.1 / 1.09 ms` | ~`34.4 / 37.5 ms` | ~`129.3 / 156.2 ms` |
+| `500,000` | `55 B/bldg` | ~`1.8 ms` | ~`0.4 / 0.12 / 0.08 ms` (`3.7 KB` patch) | ~`46.6 / 126.6 ms` (`34.87 MB`) | ~`21.5 / 1.0 / 0.2 ms` | — | — | — |
 
 Practical guidance for large factories:
 

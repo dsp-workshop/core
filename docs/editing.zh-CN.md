@@ -56,7 +56,11 @@ const smelterId = editFactory(factory, (draft) => {
 
 ## 3. 行星模块合入（`draft.merge`）
 
-`draft.merge(source, options?: FactoryMergeOptions)` 按行星放置规则把 `source`（`Factory` 或 `FactoryView`）里的建筑、配置、内部连接与堆叠合入当前事务。默认选项为 `origin = { x: 0, y: 0, z: 0 }`、`anchor = { x: 0, y: 0, z: 0 }`、`yaw = 0`。放置过程会自动执行跨纬度经度步距重缩放、`[0, 1000)` 经度环绕以及槽位分拣器重吸附。返回值是 `FactoryMergeResult`（`{ buildings: ReadonlyMap<number, AnyBuildingDraft> }`）。它也支持自合并（`draft.merge(factory)` 或同一工厂的 `filterFactory` 局部视图，方便画布内复制粘贴），写入目标存储前会先拍取源快照：
+`draft.merge(source, options?: FactoryMergeOptions)` 按行星放置规则把 `source`（`Factory` 或 `FactoryView`）里的建筑、配置、内部连接与堆叠合入当前事务。`origin` 与 `anchor` 默认为 `{ x: 0, y: 0, z: 0 }`，`yaw` 默认为 `0`；当 `origin` 等于 `anchor` 且 `yaw` 为 `0` 时，视为恒等放置。合入过程会自动处理跨纬度经度步距重缩放、`[0, 1000)` 经度环绕以及槽位分拣器重吸附。
+
+坐标映射分三种情况。当 `origin` 与 `anchor` 位于同一精确极点（`y = ±250`）时，`yaw` 与经度偏移会合成为绕行星自转轴的刚体旋转，保持各建筑的纬行和到极点的球面距离不变。其余摆放沿用原版经纬格映射：单区源按 `(anchor.x + rx * dstStepX, anchor.y + ry)` 缩放到目标带步距，多区源保持赤道单位按 `(anchor.x + rx * xScale, anchor.y + ry)` 映射以维持回归线刚性对齐；因此把非极点水平跨度直接贴到退化的 `y = ±250` 纬圈上会塌缩到极点，并由 `diagnoseMerge` 按原版行为报出 `BELT_OVERLAP` / `COLLIDE`。此外，精确极点（`|y| ≈ 250`）的原版切平面基不随经度旋转，任何落到极点的建筑与分拣器端都会在 `options.yaw` 之外额外补偿极点基转角，使世界朝向与周围经线保持一致。
+
+该方法返回 `FactoryMergeResult`（`{ buildings: ReadonlyMap<number, AnyBuildingDraft> }`），并支持自合并（`draft.merge(factory)` 或同一工厂的 `filterFactory` 局部视图，方便画布内复制粘贴），写入目标存储前会先拍取源快照：
 
 ```ts
 editFactory(target, (draft) => {

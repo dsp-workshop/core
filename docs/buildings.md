@@ -11,7 +11,7 @@ Two buildable items share a `BuildingKind` if and only if they can be upgraded o
 Unlike `@dspws/catalog` (which preserves raw Unity left-handed `Y-up` metres `(x = east m, y = height m, z = north m)`), all positions, curves, and sectors in `@dspws/core` use **unified planetary grid and height-layer units** (`float32`-aligned) on DSP's `segment = 200` sphere (`R = 200.2 m`, `0.36°/row`):
 
 - `position.x` (`posX`): East–west equatorial angle coordinate in grid units, periodic modulo `1000` (`+X` = East; `1` equatorial cell = `GRID_METRES ≈ 1.2579 m` from `@dspws/catalog`).
-- `position.y` (`posY`): North–south absolute latitude row coordinate (`+Y` = North; `y = 0` at the equator, buildable range `[-245, +245]`). As latitude moves toward the poles, the planet is divided into 21 native latitude bands with coarser longitude steps (`stepX` increases from `1` at the equator up to `25` near the poles, reducing circumference from `1000` down to `40` grids).
+- `position.y` (`posY`): North–south absolute latitude row coordinate (`+Y` = North; `y = 0` at the equator, buildable range `[-250, +250]`). As latitude moves toward the poles, the planet is divided into 23 native latitude zones with coarser longitude steps (`stepX` increases from `1` at the equator up to `50` in the polar caps, reducing circumference from `1000` down to `20` grids).
 - `position.z` (`posZ`): Vertical elevation in height layers (`+Z` = Up; `1` layer = `LAYER_METRES = 4/3 m` from `@dspws/catalog`, `0` = ground level).
 - `yaw`: Horizontal orientation in degrees, measured clockwise from `+Y` (North): `0°` = North (`+Y`), `90°` = East (`+X`), `180°` = South (`-Y`), `270°` (`-90°`) = West (`-X`).
 - `tilt` (conveyor belts): Roll bank angle in degrees around the local forward direction.

@@ -4,7 +4,7 @@
  * Game-rule & caching design:
  * - Spherical surface distance checks (ignoring Z elevation to match native DSP power-grid rules)
  *   using 3D `toWorld({ x, y, z: 0 })` Euclidean chord distance, which natively handles longitude
- *   wraparound across the `0 / 1000` seam and cross-pole coverage near `±88.2°`.
+ *   wraparound across the `0 / 1000` seam and cross-pole coverage near `±90°`.
  * - Multi-level Lab power inheritance: stacked `Lab` layers draw power through the lowest
  *   visible layer in their stack (`stackBottomSlot` chain), matching DSP's stack-base plug rule.
  * - Lazy 3D spatial-hash cache (`POWER_CACHE_MAP` WeakMap) keyed by 3D world-metre cells so

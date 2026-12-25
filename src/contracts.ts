@@ -1663,8 +1663,13 @@ export type BuildingInitOptions =
 /**
  * Planetary placement options for merging or diagnosing a `source` factory view onto a `target`.
  *
- * Cross-latitude placements rescale local longitude pitch to the destination latitude band,
- * wrap longitudes into `[0, 1000)`, and re-snap facility slots on the sphere.
+ * Equal `origin` and `anchor` with `yaw = 0` acts as an identity copy. Cross-latitude placements
+ * rescale single-zone local longitude pitch via `(anchor.x + rx * dstStepX, anchor.y + ry)` (or
+ * keep multi-zone layouts in equatorial units via `(anchor.x + rx * xScale, anchor.y + ry)`),
+ * wrap longitudes into `[0, 1000)`, and re-snap facility slots on the sphere. Pivoting around
+ * the same exact pole (`±250`) performs a rigid 3D spin around the planet's polar axis, and
+ * entities landing on an exact pole receive basis yaw compensation so world orientations stay
+ * aligned with surrounding meridians.
  */
 export interface FactoryMergeOptions {
   /** Pivot origin in `source` planetary coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
@@ -1846,7 +1851,7 @@ export const DiagnosticCode = Object.freeze({
   NEED_DEPOT: "NEED_DEPOT",
   STACK_LIMIT: "STACK_LIMIT",
   OUT_OF_HEIGHT: "OUT_OF_HEIGHT",
-  /** Building north-south position lies outside buildable planetary latitude rows (`[-245, +245]`). */
+  /** Building north-south position lies outside buildable planetary latitude rows (`[-250, +250]`). */
   OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS",
   OUT_OF_LONGITUDE_BOUNDS: "OUT_OF_LONGITUDE_BOUNDS",
   BLUEPRINT_AREA_CROSS_TROPIC: "BLUEPRINT_AREA_CROSS_TROPIC",

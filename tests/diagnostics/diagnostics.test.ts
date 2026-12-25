@@ -565,18 +565,18 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
       ),
     ).toBe(true);
 
-    // 2c. Real planetary latitude bounds: |y| > 245 emits OUT_OF_LATITUDE_BOUNDS.
+    // 2c. Real planetary latitude bounds: |y| > 250 emits OUT_OF_LATITUDE_BOUNDS.
     const offsetFactory = createFactory();
     let inBoundsId = 0;
     let outBoundsId = 0;
     editFactory(offsetFactory, (d) => {
       inBoundsId = d.buildings.add({
         itemId: ItemId.TeslaTower,
-        position: { x: 0, y: 245, z: 0 },
+        position: { x: 0, y: 250, z: 0 },
       }).id;
       outBoundsId = d.buildings.add({
         itemId: ItemId.TeslaTower,
-        position: { x: 0, y: 246, z: 0 },
+        position: { x: 0, y: 251, z: 0 },
       }).id;
     });
     const fixedOriginDiags = diagnoseFactory(offsetFactory);
@@ -672,7 +672,7 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
       d.buildings.add({ itemId: ItemId.TeslaTower, position: { x: 0, y: 5, z: 0 } });
     });
     const latBoundsDiags = diagnoseMerge(createFactory(), latSource, {
-      anchor: { x: 100, y: 244, z: 0 },
+      anchor: { x: 100, y: 248, z: 0 },
     });
     expect(
       latBoundsDiags.some(

@@ -3,13 +3,13 @@
  *
  * Horizontal coordinates are aligned to `float32` on the native DSP planet sphere (`R = 200.2 m`,
  * `0.36°/grid`): `x` is east-west equatorial angle grids (periodic modulo `1000`), `y` is
- * north-south absolute latitude rows (`[-245, +245]`, `0` at equator), and `z` is vertical
+ * north-south absolute latitude rows (`[-250, +250]`, `0` at equator), and `z` is vertical
  * elevation in height layers (`4/3 m` per layer).
  */
 export interface Vector3 {
   /** East-West equatorial angle coordinate in grid units (`float32`, periodic mod `1000`). */
   readonly x: number;
-  /** North-South absolute latitude row coordinate (`float32`, buildable range `[-245, +245]`). */
+  /** North-South absolute latitude row coordinate (`float32`, buildable range `[-250, +250]`). */
   readonly y: number;
   /** Vertical elevation in height layers (`float32`). */
   readonly z: number;

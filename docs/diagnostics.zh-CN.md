@@ -43,8 +43,8 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 | | `NEED_DEPOT` | 物流配送器正下方缺少同朝向顶层大小储物仓。 |
 | | `STACK_LIMIT` | 垂直堆叠超出上限（常规 `8` 层，研究站 `15` 层）。 |
 | | `OUT_OF_HEIGHT` | 建筑高度超出允许范围（`-0.1` 至 `≈ 48.225` 层 / `64.3 m`）。 |
-| | `OUT_OF_LATITUDE_BOUNDS` | 建筑南北位置超出星球可建造行范围（`[-245, +245]`，即 `±88.2°`）。同一批越界建筑聚合为一条诊断输出。 |
-| | `OUT_OF_LONGITUDE_BOUNDS` | *(仅 `diagnoseMerge`)* 工厂东西总跨度超出目标纬度带的经度周长（赤道 `1000` 格至极地 `40` 格）。纯几何越界时引用列表可能为空。 |
+| | `OUT_OF_LATITUDE_BOUNDS` | 建筑南北位置超出星球可建造行范围（`[-250, +250]`，即 `±90°`）。同一批越界建筑聚合为一条诊断输出。 |
+| | `OUT_OF_LONGITUDE_BOUNDS` | *(仅 `diagnoseMerge`)* 工厂东西总跨度超出目标纬度带的经度周长（赤道 `1000` 格至极地 `20` 格）。纯几何越界时引用列表可能为空。 |
 | **多分区回归线** | `BLUEPRINT_AREA_CROSS_TROPIC` | *(仅 `diagnoseMerge`)* 单分区粘贴跨越回归线进入不兼容的纬度带。 |
 | | `BLUEPRINT_AREA_NOT_ENOUGH_SPACE` | *(仅 `diagnoseMerge`)* 多分区粘贴超出目标纬度带的南北高度、经度周长或极区边界。 |
 | | `BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR` | *(仅 `diagnoseMerge`)* 多分区粘贴的经度未能对齐回归线两侧的共享子午线锚点。 |
@@ -74,5 +74,5 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 工厂内的所有建筑均直接保存在标准 `segment = 200` 球面（`R = 200.2 m`、`0.36°/行`、周期经度 `[0, 1000)`）的统一行星坐标 `(x_eq, y_lat, z)` 中：
 
 - `diagnoseFactory(factory)` 直接在建筑实际所在球面位置运行校验，原生支持 `0 / 1000` 换日线环绕与跨极区 3D 距离检测。
-- `diagnoseMerge(target, source, options)` 负责跨纬度摆放检测：单分区源会自动将本地经度步距重缩放到目标纬度带（支持 `0°/90°/180°/270°` 旋转及槽位分拣器重吸附）；多分区源仅支持 `0°` 或 `180°` 朝向，并按原版 `SnapTropic` 规则校验（双分区比例复用、三分区及以上精确分段序列、回归线共享子午线锚点对齐及 `180°` 跨半球翻转）。
+- `diagnoseMerge(target, source, options)` 负责跨纬度摆放检测：单分区源会自动把本地经度步距重缩放到目标纬度带（支持 `0°/90°/180°/270°` 旋转及槽位分拣器重吸附）；多分区源仅支持 `0°` 或 `180°` 朝向，按原版 `SnapTropic` 规则校验（源极侧 `areaSegments > 4` 的双分区允许按比例复用，源包含极冠 `areaSegments === 4` 的双分区及三分区及以上要求精确匹配分段序列，并校验回归线共享子午线锚点对齐与 `180°` 跨半球翻转）。若 `origin` 与 `anchor` 同处精确极点（`±250`），则按绕行星自转轴的刚体旋转处理，所有建筑留在原纬度带并按等效经度位移校验共享子午线对齐。
 - `OUT_OF_LONGITUDE_BOUNDS`、`SLOT_OCCUPIED` 以及全部 4 项 `BLUEPRINT_*` 诊断码仅由 `diagnoseMerge` 产生；纯几何越界或锚点不对齐的诊断条目的 `source`/`target` 引用列表可能为空。

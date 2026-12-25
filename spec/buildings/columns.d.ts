@@ -68,13 +68,13 @@ export interface BuildingColumns {
   readonly variant: BuildingUint8Column;
   /** Dense east-west equatorial angle coordinates in grid units (`float32`, periodic mod `1000`; sorter input endpoint X for sorters). */
   readonly posX: BuildingFloat32Column;
-  /** Dense north-south latitude row coordinates (`float32`, buildable range `[-245, +245]`; sorter input endpoint Y for sorters). */
+  /** Dense north-south latitude row coordinates (`float32`, buildable range `[-250, +250]`; sorter input endpoint Y for sorters). */
   readonly posY: BuildingFloat32Column;
   /** Dense Z elevations in height layers (`float32`; sorter input endpoint Z for sorters). */
   readonly posZ: BuildingFloat32Column;
   /** Dense sorter output endpoint east-west equatorial angle coordinates (`float32`, periodic mod `1000`; equals `posX` for single-pose buildings). */
   readonly endPosX: BuildingFloat32Column;
-  /** Dense sorter output endpoint north-south latitude row coordinates (`float32`, buildable range `[-245, +245]`; equals `posY` for single-pose buildings). */
+  /** Dense sorter output endpoint north-south latitude row coordinates (`float32`, buildable range `[-250, +250]`; equals `posY` for single-pose buildings). */
   readonly endPosY: BuildingFloat32Column;
   /** Dense sorter output endpoint Z elevations in height layers (`float32`; equals `posZ` for single-pose buildings). */
   readonly endPosZ: BuildingFloat32Column;

@@ -36,7 +36,7 @@ const slot = cols.slotOf(42);
 | `itemId` | `Uint16Array` | Active building item ID. |
 | `variant` | `Uint8Array` | `SplitterLayout` (`0`, `1`, `2`) for splitters; `0` otherwise. |
 | `posX` | `Float32Array` | East–west equatorial angle coordinate (`mod 1000`; sorter input X for sorters). |
-| `posY` | `Float32Array` | North–south latitude row (`[-245, +245]`; sorter input Y for sorters). |
+| `posY` | `Float32Array` | North–south latitude row (`[-250, +250]`; sorter input Y for sorters). |
 | `posZ` | `Float32Array` | Elevation in height layers (sorter input Z for sorters). |
 | `endPosX` | `Float32Array` | Sorter output X (equals `posX` for single-pose buildings). |
 | `endPosY` | `Float32Array` | Sorter output Y (equals `posY` for single-pose buildings). |

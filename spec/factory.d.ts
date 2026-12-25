@@ -3,7 +3,23 @@ import type { BuildingCollection, BuildingDraftCollection } from "./buildings/co
 import type { BuildingColumns } from "./buildings/columns.js";
 import type { Vector3 } from "./geometry.js";
 
-/** Planetary placement options for merging or diagnosing a `source` factory view onto a `target`. */
+/**
+ * Planetary placement options for merging or diagnosing a `source` factory view onto a `target`.
+ *
+ * When `origin` equals `anchor` and `yaw` is `0`, placement is an identity copy. When both
+ * `origin` and `anchor` lie on the same exact pole (`y = ±250`), `yaw` and `(anchor.x - origin.x)`
+ * act as a rigid 3D spin around the planet's polar axis, preserving each building's latitude row
+ * and distance from the pole. All other placements follow native DSP's spherical lat/lon grid
+ * mapping: single-zone sources rescale local longitude pitch via
+ * `(anchor.x + rx * dstStepX, anchor.y + ry)`, while multi-zone sources stay in equatorial units
+ * via `(anchor.x + rx * xScale, anchor.y + ry)` to keep tropic alignments rigid. Moving an
+ * off-pole horizontal span onto the degenerate `y = ±250` parallel collapses onto the pole and is
+ * reported by {@link diagnoseMerge} (`BELT_OVERLAP` / `COLLIDE`), matching native blueprint paste.
+ * Whenever a building lands on an exact pole (`|y| ≈ 250`, where DSP's polar tangent basis does
+ * not co-rotate with longitude), its resulting `yaw` and sorter endpoint quaternions receive polar
+ * basis compensation in addition to `options.yaw` so world-space alignment with neighboring
+ * meridians is preserved.
+ */
 export interface FactoryMergeOptions {
   /** Pivot origin in `source` planetary coordinates (defaults to `{ x: 0, y: 0, z: 0 }`). */
   readonly origin?: Vector3;
@@ -34,7 +50,8 @@ export interface FactoryDraft {
   /**
    * Merges all included entities (buildings, per-building settings, internal connections, and
    * internal stacks) from `source` into this draft, applying optional planetary placement
-   * (cross-latitude pitch rescaling, `[0, 1000)` longitude wraparound, and slot-sorter re-snapping).
+   * (cross-latitude pitch rescaling, `[0, 1000)` longitude wraparound, same-pole rigid spin,
+   * exact-pole basis yaw compensation, and slot-sorter re-snapping).
    *
    * Pass a filtered ROI view from {@link filterFactory} to exclude specific buildings (such as
    * reused seam belts) and their touching links without copying `source` first. Any cross-factory

@@ -18,9 +18,9 @@ export declare const DiagnosticCode: {
   readonly STACK_LIMIT: "STACK_LIMIT";
   /** Building elevation lies outside the supported planetary build height range (`-0.1` to `≈ 48.225` layers / `64.3 m`). */
   readonly OUT_OF_HEIGHT: "OUT_OF_HEIGHT";
-  /** Building north-south position lies outside buildable planetary latitude rows (`[-245, +245]`). */
+  /** Building north-south position lies outside buildable planetary latitude rows (`[-250, +250]`). */
   readonly OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS";
-  /** Factory east-west span exceeds the planetary latitude band's longitude grid circumference (`1000` at equator down to `40` at `88.2°`). Emitted only by {@link diagnoseMerge}. */
+  /** Factory east-west span exceeds the planetary latitude band's longitude grid circumference (`1000` at equator down to `20` at `90°`). Emitted only by {@link diagnoseMerge}. */
   readonly OUT_OF_LONGITUDE_BOUNDS: "OUT_OF_LONGITUDE_BOUNDS";
   /** Single-area paste placement crosses a planetary tropic boundary into an incompatible latitude band. Emitted only by {@link diagnoseMerge}. */
   readonly BLUEPRINT_AREA_CROSS_TROPIC: "BLUEPRINT_AREA_CROSS_TROPIC";
@@ -112,7 +112,7 @@ export interface MergeDiagnostic {
  * Diagnoses a {@link Factory} or filtered {@link FactoryView} at its actual unified planetary
  * coordinates `(x_eq, y_lat, z)` against native DSP spherical blueprint-paste collision, belt
  * deduplication bucket overlap, ground/stack support, elevation, planetary latitude bounds
- * (`[-245, +245]`), sorter, and spacing rules.
+ * (`[-250, +250]`), sorter, and spacing rules.
  *
  * Buildings outside a filtered {@link FactoryView} are ignored.
  *
@@ -130,9 +130,11 @@ export declare function diagnoseFactory(factory: FactoryView): readonly Diagnost
  *
  * Single-band sources automatically rescale local longitude pitch onto the destination latitude
  * band (supporting `0°/90°/180°/270°` rotation and slot-sorter re-snapping); multi-band sources
- * evaluate native `SnapTropic` rules (ratio reuse for 2-area layouts, exact segment sequence for
- * 3+ areas, shared meridian anchor alignment, and `180°` hemisphere flip). Pass an empty `target`
- * to test placing `source` at any latitude band or orientation without copying or mutating it.
+ * evaluate native `SnapTropic` rules (ratio reuse for non-polar-cap 2-area sources whose pole-side
+ * `areaSegments > 4`, exact segment equality for polar-cap 2-area sources and 3+ areas, shared
+ * meridian anchor alignment, and `180°` hemisphere flip). Pivoting around the same exact pole
+ * (`±250`) applies a rigid 3D spin around the planet's polar axis. Pass an empty `target` to test
+ * placing `source` at any latitude band or orientation without copying or mutating it.
  *
  * @param target - Existing destination factory or filtered ROI view (may be empty for standalone compatibility checks).
  * @param source - Incoming source factory or filtered ROI view.

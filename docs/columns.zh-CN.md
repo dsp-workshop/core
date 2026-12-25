@@ -36,7 +36,7 @@ const slot = cols.slotOf(42);
 | `itemId` | `Uint16Array` | 当前建筑物品 ID。 |
 | `variant` | `Uint8Array` | 四向分流器形态 `SplitterLayout`（`0`、`1`、`2`）；其余建筑为 `0`。 |
 | `posX` | `Float32Array` | 东西向赤道角度坐标（`mod 1000`；分拣器为输入端 X）。 |
-| `posY` | `Float32Array` | 南北向绝对纬度行（`[-245, +245]`；分拣器为输入端 Y）。 |
+| `posY` | `Float32Array` | 南北向绝对纬度行（`[-250, +250]`；分拣器为输入端 Y）。 |
 | `posZ` | `Float32Array` | 垂直层高（分拣器为输入端 Z）。 |
 | `endPosX` | `Float32Array` | 分拣器输出端 X（单点建筑等于 `posX`）。 |
 | `endPosY` | `Float32Array` | 分拣器输出端 Y（单点建筑等于 `posY`）。 |

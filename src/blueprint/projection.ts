@@ -5,10 +5,10 @@
  * Pipeline architecture:
  * - Export (`factoryStoreToBlueprint`):
  *   1. Validates all visible building endpoints lie within buildable planetary latitude rows
- *      (`[-245, +245]`).
- *   2. Computes the minimum circular longitude arc via largest-gap scanning so factories
- *      straddling the `0 / 1000` seam emit compact blueprints (and full 360° rings emit
- *      `width = N(y)`).
+ *      (`[-250, +250]`).
+ *   2. Computes the minimum circular longitude arc via largest-gap scanning (excluding exact-pole
+ *      points whose longitude collapses to a single point) so factories straddling the `0 / 1000`
+ *      seam emit compact blueprints (and full 360° rings emit `width = N(y)`).
  *   3. Single-band layouts emit one `BlueprintArea` using that band's native `areaSegments` and
  *      local longitude pitch; multi-band layouts split along native tropic boundaries, choose
  *      `primaryAreaIdx` as the first area (south to north) with strictly largest `areaSegments`,
@@ -16,13 +16,18 @@
  *   4. Re-applies DSP's native vertical-belt micro-slope taper scaled by each area's longitude
  *      pitch, validates shifted geometry in 3D spherical metres, and writes native link fields.
  * - Import (`blueprintToFactoryStore`):
- *   1. Single-area blueprints (`areas.length === 1`) keep `stepX = 1` and center tall layouts
- *      inside the equatorial band (`[-80, +80]`).
- *   2. Multi-area blueprints (`areas.length > 1`) recover their exact absolute latitude rows
- *      from the unique adjacent `areaSegments` tropic sequence, solve the smallest shared-meridian
+ *   1. Equatorial single-area blueprints (`areas.length === 1`, `areaSegments === 200`) keep
+ *      `stepX = 1` and center tall layouts inside `[-80, +80]`. Non-equatorial single-area
+ *      blueprints carry no absolute latitude row anchor in native DSP, so they project into
+ *      their matching northern latitude band starting at `band.firstRow` (shifting northward
+ *      within the band only if needed to keep explicit connections within native distance caps)
+ *      using that band's native `stepX` so relative local geometry and band pitch round-trip.
+ *   2. Multi-area blueprints (`areas.length > 1`) recover exact absolute latitude rows from the
+ *      unique adjacent `areaSegments` tropic sequence, solve the smallest shared-meridian
  *      longitude anchor offset `k`, and project each building strictly via its own
- *      `areas[rec.areaIndex]` origin and step size (explicitly allowing native DSP
- *      `localOffsetY >= areas[rec.areaIndex].height` overflow offsets).
+ *      `areas[rec.areaIndex]` origin and step size (allowing native DSP `localOffsetY` overflow
+ *      offsets). Legacy `version === 0` `DataRepair()` is already applied by `@dspws/blueprint`
+ *      during binary decoding and must not be re-triggered from `blueprint.patch`.
  *   3. Restores stacks, cargo edges (snapping slot-attached sorters on the sphere), vertical-belt
  *      micro-slopes, Splitter priorities, and Station port bindings.
  */
@@ -56,15 +61,19 @@ import {
   clampZoneIndexForY,
   computeSphericalSlotWorld,
   EQUATORIAL_GRIDS,
+  findBandByAreaSegments,
   findZoneSequenceBySegments,
   isBuildableY,
+  isPoleY,
   localOffsetToWorld,
+  MAX_BUILDABLE_ROW,
   PLANET_ZONES,
+  type PlanetBand,
   shortestLongitudeDelta,
   TROPIC_OFFSET_EQ_EPSILON,
   wrapLongitude,
 } from "../math/planet.js";
-import { toWorld, type Vector3, vec3DistanceSq } from "../math/vec3.js";
+import { toWorld, toWorldDistanceSq, type Vector3, vec3DistanceSq } from "../math/vec3.js";
 import { exportConnectionsAndStacks, importConnectionsAndStacks } from "./connections.js";
 import {
   checkFiniteF32,
@@ -379,12 +388,16 @@ function findMinCircularArc(
     const cur = sorted[i]!;
     const next = i + 1 < n ? sorted[i + 1]! : sorted[0]! + EQUATORIAL_GRIDS;
     const gap = next - cur;
-    if (gap > maxGap) {
+    // Prefer the wrap-around gap (`i === n - 1`) on ties (absorbing float32 jitter up to `1e-3`)
+    // so symmetric rings starting at `x = 0` keep `startXEq = 0` instead of rotating by one cell.
+    if (gap > maxGap + 1e-3 || (i === n - 1 && gap >= maxGap - 1e-3)) {
       maxGap = gap;
       maxGapIdx = i;
     }
   }
-  // Full-ring threshold uses the widest zone's `stepX` so a polar ring spanning 1000/lonGrids is detected cleanly.
+  // Full-ring threshold uses the finest involved band's `stepX` (matching `primaryZone.stepX`) so
+  // single-area polar rings detect full 360° loops while a coarser polar band cannot falsely mark
+  // a gapped lower-latitude band as a full ring.
   if (maxGap <= minStepX + 1e-3) {
     return { startXEq: 0, spanXEq: EQUATORIAL_GRIDS - minStepX, isFullRing: true };
   }
@@ -458,6 +471,46 @@ function buildEmptyBlueprint(options?: BlueprintExportOptions): Blueprint {
 }
 
 /**
+ * Writes area-local offsets for a single exported building record.
+ *
+ * Mirrors native DSP `BlueprintUtils.GenerateBlueprintData`: exact-pole endpoints (`poleBits`)
+ * collapse onto `(0, ±R, 0)` and always serialize `localOffsetX = 0` so width and round-trips
+ * stay exact across both single-area and multi-area exports.
+ */
+function writeRecordLocalOffsets(
+  rec: BlueprintBuilding,
+  areaIndex: number,
+  poleBits: number,
+  startXEq: number,
+  startRow: number,
+  stepX: number,
+  lonGrids: number,
+): void {
+  rec.areaIndex = areaIndex;
+  if ((poleBits & 1) !== 0) {
+    rec.localOffsetX = 0;
+  } else {
+    let lx1 = Math.fround(unwrapForward(rec.localOffsetX, startXEq) / stepX);
+    if (lx1 < -0.5001) lx1 = Math.fround(lx1 + lonGrids);
+    rec.localOffsetX = lx1;
+  }
+  rec.localOffsetY = Math.fround(rec.localOffsetY - startRow);
+
+  if (rec.localOffsetX2 !== undefined) {
+    if ((poleBits & 2) !== 0) {
+      rec.localOffsetX2 = 0;
+    } else {
+      let lx2 = Math.fround(unwrapForward(rec.localOffsetX2, startXEq) / stepX);
+      if (lx2 < -0.5001) lx2 = Math.fround(lx2 + lonGrids);
+      rec.localOffsetX2 = lx2;
+    }
+  }
+  if (rec.localOffsetY2 !== undefined) {
+    rec.localOffsetY2 = Math.fround(rec.localOffsetY2 - startRow);
+  }
+}
+
+/**
  * Projects a {@link FactoryStore} in unified planetary coordinates into a native DSP {@link Blueprint}.
  */
 export function factoryStoreToBlueprint(
@@ -478,6 +531,9 @@ export function factoryStoreToBlueprint(
   }
 
   const records = new Array<BlueprintBuilding>(count);
+  // Precompute exact-pole flags once per record (bit 0 = primary endpoint, bit 1 = secondary endpoint)
+  // so subsequent arc-width and local-offset passes avoid redundant trig/fround `isPoleY` checks.
+  const poleMask = new Uint8Array(count);
   const xs: number[] = [];
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
@@ -490,17 +546,25 @@ export function factoryStoreToBlueprint(
 
     const x1 = rec.localOffsetX;
     const y1 = rec.localOffsetY;
-    const x2 = rec.localOffsetX2 ?? x1;
+    const hasEnd2 = rec.localOffsetX2 !== undefined;
+    const x2 = hasEnd2 ? rec.localOffsetX2! : x1;
     const y2 = rec.localOffsetY2 ?? y1;
 
     if (!isBuildableY(y1) || !isBuildableY(y2)) {
       throw invalidBlueprint(
-        `Factory building ${i} lies outside buildable planetary latitude rows ([-245, +245]).`,
+        `Factory building ${i} lies outside buildable planetary latitude rows ([-250, +250]).`,
       );
     }
 
-    xs.push(wrapLongitude(x1));
-    if (rec.localOffsetX2 !== undefined) {
+    const pole1 = isPoleY(y1);
+    const pole2 = hasEnd2 && isPoleY(y2);
+    poleMask[i] = (pole1 ? 1 : 0) | (pole2 ? 2 : 0);
+
+    // Exact-pole points collapse to `(0, ±R, 0)` regardless of `x`, so omit them from longitude arc scanning.
+    if (!pole1) {
+      xs.push(wrapLongitude(x1));
+    }
+    if (hasEnd2 && !pole2) {
       xs.push(wrapLongitude(x2));
     }
 
@@ -513,12 +577,11 @@ export function factoryStoreToBlueprint(
   }
 
   const areaCount = maxZoneIdx - minZoneIdx + 1;
-  const minStepX = PLANET_ZONES[minZoneIdx]!.stepX;
-  let maxZoneStepX = minStepX;
+  let finestZoneStepX = PLANET_ZONES[minZoneIdx]!.stepX;
   for (let j = 1; j < areaCount; j += 1) {
-    maxZoneStepX = Math.max(maxZoneStepX, PLANET_ZONES[minZoneIdx + j]!.stepX);
+    finestZoneStepX = Math.min(finestZoneStepX, PLANET_ZONES[minZoneIdx + j]!.stepX);
   }
-  const arc = findMinCircularArc(xs, maxZoneStepX);
+  const arc = findMinCircularArc(xs, finestZoneStepX);
   const areas: BlueprintArea[] = [];
   const areaStartXEq = new Array<number>(areaCount);
   const areaStartRow = new Array<number>(areaCount);
@@ -533,20 +596,29 @@ export function factoryStoreToBlueprint(
 
     const originLx = arc.isFullRing ? 0 : Math.floor(arc.startXEq / stepX + 1e-4);
     const startXEq = arc.isFullRing ? 0 : wrapLongitude(originLx * stepX);
-    const originY = Math.floor(minY);
+    // Absorb `1e-3` float32 boundary jitter before integer row floor/ceil, and clamp to buildable
+    // pole bounds so tiny polar float32 overshoot (e.g. `±250.0002`) never expands height past the band.
+    const originY = Math.max(-MAX_BUILDABLE_ROW, Math.floor(minY + 1e-3));
+    const endY = Math.min(MAX_BUILDABLE_ROW, Math.ceil(maxY - 1e-3));
     let maxLxUnwrapped = Number.NEGATIVE_INFINITY;
     for (let i = 0; i < count; i += 1) {
       const r = records[i]!;
-      const a = unwrapForward(r.localOffsetX, startXEq) / stepX;
-      const b =
-        r.localOffsetX2 !== undefined ? unwrapForward(r.localOffsetX2, startXEq) / stepX : a;
-      if (a > maxLxUnwrapped) maxLxUnwrapped = a;
-      if (b > maxLxUnwrapped) maxLxUnwrapped = b;
+      const bits = poleMask[i]!;
+      if ((bits & 1) === 0) {
+        const a = unwrapForward(r.localOffsetX, startXEq) / stepX;
+        if (a > maxLxUnwrapped) maxLxUnwrapped = a;
+      }
+      if (r.localOffsetX2 !== undefined && (bits & 2) === 0) {
+        const b = unwrapForward(r.localOffsetX2, startXEq) / stepX;
+        if (b > maxLxUnwrapped) maxLxUnwrapped = b;
+      }
     }
     const width = arc.isFullRing
       ? lonGrids
-      : Math.min(lonGrids, Math.max(1, Math.ceil(maxLxUnwrapped - 1e-4) + 1));
-    const height = Math.max(1, Math.ceil(maxY) - originY + 1);
+      : Number.isFinite(maxLxUnwrapped)
+        ? Math.min(lonGrids, Math.max(1, Math.ceil(maxLxUnwrapped - 1e-4) + 1))
+        : 1;
+    const height = Math.max(1, endY - originY + 1);
     if (width > INT16_MAX || height > INT16_MAX) {
       throw invalidBlueprint(
         `Factory span (${width}x${height}) exceeds blueprint INT16_MAX limit (${INT16_MAX}).`,
@@ -557,24 +629,11 @@ export function factoryStoreToBlueprint(
     areaStartRow[0] = originY;
 
     for (let i = 0; i < count; i += 1) {
-      const rec = records[i]!;
-      rec.areaIndex = 0;
-      let lx1 = Math.fround(unwrapForward(rec.localOffsetX, startXEq) / stepX);
-      if (lx1 < -0.5001) lx1 = Math.fround(lx1 + lonGrids);
-      rec.localOffsetX = lx1;
-      rec.localOffsetY = Math.fround(rec.localOffsetY - originY);
-      if (rec.localOffsetX2 !== undefined) {
-        let lx2 = Math.fround(unwrapForward(rec.localOffsetX2, startXEq) / stepX);
-        if (lx2 < -0.5001) lx2 = Math.fround(lx2 + lonGrids);
-        rec.localOffsetX2 = lx2;
-      }
-      if (rec.localOffsetY2 !== undefined) {
-        rec.localOffsetY2 = Math.fround(rec.localOffsetY2 - originY);
-      }
+      writeRecordLocalOffsets(records[i]!, 0, poleMask[i]!, startXEq, originY, stepX, lonGrids);
     }
 
-    // Single-area blueprints share one longitude pitch, so omit `areaStepX` to avoid unnecessary per-record division.
-    applyVerticalBeltOffsetsOnExport(store, records);
+    // Pass `[stepX]` so non-equatorial single-area vertical belt tapers scale into that band's local pitch.
+    applyVerticalBeltOffsetsOnExport(store, records, areaStepX);
     validateShiftedGeometry(store, records, areaStartXEq, areaStartRow, areaStepX);
     exportConnectionsAndStacks(store, records);
 
@@ -600,8 +659,11 @@ export function factoryStoreToBlueprint(
       const lonGrids = zone.longitudeGrids;
       areaStepX[j] = stepX;
 
-      const startRow = j === 0 ? Math.floor(minY) : zone.minRow;
-      const endRow = j === areaCount - 1 ? Math.ceil(maxY) : zone.maxRow;
+      // Absorb `1e-3` float32 jitter on outermost area boundaries while clamping inside the zone's
+      // native row span so slight float32 overhang at a tropic or pole never widens the band.
+      const startRow = j === 0 ? Math.max(zone.minRow, Math.floor(minY + 1e-3)) : zone.minRow;
+      const endRow =
+        j === areaCount - 1 ? Math.min(zone.maxRow, Math.ceil(maxY - 1e-3)) : zone.maxRow;
       areaStartRow[j] = startRow;
       heights[j] = Math.max(1, endRow - startRow + 1);
 
@@ -664,25 +726,15 @@ export function factoryStoreToBlueprint(
       // Clamp cross-tropic sorter endpoints to their owning latitude band's area index.
       const areaIndex = Math.max(0, Math.min(areaCount - 1, zoneIdx - minZoneIdx));
       const zone = PLANET_ZONES[minZoneIdx + areaIndex]!;
-      const stepX = zone.stepX;
-      const lonGrids = zone.longitudeGrids;
-      const startXEq = areaStartXEq[areaIndex]!;
-      const startRow = areaStartRow[areaIndex]!;
-
-      rec.areaIndex = areaIndex;
-      let lx1 = Math.fround(unwrapForward(rec.localOffsetX, startXEq) / stepX);
-      if (lx1 < -0.5001) lx1 = Math.fround(lx1 + lonGrids);
-      rec.localOffsetX = lx1;
-      rec.localOffsetY = Math.fround(rec.localOffsetY - startRow);
-
-      if (rec.localOffsetX2 !== undefined) {
-        let lx2 = Math.fround(unwrapForward(rec.localOffsetX2, startXEq) / stepX);
-        if (lx2 < -0.5001) lx2 = Math.fround(lx2 + lonGrids);
-        rec.localOffsetX2 = lx2;
-      }
-      if (rec.localOffsetY2 !== undefined) {
-        rec.localOffsetY2 = Math.fround(rec.localOffsetY2 - startRow);
-      }
+      writeRecordLocalOffsets(
+        rec,
+        areaIndex,
+        poleMask[i]!,
+        areaStartXEq[areaIndex]!,
+        areaStartRow[areaIndex]!,
+        zone.stepX,
+        zone.longitudeGrids,
+      );
     }
 
     // Multi-area exports pass per-band `areaStepX` so vertical belt taper offsets scale into each area's local pitch.
@@ -829,6 +881,188 @@ function resolveMultiAreaOrigins(
 }
 
 /**
+ * Validates the single `BlueprintArea` header (`areas[0]`) uniformly for both empty and non-empty
+ * single-area blueprints, returning its matching {@link PlanetBand}.
+ */
+function validateSingleAreaHeader(a0: BlueprintArea | undefined): PlanetBand {
+  if (a0 === undefined || a0 === null || typeof a0 !== "object" || a0.index !== 0) {
+    throw invalidBlueprint("Blueprint projection requires a single area with index 0.");
+  }
+  if (a0.parentIndex !== -1) {
+    throw invalidBlueprint("Single-area blueprint must have parentIndex -1.");
+  }
+  const band = findBandByAreaSegments(a0.areaSegments);
+  if (band === undefined) {
+    throw invalidBlueprint(
+      `Single-area blueprint has unknown areaSegments ${String(a0.areaSegments)}.`,
+    );
+  }
+  if (Number.isFinite(a0.height) && a0.height > band.capacityRows) {
+    throw invalidBlueprint(
+      `Single-area blueprint height (${a0.height}) exceeds areaSegments=${a0.areaSegments} band capacity (${band.capacityRows}).`,
+    );
+  }
+  return band;
+}
+
+/**
+ * Selects the canonical `areaStartRow` for a non-equatorial single-area blueprint within `band`.
+ *
+ * Defaults to `band.firstRow - minRow` (placing `minRow` on the band's widest southern row).
+ * In steep polar bands (e.g. `areaSegments = 4`, rows `246..250`), a valid layout copied from
+ * a near-pole row like `y = 249` may contain east-west belt/port/sorter links that exceed native
+ * spherical distance caps if stretched onto `band.firstRow = 246`. Because east-west chord length
+ * in the northern hemisphere (`lat ∈ (0, π/2]`) decreases strictly monotonically as latitude
+ * increases, a single zero-allocation pass monotonically advances `startRow` in `O(N + capacityRows)`
+ * worst-case time and `O(1)` space to the southernmost row where all explicit links fit.
+ */
+function selectNonEquatorialSingleAreaStartRow(
+  records: readonly BlueprintBuilding[],
+  band: PlanetBand,
+  minRow: number,
+  maxRow: number,
+): number {
+  const defaultStart = band.firstRow - minRow;
+  const maxStart = band.lastRow - maxRow;
+  if (defaultStart >= maxStart) {
+    return defaultStart;
+  }
+
+  const stepX = band.stepX;
+  const n = records.length;
+  let startRow = defaultStart;
+
+  const advanceForPair = (
+    aRec: BlueprintBuilding,
+    aSecond: boolean,
+    bRec: BlueprintBuilding,
+    bSecond: boolean,
+    maxDistSq: number,
+  ): boolean => {
+    const axRaw = aSecond ? (aRec.localOffsetX2 ?? aRec.localOffsetX) : aRec.localOffsetX;
+    const ayRaw = aSecond ? (aRec.localOffsetY2 ?? aRec.localOffsetY) : aRec.localOffsetY;
+    const azRaw = aSecond ? (aRec.localOffsetZ2 ?? aRec.localOffsetZ) : aRec.localOffsetZ;
+    const bxRaw = bSecond ? (bRec.localOffsetX2 ?? bRec.localOffsetX) : bRec.localOffsetX;
+    const byRaw = bSecond ? (bRec.localOffsetY2 ?? bRec.localOffsetY) : bRec.localOffsetY;
+    const bzRaw = bSecond ? (bRec.localOffsetZ2 ?? bRec.localOffsetZ) : bRec.localOffsetZ;
+    if (
+      !Number.isFinite(axRaw) ||
+      !Number.isFinite(ayRaw) ||
+      !Number.isFinite(azRaw) ||
+      !Number.isFinite(bxRaw) ||
+      !Number.isFinite(byRaw) ||
+      !Number.isFinite(bzRaw)
+    ) {
+      return true;
+    }
+    const ax = wrapLongitude(Math.fround(axRaw) * stepX);
+    const bx = wrapLongitude(Math.fround(bxRaw) * stepX);
+    // Purely meridional links (`ax === bx`) have latitude-invariant distance, so only east-west pairs matter.
+    if (ax === bx) {
+      return true;
+    }
+    const ay = Math.fround(ayRaw);
+    const az = Math.fround(azRaw);
+    const by = Math.fround(byRaw);
+    const bz = Math.fround(bzRaw);
+    while (startRow <= maxStart) {
+      if (
+        toWorldDistanceSq(ax, Math.fround(startRow + ay), az, bx, Math.fround(startRow + by), bz) <=
+        maxDistSq
+      ) {
+        return true;
+      }
+      startRow += 1;
+    }
+    return false;
+  };
+
+  // Classifies a directed raw blueprint link (`fromRec -> toRec`) into its native distance cap
+  // and endpoint selector so both `outputObjIndex` and `inputObjIndex` passes share one rule table.
+  const advanceDirectedLink = (
+    fromRec: BlueprintBuilding,
+    fromSpec: (typeof BUILDING_SPECS)[BuildingItemId],
+    toRec: BlueprintBuilding,
+    toSpec: (typeof BUILDING_SPECS)[BuildingItemId],
+  ): boolean => {
+    const fromKind = fromSpec.kind;
+    const toKind = toSpec.kind;
+    if (fromKind === "ConveyorBelt" && toKind === "ConveyorBelt") {
+      return advanceForPair(fromRec, false, toRec, false, BELT_CONNECTION_MAX_DIST_SQ);
+    }
+    if (fromKind === "ConveyorBelt" && toSpec.portPoses.length > 0) {
+      return advanceForPair(
+        fromRec,
+        false,
+        toRec,
+        false,
+        toKind === "OilExtractor"
+          ? OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ
+          : PORT_CONNECTION_MAX_DIST_SQ,
+      );
+    }
+    if (fromSpec.portPoses.length > 0 && toKind === "ConveyorBelt") {
+      return advanceForPair(
+        fromRec,
+        false,
+        toRec,
+        false,
+        fromKind === "OilExtractor"
+          ? OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ
+          : PORT_CONNECTION_MAX_DIST_SQ,
+      );
+    }
+    if (fromKind === "Sorter" && toKind === "ConveyorBelt") {
+      return advanceForPair(fromRec, true, toRec, false, SORTER_BELT_MAX_DIST_SQ);
+    }
+    if (fromKind === "ConveyorBelt" && toKind === "Sorter") {
+      return advanceForPair(fromRec, false, toRec, false, SORTER_BELT_MAX_DIST_SQ);
+    }
+    return true;
+  };
+
+  for (let i = 0; i < n; i += 1) {
+    const rec = records[i];
+    if (rec === undefined || rec === null || typeof rec !== "object") continue;
+    const spec = BUILDING_SPECS[rec.itemId as BuildingItemId];
+    if (spec === undefined) continue;
+
+    const outIdx = rec.outputObjIndex;
+    if (Number.isInteger(outIdx) && outIdx >= 0 && outIdx < n && outIdx !== i) {
+      const other = records[outIdx];
+      const otherSpec =
+        other !== undefined && other !== null && typeof other === "object"
+          ? BUILDING_SPECS[other.itemId as BuildingItemId]
+          : undefined;
+      if (other !== undefined && otherSpec !== undefined) {
+        if (!advanceDirectedLink(rec, spec, other, otherSpec)) {
+          // Fall back to `defaultStart` so `importConnectionsAndStacks` throws `INVALID_BLUEPRINT`
+          // with the exact failing edge index and native distance context.
+          return defaultStart;
+        }
+      }
+    }
+
+    const inIdx = rec.inputObjIndex;
+    if (Number.isInteger(inIdx) && inIdx >= 0 && inIdx < n && inIdx !== i) {
+      const other = records[inIdx];
+      const otherSpec =
+        other !== undefined && other !== null && typeof other === "object"
+          ? BUILDING_SPECS[other.itemId as BuildingItemId]
+          : undefined;
+      if (other !== undefined && otherSpec !== undefined && other.outputObjIndex !== i) {
+        if (!advanceDirectedLink(other, otherSpec, rec, spec)) {
+          // Fall back to `defaultStart` so `importConnectionsAndStacks` reports the exact failing edge.
+          return defaultStart;
+        }
+      }
+    }
+  }
+
+  return startRow;
+}
+
+/**
  * Projects a decoded native DSP {@link Blueprint} into a new {@link FactoryStore} in unified
  * planetary coordinates `(x_eq, y_lat, z)`.
  */
@@ -844,14 +1078,8 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
     if (areas.length > 1) {
       throw invalidBlueprint(`Empty multi-area blueprint (${areas.length} areas) is invalid.`);
     }
-    if (
-      areas.length === 1 &&
-      (areas[0] === undefined ||
-        areas[0] === null ||
-        typeof areas[0] !== "object" ||
-        areas[0].index !== 0)
-    ) {
-      throw invalidBlueprint("Blueprint area 0 must be an object with index 0.");
+    if (areas.length === 1) {
+      validateSingleAreaHeader(areas[0]);
     }
     return createFactoryStore();
   }
@@ -859,18 +1087,17 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
     throw invalidBlueprint("Blueprint projection requires at least one area.");
   }
 
+  // Note: DSP's `BlueprintData.DataRepair()` triggers on binary payload `Version < 1`, NOT
+  // `blueprint.patch` (modern v2 payloads can validly carry `patch = 0` with `anchorLocalOffsetX = 17`).
+  // Legacy v0 repair is already performed by `@dspws/blueprint` during binary decoding.
+
   let areaStartXEq: number[];
   let areaStartRow: number[];
   let areaStepX: number[];
 
   if (areas.length === 1) {
-    const a0 = areas[0];
-    if (a0 === undefined || a0 === null || typeof a0 !== "object" || a0.index !== 0) {
-      throw invalidBlueprint("Blueprint projection requires a single area with index 0.");
-    }
-    if (a0.parentIndex !== -1) {
-      throw invalidBlueprint("Single-area blueprint must have parentIndex -1.");
-    }
+    const a0 = areas[0]!;
+    const band = validateSingleAreaHeader(a0);
     let minY = Number.POSITIVE_INFINITY;
     let maxY = Number.NEGATIVE_INFINITY;
     for (let i = 0; i < records.length; i += 1) {
@@ -885,15 +1112,30 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
         maxY = Math.max(maxY, rec.localOffsetY2);
       }
     }
-    // Center single-area blueprints onto the equatorial band `[-80, +80]` only when they extend outside it.
-    const shiftY =
-      Number.isFinite(minY) && (minY < -80 || maxY > 80)
-        ? -Math.floor((Math.floor(minY) + Math.ceil(maxY)) / 2)
-        : 0;
-    // Single-area blueprints keep `stepX = 1` and raw local X (skipping `wrapLongitude`) to stay lossless at equator.
-    areaStartXEq = [0];
-    areaStartRow = [shiftY];
-    areaStepX = [1];
+    if (a0.areaSegments === EQUATORIAL_SEGMENTS) {
+      // Center equatorial single-area blueprints onto `[-80, +80]` only when they extend outside it.
+      const shiftY =
+        Number.isFinite(minY) && (minY < -80 || maxY > 80)
+          ? -Math.floor((Math.floor(minY) + Math.ceil(maxY)) / 2)
+          : 0;
+      // Equatorial single-area blueprints keep `stepX = 1` and raw local X (skipping `wrapLongitude`).
+      areaStartXEq = [0];
+      areaStartRow = [shiftY];
+      areaStepX = [1];
+    } else {
+      const minRow = Number.isFinite(minY) ? Math.floor(minY + 1e-3) : 0;
+      const maxRow = Number.isFinite(maxY) ? Math.ceil(maxY - 1e-3) : 0;
+      if (maxRow - minRow + 1 > band.capacityRows) {
+        throw invalidBlueprint(
+          `Single-area blueprint height (${maxRow - minRow + 1}) exceeds areaSegments=${a0.areaSegments} band capacity (${band.capacityRows}).`,
+        );
+      }
+      // Project non-equatorial single-area blueprints into their matching northern latitude band
+      // with native `stepX` so relative local geometry and band pitch round-trip cleanly.
+      areaStartXEq = [0];
+      areaStartRow = [selectNonEquatorialSingleAreaStartRow(records, band, minRow, maxRow)];
+      areaStepX = [band.stepX];
+    }
   } else {
     const primaryAreaIdx = blueprint.primaryAreaIdx;
     if (!Number.isInteger(primaryAreaIdx) || primaryAreaIdx < 0 || primaryAreaIdx >= areas.length) {
@@ -923,7 +1165,8 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
 
   const store = createFactoryStore(Math.max(64, records.length));
   const slotByIndex = new Int32Array(records.length);
-  const isMultiArea = areas.length > 1;
+  const wrapX =
+    areas.length > 1 || (areas[0]?.areaSegments ?? EQUATORIAL_SEGMENTS) !== EQUATORIAL_SEGMENTS;
 
   for (let i = 0; i < records.length; i += 1) {
     const rec = records[i];
@@ -956,7 +1199,7 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
       );
     }
     const pos: Vector3 = {
-      x: isMultiArea ? wrapLongitude(startX + rawX * stepX) : Math.fround(rawX),
+      x: wrapX ? wrapLongitude(startX + rawX * stepX) : Math.fround(rawX),
       y: Math.fround(startRow + rawY),
       z: rawZ,
     };
@@ -967,7 +1210,7 @@ export function blueprintToFactoryStore(blueprint: Blueprint): FactoryStore {
       rec.localOffsetZ2 !== undefined;
     const endPos: Vector3 | undefined = hasSecond
       ? {
-          x: isMultiArea
+          x: wrapX
             ? wrapLongitude(
                 startX + checkFiniteF32(rec.localOffsetX2 ?? rawX, rec.index, "end X") * stepX,
               )

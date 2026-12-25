@@ -111,9 +111,12 @@ describe("diagnostics calibration parity", () => {
 
   // External blueprint fixture corpus is optional in standalone checkouts and CI.
   it.skipIf(!fs.existsSync(manifestPath))(
-    "produces zero false-positive diagnostics across all 94 valid real-game blueprints and expected edge diagnostics for the 6 elevated/negative fixtures",
+    "produces zero false-positive diagnostics across all valid real-game blueprints and expected edge diagnostics for negative fixtures",
     () => {
       const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as FixtureManifest;
+      const expectedChecked = manifest.samples.filter(
+        (s) => !UNSUPPORTED_FIXTURE_IDS.has(s.id),
+      ).length;
       let checked = 0;
       const validFailures: { readonly id: string; readonly diags: unknown }[] = [];
 
@@ -163,7 +166,8 @@ describe("diagnostics calibration parity", () => {
         }
       }
 
-      expect(checked).toBe(109);
+      expect(checked).toBe(expectedChecked);
+      expect(checked).toBeGreaterThanOrEqual(113);
       expect(validFailures, JSON.stringify(validFailures, null, 2)).toEqual([]);
     },
   );

@@ -18,8 +18,8 @@ import {
   SplitterLayout,
 } from "@dspws/core";
 import { describe, expect, it } from "vitest";
-import { BUILDING_SPECS, type BuildingItemId } from "../../src/catalog.js";
-import { PLANET_ZONES } from "../../src/math/planet.js";
+import { BUILDING_SPECS, type BuildingItemId, GRID_METRES } from "../../src/catalog.js";
+import { MAX_BUILDABLE_ROW, PLANET_ZONES } from "../../src/math/planet.js";
 
 interface BenchmarkRow {
   readonly scale: number;
@@ -94,12 +94,14 @@ function median(values: number[]): number {
 }
 
 /**
- * Generates deterministic non-overlapping planetary coordinates covering all 21 zones
- * (`y in [-245, +245]`). Steps `z` layers only when a scale exceeds single-layer surface capacity.
+ * Generates deterministic non-overlapping planetary coordinates covering all 23 zones
+ * (`y in [-250, +250]`). Steps `z` layers only when a scale exceeds single-layer surface capacity.
  */
 function buildPlanetCoordCursor(): () => { x: number; y: number; z: number } {
   // Latitude-compensated spherical grid cursor on z = 0 starting at the equator-most band
-  // so 10k-100k facilities sit cleanly on ground with non-overlapping spacing.
+  // so 10k-100k facilities sit cleanly on ground with genuinely non-overlapping spacing across
+  // all 23 zones (emitting at most 1 coordinate per layer at exact poles `±250` and respecting
+  // true circle-of-latitude circumference near the poles).
   const usableZones = [...PLANET_ZONES]
     .sort((a, b) => Math.abs(a.minRow + a.maxRow) - Math.abs(b.minRow + b.maxRow))
     .map((zone) => ({
@@ -117,10 +119,23 @@ function buildPlanetCoordCursor(): () => { x: number; y: number; z: number } {
   return () => {
     const z = usableZones[zoneIdx]!;
     const out = { x: Math.fround(col * z.stepX), y: Math.fround(row), z: zLayer };
-    const cosLat = Math.max(0.08, Math.cos((Math.abs(row) * 2 * Math.PI) / 1000));
-    const colStep = Math.max(3, Math.ceil(3.5 / (z.stepX * cosLat)));
+    const absRow = Math.abs(row);
+    let colStep: number;
+    if (absRow >= MAX_BUILDABLE_ROW) {
+      // Exact pole collapses every longitude onto a single 3D point; emit at most once per layer.
+      colStep = z.longitudeGrids;
+    } else {
+      const cosLat = Math.cos((absRow * 2 * Math.PI) / 1000);
+      const cellMetres = GRID_METRES * z.stepX * cosLat;
+      const circumferenceMetres = z.longitudeGrids * cellMetres;
+      colStep =
+        circumferenceMetres < 14
+          ? z.longitudeGrids
+          : Math.max(3, Math.ceil(4.5 / Math.max(1e-6, cellMetres)));
+    }
     col += colStep;
-    if (col >= z.longitudeGrids) {
+    // Stop before wrapping too close to `col = 0` across the `0 / 1000` seam.
+    if (col + colStep > z.longitudeGrids) {
       col = 0;
       row += rowStep;
       if (row > z.maxRow) {
@@ -156,7 +171,7 @@ function buildSpacedCoordCursor(): () => { x: number; y: number; z: number } {
 
 /**
  * Deterministically synthesizes a full-planet factory covering ALL 48 supported `BuildingKind`s
- * across all 21 planetary zones (`[-245, +245]`).
+ * across all 23 planetary zones (`[-250, +250]`).
  */
 function synthesizeFactory(targetBuildings: number): {
   readonly factory: Factory;
@@ -228,7 +243,7 @@ function synthesizeFactory(targetBuildings: number): {
       return { x: p.x, y: p.y, z };
     };
 
-    // 1. Conveyor belts (seed 1 belt per zone so all 21 zones are guaranteed populated)
+    // 1. Conveyor belts (seed 1 belt per zone so all 23 zones are guaranteed populated)
     const beltItems = [
       ItemId.ConveyorBeltMkI,
       ItemId.ConveyorBeltMkII,
@@ -641,7 +656,7 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
     bpExportMs = performance.now() - tBpOut0;
     bpAreas = bp.areas.length;
     expect(bp.buildings).toHaveLength(actualCount);
-    expect(bp.areas).toHaveLength(21);
+    expect(bp.areas).toHaveLength(23);
 
     const tBpIn0 = performance.now();
     const roundTripped = blueprintToFactory(bp);
@@ -674,8 +689,8 @@ function runScaleBenchmark(scale: number, includeBlueprintRoundTrip: boolean): B
   };
 }
 
-describe("@dspws/core 10k-500k full-planet 48-kind 21-zone benchmarks", () => {
-  it("benchmarks 10k, 50k, 100k (with 21-area blueprint round-trip), and 500k full-planet 48-kind factories", {
+describe("@dspws/core 10k-500k full-planet 48-kind 23-zone benchmarks", () => {
+  it("benchmarks 10k, 50k, 100k (with 23-area blueprint round-trip), and 500k full-planet 48-kind factories", {
     timeout: 60_000,
   }, () => {
     // JIT warm-up across all 48 kinds before collecting timed rows
@@ -698,7 +713,7 @@ describe("@dspws/core 10k-500k full-planet 48-kind 21-zone benchmarks", () => {
 
     const lines = [
       "",
-      "| Scale | SoA (B/bldg) | Scan (ms) | Enc / Dec (ms) | Snapshot | Edit / Patch | Undo/Redo (ms) | Clone / Sub1k / Merge50 (ms) | Cold / Incr Diag (ms) | Merge 200b / 2k (ms) | 21z BP Exp / Imp (ms) |",
+      "| Scale | SoA (B/bldg) | Scan (ms) | Enc / Dec (ms) | Snapshot | Edit / Patch | Undo/Redo (ms) | Clone / Sub1k / Merge50 (ms) | Cold / Incr Diag (ms) | Merge 200b / 2k (ms) | 23z BP Exp / Imp (ms) |",
       "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ];
     for (const r of rows) {

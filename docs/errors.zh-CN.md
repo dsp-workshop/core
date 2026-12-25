@@ -34,7 +34,7 @@ try {
 | `INVALID_STATE` | 自连接、分拣器两端连向同一建筑、接入已被占用的带口/槽位/分拣器端、拆除仍有显式连接或堆叠关系的建筑（需先调用 `disconnectAll` / `unstack`）、对 `FixedArrayDraft` 执行结构性修改（`push`/`pop`/`splice`/`length = ...`/`delete`）、堆叠成环或自堆叠、未选优先输出口却设置四向过滤、向非底层研究站挂分拣器、物流塔仓储/端口状态冲突（同物品占多槽、配置空槽位、`sandboxProliferator` 未配 `KeepFull`/`KeepHalf`、输入口绑定输出物料）、`LogisticsDistributor` 在非回收模式下启用 `recycleAll`，或操作已 `dispose()` / 失步的 `FactoryHistory`（`undo()`/`redo()`/`clear()`）。 |
 | `OUT_OF_RANGE` | 超出原版连线距离上限、最大堆叠层数（常规 `8` 层 / 研究站 `15` 层）、堆叠接口公差或朝向角不匹配（自动集装机、物流配送器、大箱叠战场分析基站）、建筑 ID 分配器达到 `int32` 上限、有符号 `int8` 偏移（`-128..127`）、格位/槽位/带口/炮塔分组/无人机槽位下标范围、全息信标 `comment`/`commentColors` 长度越界，或监测器/物流站数值区间。 |
 | `UNSUPPORTED_BUILDING` | 在 `draft.buildings.add()` 或 `blueprintToFactory()` 中遇到 60 种行星可建造物品之外的 `itemId` 或非法 `modelIndex`。 |
-| `INVALID_BLUEPRINT` | `blueprintToFactory()` 遇到重复/不连续索引、非法 `areaIndex` 引用、无法唯一匹配的多区域 `areaSegments` 回归线序列、非法参数/配方/过滤或设施配置；或 `factoryToBlueprint()` 遇到超出 `[-245, +245]` 可建造纬度行的端点、超出 `32767`（`int16`）的区域尺寸或重定位后无法表示的 `float32` 几何。 |
+| `INVALID_BLUEPRINT` | `blueprintToFactory()` 遇到重复/不连续索引、非法 `parentIndex`/`areaIndex` 引用、未知单区域 `areaSegments` 或高度超出对应纬度带容量、无法唯一匹配的多区域 `areaSegments` 回归线序列、非法参数/配方/过滤或设施配置；或 `factoryToBlueprint()` 遇到超出 `[-250, +250]` 可建造纬度行的端点、超出 `32767`（`int16`）的区域尺寸或重定位后无法表示的 `float32` 几何。 |
 | `INVALID_BYTES` | `decodeFactory()` 遇到非 `Uint8Array` 输入、非法 `"DSPW"` 魔数、不支持版本、缓冲区截断、尾部多余字节、损坏池索引、非法 `nextId`/`int32` ID 边界或 CRC-32 校验失败。 |
 | `EDIT_ACTIVE` | 在 `editFactory` 事务未关闭时对同一工厂重入调用 `editFactory()`、`history.undo()`/`redo()`、`diagnoseFactory()`、`diagnoseMerge()`、`encodeFactory()`、`cloneFactory()` 或 `factoryToBlueprint()`。 |
 | `DRAFT_CLOSED` | 在 `editFactory()` 回调返回或抛错关闭后，继续写入 `FactoryDraft`、`BuildingDraftCollection`、`*Draft` 句柄或 `FixedArrayDraft`。 |
