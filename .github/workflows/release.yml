@@ -95,9 +95,11 @@ jobs:
 
       - name: Pack and publish to npm via OIDC Trusted Publishing
         run: |
-          mkdir -p "$RUNNER_TEMP/pack"
+          mkdir -p "$RUNNER_TEMP/pack" "$RUNNER_TEMP/pkg"
           pnpm --dir core pack --pack-destination "$RUNNER_TEMP/pack"
-          npm publish "$RUNNER_TEMP/pack"/*.tgz --access public --provenance
+          tar -xzf "$RUNNER_TEMP/pack"/*.tgz -C "$RUNNER_TEMP/pkg"
+          cd "$RUNNER_TEMP/pkg/package"
+          npm publish --access public --provenance --loglevel verbose
 
       - name: Create GitHub Release
         run: gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --title "${{ github.ref_name }}" --generate-notes
