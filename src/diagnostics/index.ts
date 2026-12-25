@@ -110,6 +110,12 @@ import {
   sphereIntersectsObb,
   unionAabb,
 } from "./narrow-phase.js";
+import {
+  computeSorterDedupVector,
+  findMergeSorterOverlaps,
+  findSingleFactorySorterOverlaps,
+  type SorterOverlapEntry,
+} from "./sorter-overlap.js";
 
 const MIN_BUILD_HEIGHT = -0.1;
 const MAX_BUILD_HEIGHT = (264.5 - 200.2) / LAYER_METRES + 1e-4;
@@ -1355,6 +1361,11 @@ function runSingleViewDiagnostics(
     ]);
   }
 
+  // 6b. SORTER_OVERLAP (native ArrangeOverlapBP bucket collision independent of roll)
+  findSingleFactorySorterOverlaps(store, slots, latCtx, (idA, idB) => {
+    pushDiag(diagnostics, DiagnosticCode.SORTER_OVERLAP, [buildingRef(idA), buildingRef(idB)]);
+  });
+
   // 7. OUT_OF_LATITUDE_BOUNDS & OUT_OF_LONGITUDE_BOUNDS (non-blocking capacity warnings).
   // Aggregate all offending buildings into one diagnostic per rule so large high-latitude layouts
   // do not flood callers with thousands of duplicate per-building diagnostics.
@@ -1825,8 +1836,8 @@ export function diagnoseMerge(
     ) {
       continue;
     }
-    if (d.code === DiagnosticCode.BELT_OVERLAP) {
-      // Handled together with cross-factory belts in unified NativeBeltOverlap pass below
+    if (d.code === DiagnosticCode.BELT_OVERLAP || d.code === DiagnosticCode.SORTER_OVERLAP) {
+      // Handled together with cross-factory items in unified overlap passes below.
       continue;
     }
     out.push(mergeSelfDiagnostic(d));
@@ -2890,6 +2901,68 @@ export function diagnoseMerge(
       else tRefs.push(buildingRef(pair.b.id));
       pushMergeDiag(out, DiagnosticCode.BELT_OVERLAP, sRefs, tRefs);
     }
+  }
+
+  // 5b. Unified SORTER_OVERLAP (native ArrangeOverlapBP; never query OBB BVH because rolled sorters
+  // share identical endpoints while their OBBs sit up to 1.66 m apart).
+  let hasSourceSorter = false;
+  for (let i = 0; i < srcItems.length; i += 1) {
+    if (srcItems[i]!.kindCode === KIND_CODE.Sorter) {
+      hasSourceSorter = true;
+      break;
+    }
+  }
+  if (hasSourceSorter) {
+    const sorterEntries: SorterOverlapEntry[] = [];
+    for (let i = 0; i < srcItems.length; i += 1) {
+      const item = srcItems[i]!;
+      if (item.kindCode !== KIND_CODE.Sorter) continue;
+      const scaleX = latCtx.active ? latCtx.scaleXAtY((item.pos.y + item.endPos.y) * 0.5) : 1;
+      const [vx, vy, vz] = computeSorterDedupVector(
+        item.pos.x,
+        item.pos.y,
+        item.pos.z,
+        item.endPos.x,
+        item.endPos.y,
+        item.endPos.z,
+        scaleX,
+      );
+      sorterEntries.push({ side: "source", id: item.srcId, itemId: item.itemId, vx, vy, vz });
+    }
+    const tgtSlots = targetBinding.collectSlots();
+    for (let i = 0; i < tgtSlots.length; i += 1) {
+      const tSlot = tgtSlots[i]!;
+      if ((targetStore.kind[tSlot] ?? 0) !== KIND_CODE.Sorter) continue;
+      const py = targetStore.posY[tSlot] ?? 0;
+      const epy = targetStore.endPosY[tSlot] ?? 0;
+      const scaleX = latCtx.active ? latCtx.scaleXAtY((py + epy) * 0.5) : 1;
+      const [vx, vy, vz] = computeSorterDedupVector(
+        targetStore.posX[tSlot] ?? 0,
+        py,
+        targetStore.posZ[tSlot] ?? 0,
+        targetStore.endPosX[tSlot] ?? 0,
+        epy,
+        targetStore.endPosZ[tSlot] ?? 0,
+        scaleX,
+      );
+      sorterEntries.push({
+        side: "target",
+        id: targetStore.buildingId[tSlot] ?? 0,
+        itemId: targetStore.itemId[tSlot] ?? 0,
+        vx,
+        vy,
+        vz,
+      });
+    }
+    findMergeSorterOverlaps(sorterEntries, (a, b) => {
+      const sRefs: DiagnosticRef[] = [];
+      const tRefs: DiagnosticRef[] = [];
+      if (a.side === "source") sRefs.push(buildingRef(a.id));
+      else tRefs.push(buildingRef(a.id));
+      if (b.side === "source") sRefs.push(buildingRef(b.id));
+      else tRefs.push(buildingRef(b.id));
+      pushMergeDiag(out, DiagnosticCode.SORTER_OVERLAP, sRefs, tRefs);
+    });
   }
 
   // 6. Aggregated OUT_OF_LATITUDE_BOUNDS & OUT_OF_LONGITUDE_BOUNDS

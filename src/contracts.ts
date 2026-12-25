@@ -1832,6 +1832,8 @@ export interface FactoryHistory {
 export const DiagnosticCode = Object.freeze({
   COLLIDE: "COLLIDE",
   BELT_OVERLAP: "BELT_OVERLAP",
+  SORTER_OVERLAP: "SORTER_OVERLAP",
+  SORTER_BURIED: "SORTER_BURIED",
   NEED_GROUND: "NEED_GROUND",
   NEED_DEPOT: "NEED_DEPOT",
   STACK_LIMIT: "STACK_LIMIT",

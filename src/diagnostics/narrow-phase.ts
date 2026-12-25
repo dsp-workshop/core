@@ -768,7 +768,9 @@ export function matchBeltToFacilityPort(
   return null;
 }
 
-/** Validates DSP sorter length, span, and skew constraints (with optional East-West `scaleX`). Returns error codes. */
+const BURIED_LIMIT_SQ = 199.9 * 199.9;
+
+/** Validates DSP sorter length, span, skew, and ground-burial constraints (with optional East-West `scaleX`). Returns error codes. */
 export function checkSorterGeometry(
   fromPos: Vector3,
   toPos: Vector3,
@@ -783,6 +785,7 @@ export function checkSorterGeometry(
   | typeof DiagnosticCode.SORTER_TOO_CLOSE
   | typeof DiagnosticCode.SORTER_TOO_FAR
   | typeof DiagnosticCode.SORTER_TOO_SKEW
+  | typeof DiagnosticCode.SORTER_BURIED
 )[] {
   const inIsFree = !inIsBelt && !inIsSlot;
   const outIsFree = !outIsBelt && !outIsSlot;
@@ -828,6 +831,7 @@ export function checkSorterGeometry(
     | typeof DiagnosticCode.SORTER_TOO_CLOSE
     | typeof DiagnosticCode.SORTER_TOO_FAR
     | typeof DiagnosticCode.SORTER_TOO_SKEW
+    | typeof DiagnosticCode.SORTER_BURIED
   )[] = [];
 
   if (dist > maxDist || span > maxSpan) {
@@ -836,10 +840,10 @@ export function checkSorterGeometry(
     issues.push(DiagnosticCode.SORTER_TOO_CLOSE);
   }
 
+  const a = exchangeRotation(inRot);
+  const b = exchangeRotation(outRot);
   if (dist > 1e-8) {
     const line: Vector3 = { x: phys.x / dist, y: phys.y / dist, z: phys.z / dist };
-    const a = exchangeRotation(inRot);
-    const b = exchangeRotation(outRot);
     const dotAB = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
     const fwdA = transformVec3ByQuat({ x: 0, y: 0, z: 1 }, a);
     const fwdB = transformVec3ByQuat({ x: 0, y: 0, z: 1 }, b);
@@ -852,6 +856,17 @@ export function checkSorterGeometry(
     ) {
       issues.push(DiagnosticCode.SORTER_TOO_SKEW);
     }
+  }
+
+  // Native DSP BuildTool_BlueprintPaste MayBeBuried check: both endpoint top normals fall below realRadius - 0.1.
+  const rIn = 200.2 + fromPos.z * 1.3333333;
+  const rOut = 200.2 + toPos.z * 1.3333333;
+  const upInY = 1 - 2 * (a.x * a.x + a.z * a.z);
+  const upOutY = 1 - 2 * (b.x * b.x + b.z * b.z);
+  const tipInSq = rIn * rIn + 2 * rIn * upInY + 1;
+  const tipOutSq = rOut * rOut + 2 * rOut * upOutY + 1;
+  if (tipInSq < BURIED_LIMIT_SQ && tipOutSq < BURIED_LIMIT_SQ) {
+    issues.push(DiagnosticCode.SORTER_BURIED);
   }
 
   return issues;
