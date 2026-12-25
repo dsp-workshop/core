@@ -75,7 +75,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: "https://registry.npmjs.org"
+
+      - name: Upgrade npm CLI for OIDC Trusted Publishing
+        run: npm install -g npm@latest && npm --version
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -91,10 +93,11 @@ jobs:
       - name: Verify and build
         run: pnpm --dir core check && pnpm --dir core build
 
-      - name: Publish to npm
-        run: pnpm --dir core publish --access public --provenance --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Pack and publish to npm via OIDC Trusted Publishing
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          pnpm --dir core pack --pack-destination "$RUNNER_TEMP/pack"
+          npm publish "$RUNNER_TEMP/pack"/*.tgz --access public --provenance
 
       - name: Create GitHub Release
         run: gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --title "${{ github.ref_name }}" --generate-notes
