@@ -6,6 +6,10 @@ export declare const DiagnosticCode: {
   readonly COLLIDE: "COLLIDE";
   /** Same-tier conveyor belt nodes fall into the same native blueprint deduplication bucket. */
   readonly BELT_OVERLAP: "BELT_OVERLAP";
+  /** Same-tier sorters fall into the same native blueprint deduplication bucket and would be merged on paste. */
+  readonly SORTER_OVERLAP: "SORTER_OVERLAP";
+  /** Both endpoints of a tilted sorter push its top normal below the planetary surface (`MayBeBuried`). */
+  readonly SORTER_BURIED: "SORTER_BURIED";
   /** Elevated building lacks valid ground or stacked support beneath it. */
   readonly NEED_GROUND: "NEED_GROUND";
   /** Logistics distributor lacks a valid top-layer storage depot (`DepotMkI` or `DepotMkII`) directly beneath it with matching yaw. */

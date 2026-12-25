@@ -99,6 +99,15 @@ import {
   sphereIntersectsObb,
   unionAabb,
 } from "./narrow-phase.js";
+import {
+  computeSorterDedupVectorWorld,
+  findMergeSorterOverlaps,
+  findSingleFactorySorterOverlaps,
+  SORTER_DEDUP_BUCKET_EDGE,
+  SORTER_DEDUP_CELL_M,
+  type SorterOverlapEntry,
+  sorterDedupCellKey,
+} from "./sorter-overlap.js";
 
 const MIN_BUILD_HEIGHT = -0.1;
 // DSP caps planet build altitude at 264.5 m radius relative to the 200.2 m surface reference.
@@ -1325,6 +1334,15 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
     );
   });
 
+  // 3D spherical sorter deduplication overlap (native ArrangeOverlapBP; independent of roll)
+  findSingleFactorySorterOverlaps(store, slots, (idA, idB) => {
+    pushDiag(
+      diagnostics,
+      DiagnosticCode.SORTER_OVERLAP,
+      idA <= idB ? [buildingRef(idA), buildingRef(idB)] : [buildingRef(idB), buildingRef(idA)],
+    );
+  });
+
   if (diagnostics.length === 0) {
     // Fresh frozen empty array per diagnosticRevision to match the reference-identity cache contract.
     const empty = Object.freeze([]);
@@ -1371,6 +1389,8 @@ interface IncrementalDiagState {
   readonly outOfLatIds: Set<number>;
   readonly shieldIds: Set<number>;
   readonly holoBeaconIds: Set<number>;
+  readonly sorterDedupCellById: Map<number, string>;
+  readonly sorterDedupBuckets: Map<string, Set<number>>;
   cachedResult: readonly Diagnostic[];
 }
 
@@ -1390,6 +1410,8 @@ function getIncrementalDiagState(store: FactoryStore): IncrementalDiagState {
     outOfLatIds: new Set(),
     shieldIds: new Set(),
     holoBeaconIds: new Set(),
+    sorterDedupCellById: new Map(),
+    sorterDedupBuckets: new Map(),
     cachedResult: EMPTY_DIAGNOSTICS,
   };
   INCREMENTAL_DIAG_MAP.set(store, state);
@@ -1427,6 +1449,15 @@ function clearIncrementalDiagForId(state: IncrementalDiagState, id: number): voi
   state.outOfLatIds.delete(id);
   state.shieldIds.delete(id);
   state.holoBeaconIds.delete(id);
+  const oldSorterCell = state.sorterDedupCellById.get(id);
+  if (oldSorterCell !== undefined) {
+    state.sorterDedupCellById.delete(id);
+    const bucket = state.sorterDedupBuckets.get(oldSorterCell);
+    if (bucket !== undefined) {
+      bucket.delete(id);
+      if (bucket.size === 0) state.sorterDedupBuckets.delete(oldSorterCell);
+    }
+  }
   const keys = state.pairKeysById.get(id);
   if (keys !== undefined) {
     for (const key of keys) {
@@ -1455,6 +1486,7 @@ function clearIncrementalDiagForId(state: IncrementalDiagState, id: number): voi
 const SYMMETRIC_PAIR_CODES: ReadonlySet<DiagnosticCode> = new Set<DiagnosticCode>([
   DiagnosticCode.COLLIDE,
   DiagnosticCode.BELT_OVERLAP,
+  DiagnosticCode.SORTER_OVERLAP,
   DiagnosticCode.STATION_TOO_CLOSE,
   DiagnosticCode.ADVANCED_MINER_TOO_CLOSE,
   DiagnosticCode.EJECTOR_TOO_CLOSE,
@@ -1572,6 +1604,8 @@ function rebuildIncrementalDiagState(
   state.outOfLatIds.clear();
   state.shieldIds.clear();
   state.holoBeaconIds.clear();
+  state.sorterDedupCellById.clear();
+  state.sorterDedupBuckets.clear();
 
   for (let slot = 0; slot < store.count; slot += 1) {
     const kindCode = store.kind[slot] ?? 0;
@@ -1579,6 +1613,30 @@ function rebuildIncrementalDiagState(
       state.shieldIds.add(store.buildingId[slot] ?? 0);
     } else if (kindCode === KIND_CODE.HoloBeacon) {
       state.holoBeaconIds.add(store.buildingId[slot] ?? 0);
+    } else if (kindCode === KIND_CODE.Sorter) {
+      const sId = store.buildingId[slot] ?? 0;
+      const itemId = store.itemId[slot] ?? 0;
+      const [vx, vy, vz] = computeSorterDedupVectorWorld(
+        store.posX[slot] ?? 0,
+        store.posY[slot] ?? 0,
+        store.posZ[slot] ?? 0,
+        store.endPosX[slot] ?? 0,
+        store.endPosY[slot] ?? 0,
+        store.endPosZ[slot] ?? 0,
+      );
+      const key = sorterDedupCellKey(
+        itemId,
+        Math.floor(vx / SORTER_DEDUP_CELL_M),
+        Math.floor(vy / SORTER_DEDUP_CELL_M),
+        Math.floor(vz / SORTER_DEDUP_CELL_M),
+      );
+      state.sorterDedupCellById.set(sId, key);
+      let bucket = state.sorterDedupBuckets.get(key);
+      if (bucket === undefined) {
+        bucket = new Set();
+        state.sorterDedupBuckets.set(key, bucket);
+      }
+      bucket.add(sId);
     }
   }
 
@@ -1914,6 +1972,60 @@ function updateIncrementalDiagState(
     }
 
     // Broad-phase / narrow-phase collisions & belt port checks
+    if (kindCode === KIND_CODE.Sorter) {
+      const [vx, vy, vz] = computeSorterDedupVectorWorld(
+        pos.x,
+        pos.y,
+        pos.z,
+        store.endPosX[slot] ?? 0,
+        store.endPosY[slot] ?? 0,
+        store.endPosZ[slot] ?? 0,
+      );
+      const cx = Math.floor(vx / SORTER_DEDUP_CELL_M);
+      const cy = Math.floor(vy / SORTER_DEDUP_CELL_M);
+      const cz = Math.floor(vz / SORTER_DEDUP_CELL_M);
+      const key = sorterDedupCellKey(itemId, cx, cy, cz);
+      state.sorterDedupCellById.set(id, key);
+      let selfBucket = state.sorterDedupBuckets.get(key);
+      if (selfBucket === undefined) {
+        selfBucket = new Set();
+        state.sorterDedupBuckets.set(key, selfBucket);
+      }
+      selfBucket.add(id);
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dz = -1; dz <= 1; dz += 1) {
+            const nBucket = state.sorterDedupBuckets.get(
+              sorterDedupCellKey(itemId, cx + dx, cy + dy, cz + dz),
+            );
+            if (nBucket === undefined) continue;
+            for (const otherId of nBucket) {
+              if (otherId === id) continue;
+              const oSlot = slotOf(store, otherId);
+              if (oSlot < 0) continue;
+              const [ovx, ovy, ovz] = computeSorterDedupVectorWorld(
+                store.posX[oSlot] ?? 0,
+                store.posY[oSlot] ?? 0,
+                store.posZ[oSlot] ?? 0,
+                store.endPosX[oSlot] ?? 0,
+                store.endPosY[oSlot] ?? 0,
+                store.endPosZ[oSlot] ?? 0,
+              );
+              if (
+                Math.abs(vx - ovx) <= SORTER_DEDUP_BUCKET_EDGE &&
+                Math.abs(vy - ovy) <= SORTER_DEDUP_BUCKET_EDGE &&
+                Math.abs(vz - ovz) <= SORTER_DEDUP_BUCKET_EDGE
+              ) {
+                recordIncrementalPair(state, DiagnosticCode.SORTER_OVERLAP, id, otherId, [
+                  buildingRef(id),
+                  buildingRef(otherId),
+                ]);
+              }
+            }
+          }
+        }
+      }
+    }
     if (kindCode === KIND_CODE.ConveyorBelt) {
       hasDirtyBelt = true;
       dirtyBeltSlots.push(slot);
@@ -2640,7 +2752,8 @@ export function diagnoseMerge(
         d.code === DiagnosticCode.NEED_DEPOT ||
         d.code === DiagnosticCode.NEED_GROUND ||
         d.code === DiagnosticCode.STACK_LIMIT ||
-        d.code === DiagnosticCode.EXCEEDED_MAXIMUM
+        d.code === DiagnosticCode.EXCEEDED_MAXIMUM ||
+        d.code === DiagnosticCode.SORTER_OVERLAP
       ) {
         continue;
       }
@@ -3092,14 +3205,39 @@ export function diagnoseMerge(
     }
   }
 
-  // 3b. For non-rigid transforms, re-evaluate source-internal BELT_OVERLAP & belt-vs-facility
-  //     port/collision rules in transformed planetary coordinates before empty-target fast exit.
+  // 3b. For non-rigid transforms, re-evaluate source-internal BELT_OVERLAP, SORTER_OVERLAP &
+  //     belt-vs-facility port/collision rules in transformed planetary coordinates before empty-target fast exit.
   if (!isPureEastWestRigidShift) {
     const srcOverlapRecords = collectOverlapRecords(sourceBinding, "source", transform);
     const srcOverlapPairs = findBeltOverlapPairs(srcOverlapRecords, false, false);
     for (let k = 0; k < srcOverlapPairs.length; k += 1) {
       const { a, b } = srcOverlapPairs[k]!;
       pushMergeDiag(out, DiagnosticCode.BELT_OVERLAP, [buildingRef(a.id), buildingRef(b.id)], []);
+    }
+
+    const srcSorterEntries: SorterOverlapEntry[] = [];
+    for (let k = 0; k < srcItems.length; k += 1) {
+      const sItem = srcItems[k]!;
+      if (sItem.kindCode !== KIND_CODE.Sorter) continue;
+      const [vx, vy, vz] = computeSorterDedupVectorWorld(
+        sItem.pos.x,
+        sItem.pos.y,
+        sItem.pos.z,
+        sItem.endPos.x,
+        sItem.endPos.y,
+        sItem.endPos.z,
+      );
+      srcSorterEntries.push({ side: "source", id: sItem.id, itemId: sItem.itemId, vx, vy, vz });
+    }
+    if (srcSorterEntries.length >= 2) {
+      findMergeSorterOverlaps(srcSorterEntries, (a, b) => {
+        pushMergeDiag(
+          out,
+          DiagnosticCode.SORTER_OVERLAP,
+          [buildingRef(a.id), buildingRef(b.id)],
+          [],
+        );
+      });
     }
 
     const facCellM = 12;
@@ -3896,6 +4034,61 @@ export function diagnoseMerge(
       (b.side === "source" ? srcRefs : tgtRefs).push(buildingRef(b.id));
       pushMergeDiag(out, DiagnosticCode.BELT_OVERLAP, srcRefs, tgtRefs);
     }
+  }
+
+  // 8. Unified 3D spherical SORTER_OVERLAP (native ArrangeOverlapBP; never query OBB BVH because
+  //    rolled sorters share identical endpoints while their OBBs sit up to 1.66 m apart).
+  let hasSourceSorter = false;
+  for (let i = 0; i < srcItems.length; i += 1) {
+    if (srcItems[i]!.kindCode === KIND_CODE.Sorter) {
+      hasSourceSorter = true;
+      break;
+    }
+  }
+  if (hasSourceSorter) {
+    const sorterEntries: SorterOverlapEntry[] = [];
+    for (let i = 0; i < srcItems.length; i += 1) {
+      const item = srcItems[i]!;
+      if (item.kindCode !== KIND_CODE.Sorter) continue;
+      const [vx, vy, vz] = computeSorterDedupVectorWorld(
+        item.pos.x,
+        item.pos.y,
+        item.pos.z,
+        item.endPos.x,
+        item.endPos.y,
+        item.endPos.z,
+      );
+      sorterEntries.push({ side: "source", id: item.id, itemId: item.itemId, vx, vy, vz });
+    }
+    const tgtSlots = targetBinding.collectSlots();
+    for (let i = 0; i < tgtSlots.length; i += 1) {
+      const tSlot = tgtSlots[i]!;
+      if ((tgtStore.kind[tSlot] ?? 0) !== KIND_CODE.Sorter) continue;
+      const [vx, vy, vz] = computeSorterDedupVectorWorld(
+        tgtStore.posX[tSlot] ?? 0,
+        tgtStore.posY[tSlot] ?? 0,
+        tgtStore.posZ[tSlot] ?? 0,
+        tgtStore.endPosX[tSlot] ?? 0,
+        tgtStore.endPosY[tSlot] ?? 0,
+        tgtStore.endPosZ[tSlot] ?? 0,
+      );
+      sorterEntries.push({
+        side: "target",
+        id: tgtStore.buildingId[tSlot] ?? 0,
+        itemId: tgtStore.itemId[tSlot] ?? 0,
+        vx,
+        vy,
+        vz,
+      });
+    }
+    findMergeSorterOverlaps(sorterEntries, (a, b) => {
+      if (!isPureEastWestRigidShift && a.side === "source" && b.side === "source") return;
+      const srcRefs: DiagnosticRef[] = [];
+      const tgtRefs: DiagnosticRef[] = [];
+      (a.side === "source" ? srcRefs : tgtRefs).push(buildingRef(a.id));
+      (b.side === "source" ? srcRefs : tgtRefs).push(buildingRef(b.id));
+      pushMergeDiag(out, DiagnosticCode.SORTER_OVERLAP, srcRefs, tgtRefs);
+    });
   }
 
   return Object.freeze(out);

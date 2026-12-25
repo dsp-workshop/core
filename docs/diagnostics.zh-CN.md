@@ -38,6 +38,7 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 | --- | --- | --- |
 | **碰撞与重叠** | `COLLIDE` | 球面行星上的 3D 建造碰撞体检测（OBB–OBB 与球–OBB）。 |
 | | `BELT_OVERLAP` | 同级传送带节点落入同一 `0.2 m` 球面蓝图去重桶。 |
+| | `SORTER_OVERLAP` | 同级分拣器的加权端点向量 `(71/81)·p1 + 1.4234567·p2` 落入同一 `0.2 m` 蓝图去重桶（与滚转角无关）。 |
 | **支撑与边界** | `NEED_GROUND` | 悬空建筑缺少地面或有效下层堆叠支撑。 |
 | | `NEED_DEPOT` | 物流配送器正下方缺少同朝向顶层大小储物仓。 |
 | | `STACK_LIMIT` | 垂直堆叠超出上限（常规 `8` 层，研究站 `15` 层）。 |
@@ -55,6 +56,7 @@ const mergeIssues = diagnoseMerge(targetFactory, incomingView, {
 | | `SORTER_TOO_FAR` | 分拣器跨度大于最大允许距离。 |
 | | `SORTER_TOO_SKEW` | 分拣器端点偏角超出允许范围。 |
 | | `SORTER_BELT_TOO_FAR` | 分拣器端点距所连传送带中心线过远。 |
+| | `SORTER_BURIED` | 倾角过大的分拣器两端顶点法向同时低于行星地表（`MayBeBuried`）。 |
 | **设施间距与上限** | `STATION_TOO_CLOSE` | 行星站间距 `< 15 m`，涉及星际站 `< 29 m`。 |
 | | `ADVANCED_MINER_TOO_CLOSE` | 大型采矿机距行星站 `< 25 m` 或距星际站 `< 29 m`。 |
 | | `EJECTOR_TOO_CLOSE` | 电磁轨道弹射器间距 `< 10.6 m`。 |

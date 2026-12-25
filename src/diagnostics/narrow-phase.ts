@@ -1190,7 +1190,9 @@ export function matchBeltToFacilityPort(
   return null;
 }
 
-/** Validates DSP sorter length, span, and skew constraints in 3D spherical metres. */
+const BURIED_LIMIT_SQ = 199.9 * 199.9;
+
+/** Validates DSP sorter length, span, skew, and ground-burial constraints in 3D spherical metres. */
 export function checkSorterGeometry(
   fromPos: Vector3,
   toPos: Vector3,
@@ -1204,6 +1206,7 @@ export function checkSorterGeometry(
   | typeof DiagnosticCode.SORTER_TOO_CLOSE
   | typeof DiagnosticCode.SORTER_TOO_FAR
   | typeof DiagnosticCode.SORTER_TOO_SKEW
+  | typeof DiagnosticCode.SORTER_BURIED
 )[] {
   const inIsFree = !inIsBelt && !inIsSlot;
   const outIsFree = !outIsBelt && !outIsSlot;
@@ -1248,6 +1251,7 @@ export function checkSorterGeometry(
     | typeof DiagnosticCode.SORTER_TOO_CLOSE
     | typeof DiagnosticCode.SORTER_TOO_FAR
     | typeof DiagnosticCode.SORTER_TOO_SKEW
+    | typeof DiagnosticCode.SORTER_BURIED
   )[] = [];
 
   if (dist > maxDist || span > maxSpan) {
@@ -1256,10 +1260,10 @@ export function checkSorterGeometry(
     issues.push(DiagnosticCode.SORTER_TOO_CLOSE);
   }
 
+  const a = sphericalLocalQuatToWorld(fromPos, inRot);
+  const b = sphericalLocalQuatToWorld(toPos, outRot);
   if (dist > 1e-8) {
     const line: Vector3 = { x: phys.x / dist, y: phys.y / dist, z: phys.z / dist };
-    const a = sphericalLocalQuatToWorld(fromPos, inRot);
-    const b = sphericalLocalQuatToWorld(toPos, outRot);
     const dotAB = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
     const fwdA = transformVec3ByQuat({ x: 0, y: 0, z: 1 }, a);
     const fwdB = transformVec3ByQuat({ x: 0, y: 0, z: 1 }, b);
@@ -1274,6 +1278,20 @@ export function checkSorterGeometry(
     ) {
       issues.push(DiagnosticCode.SORTER_TOO_SKEW);
     }
+  }
+
+  // Native DSP BuildTool_BlueprintPaste MayBeBuried check: both endpoint top normals fall below
+  // realRadius - 0.1 (199.9 m). Under exchangeRotation(q) = (-qx, -qz, -qy, qw), Unity local up.y
+  // is 1 - 2 * (qx^2 + qy^2), aligned with the planet radial normal by sphericalLocalQuatToWorld.
+  const rIn = SURFACE_RADIUS + fromPos.z * LAYER_METRES;
+  const rOut = SURFACE_RADIUS + toPos.z * LAYER_METRES;
+  const upInY = 1 - 2 * (inRot.x * inRot.x + inRot.y * inRot.y);
+  const upOutY = 1 - 2 * (outRot.x * outRot.x + outRot.y * outRot.y);
+  if (
+    rIn * rIn + 2 * rIn * upInY + 1 < BURIED_LIMIT_SQ &&
+    rOut * rOut + 2 * rOut * upOutY + 1 < BURIED_LIMIT_SQ
+  ) {
+    issues.push(DiagnosticCode.SORTER_BURIED);
   }
 
   return issues;

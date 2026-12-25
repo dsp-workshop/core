@@ -38,6 +38,7 @@ Both `diagnoseFactory` and `diagnoseMerge` throw `FactoryError("EDIT_ACTIVE")` i
 | --- | --- | --- |
 | **Collision & Overlap** | `COLLIDE` | 3D build collider overlap (OBB–OBB and sphere–OBB) on the spherical planet. |
 | | `BELT_OVERLAP` | Same-tier conveyor belt nodes falling into the same `0.2 m` spherical blueprint deduplication bucket. |
+| | `SORTER_OVERLAP` | Same-tier sorters whose weighted endpoint vector `(71/81)·p1 + 1.4234567·p2` falls into the same `0.2 m` blueprint deduplication bucket regardless of roll. |
 | **Support & Bounds** | `NEED_GROUND` | Elevated building lacks ground or valid stacked support beneath it. |
 | | `NEED_DEPOT` | `LogisticsDistributor` lacks a valid top-layer `DepotMkI`/`DepotMkII` directly underneath with matching yaw. |
 | | `STACK_LIMIT` | Vertical stack exceeds family limit (`8` layers, or `15` for `Lab`). |
@@ -55,6 +56,7 @@ Both `diagnoseFactory` and `diagnoseMerge` throw `FactoryError("EDIT_ACTIVE")` i
 | | `SORTER_TOO_FAR` | Sorter span exceeds the maximum allowed span. |
 | | `SORTER_TOO_SKEW` | Sorter endpoint orientation exceeds maximum skew tolerance. |
 | | `SORTER_BELT_TOO_FAR` | Sorter endpoint lies too far from its attached conveyor belt centerline. |
+| | `SORTER_BURIED` | Both endpoints of a tilted sorter push its top normal below the planetary surface (`MayBeBuried`). |
 | **Facility Spacing & Caps** | `STATION_TOO_CLOSE` | PLS–PLS `< 15 m` or any pair involving ILS `< 29 m`. |
 | | `ADVANCED_MINER_TOO_CLOSE` | Advanced Mining Machine `< 25 m` from PLS or `< 29 m` from ILS. |
 | | `EJECTOR_TOO_CLOSE` | Two EM-Rail Ejectors closer than `10.6 m`. |
