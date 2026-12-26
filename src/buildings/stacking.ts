@@ -3,19 +3,22 @@
  *
  * Game-rule fidelity:
  * - Supported stacking pairs mirror DSP's `multiLevel` / `multiLevelAlternativeIds` matrix:
- *   same-kind stacking for `Splitter`, `Lab`, `DepotMkI`, `DepotMkII`, `StorageTank`, and
- *   `AutomaticPiler`; cross-kind mounting for `DepotMkI` onto `Splitter`, `DepotMkII` onto
- *   `BattlefieldAnalysisBase`, and `LogisticsDistributor` onto `DepotMkI`/`DepotMkII`.
- * - Yaw alignment: `Splitter` stacks may rotate freely, `DepotMkII` on `BattlefieldAnalysisBase`
- *   must be transposed by exactly 90 degrees (`multiLevelAlternativeYawTransposes`), and all
- *   other pairs must match the underlying building's yaw within `STACK_YAW_TOLERANCE_DEG`.
+ *   same-kind stacking for `Splitter`, `Lab`, `DepotMkI`, `DepotMkII`, `StorageTank`,
+ *   `AutomaticPiler`, and `SprayCoater`; cross-kind mounting for `DepotMkI` onto `Splitter`,
+ *   `DepotMkII` onto `BattlefieldAnalysisBase`, and `LogisticsDistributor` onto
+ *   `DepotMkI`/`DepotMkII`.
+ * - Yaw alignment: DSP blueprint paste permits arbitrary upper-layer yaw on all `multiLevel`
+ *   stacked pairs, while `LogisticsDistributor` still requires `<= 0.01°` yaw match with its
+ *   underlying depot (`BuildTool_BlueprintPaste.CheckBuildConditions`).
  * - Joint offset: upper building world position must match `localOffsetToWorld(bottom.pos, bottom.yaw, joint)`
  *   within `STACK_POS_TOLERANCE_WORLD_SQ` (`1e-4 m²`, i.e. `0.01 m` radius), where
- *   `LogisticsDistributor` mounts on the depot's top collider face while all other pairs use
+ *   `LogisticsDistributor` mounts on the depot's top collider face, `SprayCoater` uses the
+ *   hard-coded `2.666667 m` offset from `BuildTool_Addon`, and all other pairs use
  *   `bottomSpec.lapJoint`.
- * - Edit-time vs diagnostics boundary: this module checks pairwise kind, yaw, and joint geometry;
- *   whole-chain rules (`STACK_LIMIT`, `NEED_GROUND`) are deferred to `diagnostics/index.ts`.
- *   Pairing rules are mirrored by `canStackKinds` / `findMergeStackSupport` in diagnostics.
+ * - Edit-time vs diagnostics boundary: this module checks pairwise kind, distributor yaw, and
+ *   joint geometry; whole-chain rules (`STACK_LIMIT`, `NEED_GROUND`) are deferred to
+ *   `diagnostics/index.ts`. Pairing rules are mirrored by `canStackKinds` / `findMergeStackSupport`
+ *   in diagnostics.
  */
 import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { EditSession } from "../engine/edit-patch.js";
@@ -25,14 +28,18 @@ import { localOffsetToWorld } from "../math/planet.js";
 import { toWorld, type Vector3, vec3DistanceSq } from "../math/vec3.js";
 
 const STACK_POS_TOLERANCE_WORLD_SQ = Math.fround(1e-4);
-const STACK_YAW_TOLERANCE_DEG = Math.fround(1e-4);
+const SPRAY_COATER_STACK_HEIGHT_M = Math.fround(2.666667);
 
 /**
  * Computes the native local-space metre offset from `bottom` to `top` for a stacking pair.
  * Logistics distributors mount onto a depot's top collider face (`colliders[0].pos.y + ext.y`),
- * whereas multi-level buildings stack via `bottomSpec.lapJoint`.
+ * spray coaters use the hard-coded `2.666667 m` step from `BuildTool_Addon`, and all other
+ * multi-level buildings stack via `bottomSpec.lapJoint`.
  */
 export function getStackJointLocal(topKind: number, bottomItemId: number): Vector3 {
+  if (topKind === KIND_CODE.SprayCoater) {
+    return { x: 0, y: SPRAY_COATER_STACK_HEIGHT_M, z: 0 };
+  }
   const bottomSpec = BUILDING_SPECS[bottomItemId as BuildingItemId];
   if (topKind === KIND_CODE.LogisticsDistributor) {
     const c0 = bottomSpec.colliders[0];
@@ -51,17 +58,7 @@ function readSlotPos(store: FactoryStore, slot: number): Vector3 {
   };
 }
 
-function yawDeltaDegrees(upperYaw: number, lowerYaw: number): number {
-  let delta = Math.fround((upperYaw - lowerYaw) % 360);
-  if (delta > 180) {
-    delta -= 360;
-  } else if (delta < -180) {
-    delta += 360;
-  }
-  return Math.abs(delta);
-}
-
-/** Validates stacking pair geometry, yaw alignment, and delegates structural stacking to `session`. */
+/** Validates stacking pair geometry and delegates structural stacking to `session`. */
 export function stackBuildings(session: EditSession, topId: number, bottomId: number): void {
   session.assertOpen();
   const store = session.store;
@@ -90,6 +87,7 @@ export function stackBuildings(session: EditSession, topId: number, bottomId: nu
     (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) ||
     (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) ||
     (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) ||
+    (topKind === KIND_CODE.SprayCoater && bottomKind === KIND_CODE.SprayCoater) ||
     (topKind === KIND_CODE.LogisticsDistributor &&
       (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.DepotMkII));
 
@@ -101,21 +99,17 @@ export function stackBuildings(session: EditSession, topId: number, bottomId: nu
   }
 
   const bottomYaw = store.yaw[bottomSlot] ?? 0;
-  const topYaw = store.yaw[topSlot] ?? 0;
-  if (isBattleBaseDepotPair) {
-    if (Math.abs(yawDeltaDegrees(topYaw, bottomYaw) - 90) > STACK_YAW_TOLERANCE_DEG) {
+  if (topKind === KIND_CODE.LogisticsDistributor) {
+    const topYaw = store.yaw[topSlot] ?? 0;
+    const rawDiff = Math.abs((((topYaw - bottomYaw) % 360) + 360) % 360);
+    const delta = rawDiff > 180 ? 360 - rawDiff : rawDiff;
+    if (delta > 0.01) {
       throw new FactoryError(
         FactoryErrorCode.OUT_OF_RANGE,
-        "Depot Mk.II stacked on a Battlefield Analysis Base must have yaw transposed by 90 degrees.",
+        "LogisticsDistributor yaw must match its underlying storage depot within 0.01 degrees.",
       );
     }
-  } else if (!isSplitterPair && yawDeltaDegrees(topYaw, bottomYaw) > STACK_YAW_TOLERANCE_DEG) {
-    throw new FactoryError(
-      FactoryErrorCode.OUT_OF_RANGE,
-      "Stacked building yaw must match the underlying building.",
-    );
   }
-
   const expectedWorld = localOffsetToWorld(
     readSlotPos(store, bottomSlot),
     bottomYaw,

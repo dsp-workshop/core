@@ -660,7 +660,7 @@ describe("Resource extraction and Dyson sphere launching buildings", () => {
     );
     expect(ejTooClose).toHaveLength(1);
 
-    // 3. EJECTOR_BLOCKED: tall building (> 4.9 m) vs short building (<= 4.9 m) & AdvancedMiningMachine offset
+    // 3. EJECTOR_BLOCKED is NOT emitted intra-blueprint (matches DSP BuildTool_BlueprintPaste.CheckBuildConditions)
     const blocked = createFactory();
     let ejectorId = 0;
     let towerId = 0;
@@ -684,18 +684,16 @@ describe("Resource extraction and Dyson sphere launching buildings", () => {
         yaw: 0,
       }).id;
     });
-    const blockedDiags = diagnoseFactory(blocked).filter(
+    expect(
+      diagnoseFactory(blocked).filter((d) => d.code === DiagnosticCode.EJECTOR_BLOCKED),
+    ).toHaveLength(0);
+    // Placing the tall buildings onto an existing ejector via diagnoseMerge DOES report EJECTOR_BLOCKED
+    const existingEj = filterFactory(blocked, [ejectorId]);
+    const incomingBlockers = filterFactory(blocked, [towerId, advId]);
+    const selfMergeBlocked = diagnoseMerge(existingEj, incomingBlockers).filter(
       (d) => d.code === DiagnosticCode.EJECTOR_BLOCKED,
     );
-    expect(blockedDiags).toHaveLength(2);
-    const blockedPairs = blockedDiags.map((d) =>
-      d.refs
-        .map((r) => r.buildingId)
-        .sort((a, b) => a - b)
-        .join(":"),
-    );
-    expect(blockedPairs).toContain([ejectorId, towerId].sort((a, b) => a - b).join(":"));
-    expect(blockedPairs).toContain([ejectorId, advId].sort((a, b) => a - b).join(":"));
+    expect(selfMergeBlocked).toHaveLength(2);
 
     // 4. Cross-factory diagnoseMerge checks both directions for EJECTOR_BLOCKED, EJECTOR_TOO_CLOSE, and ADVANCED_MINER_TOO_CLOSE
     const target = createFactory();

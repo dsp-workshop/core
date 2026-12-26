@@ -538,51 +538,49 @@ describe("Power & energy buildings and 3-layer power capabilities", () => {
     expect(mustAt([...geoFactory.buildings], 0).kind).toBe(BuildingKind.GeothermalPowerStation);
     expect([...mustAt(factoryToBlueprint(geoFactory).buildings, 0).parameters]).toEqual([0]);
 
-    // Invalid blueprint parameters rejected with INVALID_BLUEPRINT
-    expectFactoryError(
-      () =>
-        blueprintToFactory(
-          makeSingleAreaBlueprint([
-            makeBlueprintRecord(
-              0,
-              ItemId.RayReceiver,
-              BUILDING_SPECS[ItemId.RayReceiver].modelIndex,
-              {
-                parameters: Int32Array.of(ItemId.IronIngot),
-              },
-            ),
-          ]),
-        ),
-      FactoryErrorCode.INVALID_BLUEPRINT,
+    // Out-of-range blueprint parameters normalize to match DSP ApplyPrebuildParametersToEntity
+    const rrIgnored = blueprintToFactory(
+      makeSingleAreaBlueprint([
+        makeBlueprintRecord(0, ItemId.RayReceiver, BUILDING_SPECS[ItemId.RayReceiver].modelIndex, {
+          parameters: Int32Array.of(ItemId.IronIngot),
+        }),
+      ]),
     );
-    expectFactoryError(
-      () =>
-        blueprintToFactory(
-          makeSingleAreaBlueprint([
-            makeBlueprintRecord(
-              0,
-              ItemId.EnergyExchanger,
-              BUILDING_SPECS[ItemId.EnergyExchanger].modelIndex,
-              { parameters: Int32Array.of(2) },
-            ),
-          ]),
+    const rrB = mustAt([...rrIgnored.buildings], 0);
+    expect(rrB.kind === BuildingKind.RayReceiver && rrB.mode).toBe(0);
+
+    const eeClamped = blueprintToFactory(
+      makeSingleAreaBlueprint([
+        makeBlueprintRecord(
+          0,
+          ItemId.EnergyExchanger,
+          BUILDING_SPECS[ItemId.EnergyExchanger].modelIndex,
+          { parameters: Int32Array.of(5) },
         ),
-      FactoryErrorCode.INVALID_BLUEPRINT,
-    );
-    expectFactoryError(
-      () =>
-        blueprintToFactory(
-          makeSingleAreaBlueprint([
-            makeBlueprintRecord(
-              0,
-              ItemId.ArtificialStar,
-              BUILDING_SPECS[ItemId.ArtificialStar].modelIndex,
-              { parameters: Int32Array.of(2) },
-            ),
-          ]),
+        makeBlueprintRecord(
+          1,
+          ItemId.EnergyExchanger,
+          BUILDING_SPECS[ItemId.EnergyExchanger].modelIndex,
+          { localOffsetX: 10, parameters: Int32Array.of(-5) },
         ),
-      FactoryErrorCode.INVALID_BLUEPRINT,
+      ]),
     );
+    const eeBuildings = [...eeClamped.buildings];
+    expect(eeBuildings[0]?.kind === BuildingKind.EnergyExchanger && eeBuildings[0].mode).toBe(1);
+    expect(eeBuildings[1]?.kind === BuildingKind.EnergyExchanger && eeBuildings[1].mode).toBe(-1);
+
+    const starIgnored = blueprintToFactory(
+      makeSingleAreaBlueprint([
+        makeBlueprintRecord(
+          0,
+          ItemId.ArtificialStar,
+          BUILDING_SPECS[ItemId.ArtificialStar].modelIndex,
+          { parameters: Int32Array.of(2) },
+        ),
+      ]),
+    );
+    const starB = mustAt([...starIgnored.buildings], 0);
+    expect(starB.kind === BuildingKind.ArtificialStar && starB.sandboxBoost).toBe(false);
   });
 
   it("diagnoses WIND_TOO_CLOSE (10.5m), GEOTHERMAL_TOO_CLOSE (12m), POWER_TOO_CLOSE (3.5m), and Accumulator exemption", () => {

@@ -20,9 +20,8 @@ export interface DepotMkIIInitOptions extends UprightBuildingInitOptions {
 /**
  * Read-only Mk.II storage depot (60 inventory cells, 12 external sorter slots per layer, stackable up to 8 layers).
  *
- * May stack directly onto another {@link DepotMkII} with matching yaw, or onto a
- * {@link BattlefieldAnalysisBase} with `±90°` yaw transposition; the combined stack height cannot
- * exceed 8 layers.
+ * May stack directly onto another {@link DepotMkII} or onto a {@link BattlefieldAnalysisBase}
+ * (arbitrary upper-layer yaw); the combined stack height cannot exceed 8 layers.
  */
 export interface DepotMkII extends UprightBuilding, HasSlots, CanStack, CanGridStore {
   /** Fixed building kind tag (`"DepotMkII"`). */

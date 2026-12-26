@@ -20,18 +20,16 @@ export interface LabInitOptions extends UprightBuildingInitOptions {
 /**
  * Read-only single layer of a matrix lab (standalone or stacked up to 15 layers).
  *
- * Each layer has its own ID, placement, and model tier, while `researchMode`, `recipeId`,
- * and `forceAcceleration` are synchronized across the entire stack. Only the bottom layer exposes active slots.
+ * Each layer has its own ID, placement, model tier, and 12 sorter slots, while `researchMode`, `recipeId`,
+ * and `forceAcceleration` are synchronized across the entire stack.
  */
 export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce, CanConsumePower {
   /** Fixed building kind tag (`"Lab"`). */
   readonly kind: typeof BuildingKind.Lab;
   /** Active lab tier. */
   readonly itemId: LabItemId;
-  /** Twelve physical sorter slots on the ground/base layer (`stackBottom === undefined`), or an empty tuple on stacked upper layers. */
-  readonly slots:
-    | readonly []
-    | readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
+  /** Twelve physical sorter slots on this lab layer. */
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   /** Whether the lab stack is in technology research mode (`recipeId` is `undefined` when `true`). */
   readonly researchMode: boolean;
   /** Matrix synthesis recipe shared across the stack, or `undefined` when unconfigured or in research mode. */

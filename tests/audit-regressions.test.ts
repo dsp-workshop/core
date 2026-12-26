@@ -634,13 +634,18 @@ describe("Core audit regressions and incremental diagnostics parity", () => {
     const rt1 = blueprintToFactory(bp1);
     const bp2 = factoryToBlueprint(rt1);
     const rt2 = blueprintToFactory(bp2);
-    expect(bp2.buildings.map((b) => [b.localOffsetX, b.localOffsetY, b.localOffsetZ])).toEqual(
-      bp1.buildings.map((b) => [b.localOffsetX, b.localOffsetY, b.localOffsetZ]),
-    );
+    // Relative vertical micro-slope offsets remain within 1e-4 across round-trips (no double-taper).
+    const rel = (bp: typeof bp1) =>
+      bp.buildings.map((b) => [
+        Number((b.localOffsetX - bp.buildings[1]!.localOffsetX).toFixed(4)),
+        Number((b.localOffsetY - bp.buildings[1]!.localOffsetY).toFixed(4)),
+        b.localOffsetZ,
+      ]);
+    expect(rel(bp2)).toEqual(rel(bp1));
     expect(
-      [...rt2.buildings].map((b) => (b.kind === BuildingKind.ConveyorBelt ? b.position : null)),
+      [...rt2.buildings].map((b) => (b.kind === BuildingKind.ConveyorBelt ? b.position.z : null)),
     ).toEqual(
-      [...rt1.buildings].map((b) => (b.kind === BuildingKind.ConveyorBelt ? b.position : null)),
+      [...rt1.buildings].map((b) => (b.kind === BuildingKind.ConveyorBelt ? b.position.z : null)),
     );
   });
 

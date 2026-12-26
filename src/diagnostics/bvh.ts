@@ -18,7 +18,7 @@
  *   one lazily allocated BVH that is garbage-collected with the store.
  */
 import { type FactoryStore, KIND_CODE, slotOf, subscribeCommit } from "../engine/factory-store.js";
-import { GRID_ANGLE, LAYER_METRES, SURFACE_RADIUS } from "../math/vec3.js";
+import { toWorld } from "../math/vec3.js";
 import {
   type Aabb3,
   BELT_COLLIDER_OFFSET_Y,
@@ -315,29 +315,25 @@ export class FactoryBvh {
   }
 
   private writeBeltLeafBounds(leaf: number, id: number, slot: number): void {
-    const lat = Math.fround((this.store.posY[slot] ?? 0) * GRID_ANGLE);
-    const lon = Math.fround((this.store.posX[slot] ?? 0) * GRID_ANGLE);
-    const cosLat = Math.fround(Math.cos(lat));
-    const sinLat = Math.fround(Math.sin(lat));
-    const sinLon = Math.fround(Math.sin(lon));
-    const cosLon = Math.fround(Math.cos(lon));
-    const radius = Math.fround(
-      SURFACE_RADIUS + Math.fround((this.store.posZ[slot] ?? 0) * LAYER_METRES),
-    );
-    const ux = Math.fround(cosLat * sinLon);
-    const uy = sinLat;
-    const uz = Math.fround(-cosLat * cosLon);
-    const cr = radius + BELT_COLLIDER_OFFSET_Y;
-    const cx = ux * cr;
-    const cy = uy * cr;
-    const cz = uz * cr;
+    const bw = toWorld({
+      x: this.store.posX[slot] ?? 0,
+      y: this.store.posY[slot] ?? 0,
+      z: this.store.posZ[slot] ?? 0,
+    });
+    // Why: Belt-vs-facility collision is gated by the raw Pass 1 sphere; the inward-pulled
+    // Pass 2 capsule only rescues hits that already intersect this sphere.
+    const mag = Math.hypot(bw.x, bw.y, bw.z);
+    const invMag = mag > 0 ? 1 / mag : 0;
+    const sx = bw.x + bw.x * invMag * BELT_COLLIDER_OFFSET_Y;
+    const sy = bw.y + bw.y * invMag * BELT_COLLIDER_OFFSET_Y;
+    const sz = bw.z + bw.z * invMag * BELT_COLLIDER_OFFSET_Y;
     const r = BELT_COLLIDER_RADIUS;
-    const loX = cx - r;
-    const loY = cy - r;
-    const loZ = cz - r;
-    const hiX = cx + r;
-    const hiY = cy + r;
-    const hiZ = cz + r;
+    const loX = sx - r;
+    const loY = sy - r;
+    const loZ = sz - r;
+    const hiX = sx + r;
+    const hiY = sy + r;
+    const hiZ = sz + r;
     this.minX[leaf] = loX - fatMarginFor(loX);
     this.minY[leaf] = loY - fatMarginFor(loY);
     this.minZ[leaf] = loZ - fatMarginFor(loZ);

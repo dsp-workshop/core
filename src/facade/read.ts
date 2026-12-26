@@ -174,7 +174,6 @@ const READ_STATION_STORAGE_CACHE = new WeakMap<BaseBuildingHandle, readonly Stat
 const READ_MINER_STORE_CACHE = new WeakMap<BaseBuildingHandle, Omit<StationStore, "itemId">>();
 
 const EMPTY_HANDLES: readonly never[] = Object.freeze([]);
-const EMPTY_SLOTS: readonly Slot[] = EMPTY_HANDLES;
 
 // Private `#` fields prevent forged objects from impersonating live handles; `#rolledBack` permanently
 // invalidates handles created inside an aborted `editFactory` transaction even after `slotGen` stays unchanged.
@@ -1390,6 +1389,30 @@ Object.defineProperty(TrafficMonitorReadHandle.prototype, "resolveMonitoredBelt"
 });
 
 Object.defineProperties(SprayCoaterReadHandle.prototype, {
+  stackBottom: {
+    enumerable: true,
+    get(this: unknown): SprayCoater | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
+      const bottom = store.stackBottomSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return bottom >= 0 && view.includesSlot(bottom)
+        ? (getReadHandleBySlot(view, bottom) as SprayCoater)
+        : undefined;
+    },
+  },
+  stackTop: {
+    enumerable: true,
+    get(this: unknown): SprayCoater | undefined {
+      const h = BaseBuildingHandle.require(this);
+      const store = BaseBuildingHandle.storeOf(h);
+      const view = BaseBuildingHandle.viewBindingOf(h);
+      const top = store.stackTopSlot[BaseBuildingHandle.requireLiveSlot(h)] ?? -1;
+      return top >= 0 && view.includesSlot(top)
+        ? (getReadHandleBySlot(view, top) as SprayCoater)
+        : undefined;
+    },
+  },
   resolveCargoBelt: {
     enumerable: true,
     value(this: unknown): ConveyorBelt | undefined {
@@ -1459,12 +1482,6 @@ Object.defineProperties(LabReadHandle.prototype, {
     enumerable: true,
     get(this: unknown): readonly Slot[] {
       const h = BaseBuildingHandle.require(this);
-      const store = BaseBuildingHandle.storeOf(h);
-      const slot = BaseBuildingHandle.requireLiveSlot(h);
-      // Upper stacked Labs share the base Lab's slots and expose no sorter slots of their own.
-      if ((store.stackBottomSlot[slot] ?? -1) >= 0) {
-        return EMPTY_SLOTS;
-      }
       return getSlotArray(resolveEndpointOwner(h), 12);
     },
   },

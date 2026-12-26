@@ -6,23 +6,27 @@
  *   - `diagnoseFactory` validates a `Factory` or `FactoryView` directly at its real planetary
  *     coordinates `(x_eq, y_lat, z)` using 3D `toWorld()` spherical geometry for bounds,
  *     ground/depot/stack limits, sorter reach/skew, OBB/sphere collisions (via `FactoryBvh`),
- *     pairwise minimum-spacing rules, planet caps (80 shields, 256 holo beacons), ejector
- *     muzzle blockers, and 3D `BELT_OVERLAP`.
+ *     pairwise minimum-spacing rules, planet caps (80 shields, 256 holo beacons), and 3D
+ *     `BELT_OVERLAP`.
  *   - `diagnoseMerge` evaluates placing a transformed `source` view onto `target` (which may be
  *     an empty `Factory` for standalone cross-latitude compatibility checks) without mutating
- *     either store. Automatically rescales single-band sources onto the destination band and
- *     enforces native `SnapTropic` rules for multi-band sources.
+ *     either store. Automatically rescales single-band sources onto the destination band,
+ *     enforces native `SnapTropic` rules for multi-band sources, and checks cross-factory
+ *     ejector muzzle blockers (`EJECTOR_BLOCKED`).
  * - All spatial hashes (`FactoryBvh`, spacing, ejector blockers, belt overlap) index 3D
  *   `toWorld()` metre coordinates directly, handling `0 / 1000` longitude wraparound and
  *   cross-pole spacing/coverage natively via 3D spherical chord distances.
  */
-import { addonPassesBeltPose, addonPassesBeltWorld } from "../analysis/addons.js";
+import {
+  addonPass2ExemptsBeltPose,
+  addonPassesBeltPose,
+  addonPassesBeltWorld,
+} from "../analysis/addons.js";
 import { resolveMainInputSlot } from "../analysis/belt-inputs.js";
 import { getStackJointLocal } from "../buildings/stacking.js";
 import {
   BUILDING_SPECS,
   type BuildingItemId,
-  LAYER_METRES,
   SPLITTER_MODEL_PORTS,
   type SplitterModelIndex,
 } from "../catalog.js";
@@ -41,7 +45,6 @@ import {
   getSlotPoolForKind,
   isAmmoTurretKindCode,
   KIND_CODE,
-  PORT_DIR,
   SLOT_DIR,
   SORTER_TARGET_KIND,
   slotOf,
@@ -68,7 +71,9 @@ import {
   wrapLongitude,
 } from "../math/planet.js";
 import {
+  LAYER_METRES,
   type Quaternion,
+  SURFACE_RADIUS,
   toWorld,
   type Vector3,
   vec3DistanceSq,
@@ -87,9 +92,13 @@ import {
   type Aabb3,
   BELT_COLLIDER_OFFSET_Y,
   BELT_COLLIDER_RADIUS,
+  beltColliderIntersectsObbs,
   buildBuildingObbs,
   buildBuildingObbsForSlot,
+  capsuleIntersectsObb,
   checkSorterGeometry,
+  createBeltColliderShape,
+  fillBeltCollider,
   fillObbsAabb,
   getSlotPosesWorld,
   type MutableAabb3,
@@ -97,7 +106,6 @@ import {
   type ObbBox,
   obbIntersectsObb,
   obbToAabb,
-  ownsBeltPortApproachPose,
   sphereIntersectsObb,
   unionAabb,
 } from "./narrow-phase.js";
@@ -111,10 +119,111 @@ import {
   sorterDedupCellKey,
 } from "./sorter-overlap.js";
 
-const MIN_BUILD_HEIGHT = -0.1;
-// DSP caps planet build altitude at 264.5 m radius relative to the 200.2 m surface reference.
-const MAX_BUILD_HEIGHT = (264.5 - 200.2) / LAYER_METRES + 1e-4;
-const GROUND_HEIGHT_EPS = 0.01;
+const BELT_SHAPE_SCRATCH = createBeltColliderShape();
+
+function fillBeltSphereAabb(beltWorld: Vector3, radius: number, out: MutableAabb3): void {
+  const mag = Math.hypot(beltWorld.x, beltWorld.y, beltWorld.z);
+  const invMag = mag > 0 ? 1 / mag : 0;
+  const sx = beltWorld.x + beltWorld.x * invMag * BELT_COLLIDER_OFFSET_Y;
+  const sy = beltWorld.y + beltWorld.y * invMag * BELT_COLLIDER_OFFSET_Y;
+  const sz = beltWorld.z + beltWorld.z * invMag * BELT_COLLIDER_OFFSET_Y;
+  out.minX = sx - radius;
+  out.minY = sy - radius;
+  out.minZ = sz - radius;
+  out.maxX = sx + radius;
+  out.maxY = sy + radius;
+  out.maxZ = sz + radius;
+}
+
+function fillBeltColliderForSlot(
+  store: FactoryStore,
+  beltSlot: number,
+  beltWorld: Vector3,
+  includesSlot?: (slot: number) => boolean,
+): void {
+  const inSlot = resolveMainInputSlot(store, beltSlot, includesSlot);
+  const rawOutSlot = store.beltOutSlot[beltSlot] ?? -1;
+  const outSlot =
+    rawOutSlot >= 0 && (includesSlot === undefined || includesSlot(rawOutSlot)) ? rawOutSlot : -1;
+  const inW =
+    inSlot >= 0
+      ? toWorld({
+          x: store.posX[inSlot] ?? 0,
+          y: store.posY[inSlot] ?? 0,
+          z: store.posZ[inSlot] ?? 0,
+        })
+      : null;
+  const outW =
+    outSlot >= 0
+      ? toWorld({
+          x: store.posX[outSlot] ?? 0,
+          y: store.posY[outSlot] ?? 0,
+          z: store.posZ[outSlot] ?? 0,
+        })
+      : null;
+  fillBeltCollider(beltWorld, inW, outW, BELT_SHAPE_SCRATCH);
+}
+
+/**
+ * Checks whether a store-backed belt collides with `obbs` under DSP's two-pass rule.
+ *
+ * Why: Pass 1 tests the raw sphere first and only computes the Pass 2 capsule when a sphere hit
+ * actually occurs, keeping the common non-colliding path fast and avoiding outer-corner false
+ * positives.
+ */
+function beltSlotCollidesWithObbs(
+  store: FactoryStore,
+  beltSlot: number,
+  beltWorld: Vector3,
+  obbs: readonly ObbBox[],
+  includesSlot?: (slot: number) => boolean,
+): boolean {
+  const mag = Math.hypot(beltWorld.x, beltWorld.y, beltWorld.z);
+  const invMag = mag > 0 ? 1 / mag : 0;
+  const sx = beltWorld.x + beltWorld.x * invMag * BELT_COLLIDER_OFFSET_Y;
+  const sy = beltWorld.y + beltWorld.y * invMag * BELT_COLLIDER_OFFSET_Y;
+  const sz = beltWorld.z + beltWorld.z * invMag * BELT_COLLIDER_OFFSET_Y;
+  let sphereHit = false;
+  for (let oi = 0; oi < obbs.length; oi += 1) {
+    if (sphereIntersectsObb(sx, sy, sz, BELT_COLLIDER_RADIUS, obbs[oi]!)) {
+      sphereHit = true;
+      break;
+    }
+  }
+  if (!sphereHit) return false;
+  fillBeltColliderForSlot(store, beltSlot, beltWorld, includesSlot);
+  if (!BELT_SHAPE_SCRATCH.isCapsule) return true;
+  for (let oi = 0; oi < obbs.length; oi += 1) {
+    if (
+      capsuleIntersectsObb(
+        BELT_SHAPE_SCRATCH.ax,
+        BELT_SHAPE_SCRATCH.ay,
+        BELT_SHAPE_SCRATCH.az,
+        BELT_SHAPE_SCRATCH.bx,
+        BELT_SHAPE_SCRATCH.by,
+        BELT_SHAPE_SCRATCH.bz,
+        BELT_COLLIDER_RADIUS,
+        obbs[oi]!,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// DSP BuildTool_BlueprintPaste.CheckBuildConditions: rejects planet-center degeneracy (r < 1 m) and
+// altitudes above 264.5 m (buildMaxHeight 64 + 0.5 + realRadius 200). No -0.1 lower bound exists
+// in blueprint paste.
+const MIN_BUILD_RADIUS_M = 1.0;
+const MAX_BUILD_RADIUS_M = 264.5;
+// DSP BuildTool_BlueprintPaste.CheckBuildConditions allows 0.5 m land tolerance on flat terrain (0.375 layers).
+const GROUND_HEIGHT_TOLERANCE = 0.5 / LAYER_METRES;
+
+function isOutOfBuildHeight(z: number): boolean {
+  const r = SURFACE_RADIUS + z * LAYER_METRES;
+  return r < MIN_BUILD_RADIUS_M || r > MAX_BUILD_RADIUS_M;
+}
 const SORTER_BELT_MAX_DIST_SQ = 5;
 const SORTER_SLOT_COINCIDE_WORLD_SQ = 1e-4;
 const STACK_JOINT_WORLD_SQ = 1e-4;
@@ -151,6 +260,7 @@ interface EjectorBlockerEntry {
 interface SpacingRuleGroup {
   readonly maxRadiusMetres: number;
   matches(kindCode: number, itemId: number): boolean;
+  skipIncoming?(kindCode: number): boolean;
   evaluatePair(
     kindA: number,
     kindB: number,
@@ -193,12 +303,17 @@ const SPACING_RULE_GROUPS: readonly SpacingRuleGroup[] = [
   },
   {
     maxRadiusMetres: 12,
-    matches(kindCode: number, itemId: number): boolean {
-      // Accumulators carry isPowerNode in the catalog for grid connectivity, but DSP excludes them from power spacing.
-      if (kindCode === KIND_CODE.Accumulator) return false;
+    matches(_kindCode: number, itemId: number): boolean {
       return BUILDING_SPECS[itemId as BuildingItemId]?.isPowerNode === true;
     },
+    skipIncoming(kindCode: number): boolean {
+      // DSP BuildTool_BlueprintPaste.CheckBuildConditions skips incoming Accumulators in the power spacing pass.
+      return kindCode === KIND_CODE.Accumulator;
+    },
     evaluatePair(kindA: number, kindB: number) {
+      // Accumulators do not conflict with each other, but DSP still checks non-accumulator power
+      // nodes against accumulators (BuildTool_BlueprintPaste.CheckBuildConditions).
+      if (kindA === KIND_CODE.Accumulator && kindB === KIND_CODE.Accumulator) return null;
       if (kindA === KIND_CODE.WindTurbine && kindB === KIND_CODE.WindTurbine) {
         return { code: DiagnosticCode.WIND_TOO_CLOSE, minDistSq: WIND_MIN_DIST_SQ };
       }
@@ -293,7 +408,12 @@ function createEjectorBlockerEntry(
   if (kindCode === KIND_CODE.Sorter || kindCode === KIND_CODE.EMRailEjector) {
     return null;
   }
-  const topHeightM = pos.z * LAYER_METRES + getBuildingCullingHeight(itemId, kindCode, variant);
+  // DSP BuildTool_BlueprintPaste.CheckBuildConditions measures pos.magnitude - realRadius (200) + cullingHeight > 4.9.
+  const topHeightM =
+    SURFACE_RADIUS -
+    200 +
+    pos.z * LAYER_METRES +
+    getBuildingCullingHeight(itemId, kindCode, variant);
   if (topHeightM <= EJECTOR_BLOCK_MIN_TOP_HEIGHT_M) {
     return null;
   }
@@ -437,6 +557,7 @@ function runCrossSpacingDiagnostics(
 
   for (let i = 0; i < sourceEntries.length; i += 1) {
     const a = sourceEntries[i]!;
+    if (group.skipIncoming?.(a.kindCode)) continue;
     const w = a.worldPos;
     const cx = Math.floor(w.x / cellMetres);
     const cy = Math.floor(w.y / cellMetres);
@@ -593,6 +714,7 @@ function runCrossSpacingWithGrid(
   if (sourceEntries.length === 0 || targetEntries.length === 0) return;
   for (let i = 0; i < sourceEntries.length; i += 1) {
     const a = sourceEntries[i]!;
+    if (group.skipIncoming?.(a.kindCode)) continue;
     const w = a.worldPos;
     const cx = Math.floor(w.x / cellMetres);
     const cy = Math.floor(w.y / cellMetres);
@@ -660,6 +782,31 @@ function getStackLimit(kindCode: number): number {
   return 0;
 }
 
+function getStackAltitudeStepMetres(kindCode: number): number {
+  if (
+    kindCode === KIND_CODE.Lab ||
+    kindCode === KIND_CODE.DepotMkII ||
+    kindCode === KIND_CODE.StorageTank
+  ) {
+    return 4;
+  }
+  if (kindCode === KIND_CODE.DepotMkI || kindCode === KIND_CODE.Splitter) {
+    return 2.666667;
+  }
+  return 0;
+}
+
+// Match DSP BuildTool_BlueprintPaste.CheckBuildConditions altitude-index limit while preserving link depth.
+function exceedsStackLimit(kindCode: number, posZ: number, depth: number): boolean {
+  const limit = getStackLimit(kindCode);
+  if (limit <= 0) return false;
+  const step = getStackAltitudeStepMetres(kindCode);
+  if (step > 0 && Math.round((posZ * LAYER_METRES) / step) >= limit) {
+    return true;
+  }
+  return depth > limit;
+}
+
 function isMultiLevelGroundStackKind(kindCode: number): boolean {
   return (
     kindCode === KIND_CODE.Lab ||
@@ -691,68 +838,93 @@ function canStackKinds(topKind: number, bottomKind: number): boolean {
       (bottomKind === KIND_CODE.DepotMkII || bottomKind === KIND_CODE.BattlefieldAnalysisBase)) ||
     (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) ||
     (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) ||
+    (topKind === KIND_CODE.SprayCoater && bottomKind === KIND_CODE.SprayCoater) ||
     (topKind === KIND_CODE.LogisticsDistributor &&
       (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.DepotMkII))
   );
 }
 
-// Non-reentrant scratch buffer; consume the returned array before calling getConnectedBeltPortIndices again.
-const CONNECTED_PORTS_SCRATCH: number[] = [];
-
-// Checks 1-hop belt neighbors (self, outgoing belt, and up to 3 incoming belts) so a belt node
-// immediately entering or leaving a connected facility port is eligible for the port-approach
-// collision exemption in ownsBeltPortApproachPose.
-function getConnectedBeltPortIndices(
+// Mirrors DSP's BuildTool_BlueprintPaste.cs belt-to-facility collision exemption:
+// a belt is exempt from colliding with a facility (or a Splitter's direct stack partner at 0/1 hop)
+// when it connects to that facility port directly (0-hop) or via 1 or 2 hops along its outgoing
+// or incoming belt chain.
+function isBeltConnectedToFacilityWithin2Hops(
   store: FactoryStore,
-  hostSlot: number,
   beltSlot: number,
+  facSlot: number,
   includesSlot?: (slot: number) => boolean,
-): number[] {
-  CONNECTED_PORTS_SCRATCH.length = 0;
-  const pool = getPortPoolForKind(store, store.kind[hostSlot] ?? 0);
-  if (pool === null) return CONNECTED_PORTS_SCRATCH;
-  const pIdx = store.sparseIndex[hostSlot] ?? -1;
-  if (pIdx < 0) return CONNECTED_PORTS_SCRATCH;
-
-  const b0 = beltSlot;
-  let b1 = -1;
-  const outSlot = store.beltOutSlot[beltSlot] ?? -1;
-  if (outSlot >= 0 && (includesSlot === undefined || includesSlot(outSlot))) {
-    b1 = outSlot;
+): boolean {
+  const isSplitter = (store.kind[facSlot] ?? 0) === KIND_CODE.Splitter;
+  let splitterTop = -1;
+  let splitterBottom = -1;
+  if (isSplitter) {
+    const t = store.stackTopSlot[facSlot] ?? -1;
+    if (t >= 0 && (includesSlot === undefined || includesSlot(t))) splitterTop = t;
+    const b = store.stackBottomSlot[facSlot] ?? -1;
+    if (b >= 0 && (includesSlot === undefined || includesSlot(b))) splitterBottom = b;
   }
-  let b2 = -1;
-  let b3Slot = -1;
-  let b4 = -1;
+
+  const isDirectlyOnFac = (bSlot: number, includeSplitterStack: boolean): boolean => {
+    const bIdx = store.sparseIndex[bSlot] ?? -1;
+    if (bIdx < 0) return false;
+    const inFac = store.beltPool.inPortBuildingSlot[bIdx] ?? -1;
+    const outFac = store.beltPool.outPortBuildingSlot[bIdx] ?? -1;
+    if (
+      (inFac === facSlot || outFac === facSlot) &&
+      (includesSlot === undefined || includesSlot(facSlot))
+    ) {
+      return true;
+    }
+    if (includeSplitterStack) {
+      if (splitterTop >= 0 && (inFac === splitterTop || outFac === splitterTop)) {
+        return true;
+      }
+      if (splitterBottom >= 0 && (inFac === splitterBottom || outFac === splitterBottom)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (isDirectlyOnFac(beltSlot, true)) return true;
+
+  // Outgoing chain: 1-hop and 2-hop
+  const out1 = store.beltOutSlot[beltSlot] ?? -1;
+  if (out1 >= 0 && (includesSlot === undefined || includesSlot(out1))) {
+    if (isDirectlyOnFac(out1, true)) return true;
+    const out2 = store.beltOutSlot[out1] ?? -1;
+    if (
+      out2 >= 0 &&
+      (includesSlot === undefined || includesSlot(out2)) &&
+      isDirectlyOnFac(out2, false)
+    ) {
+      return true;
+    }
+  }
+
+  // Incoming chain: 1-hop and 2-hop
   const bIdx = store.sparseIndex[beltSlot] ?? -1;
   if (bIdx >= 0) {
     const b3 = bIdx * 3;
     const inCount = store.beltPool.inBeltCount[bIdx] ?? 0;
-    if (inCount > 0) {
-      const s = store.beltPool.inBeltSlots[b3] ?? -1;
-      if (s >= 0 && (includesSlot === undefined || includesSlot(s))) b2 = s;
-    }
-    if (inCount > 1) {
-      const s = store.beltPool.inBeltSlots[b3 + 1] ?? -1;
-      if (s >= 0 && (includesSlot === undefined || includesSlot(s))) b3Slot = s;
-    }
-    if (inCount > 2) {
-      const s = store.beltPool.inBeltSlots[b3 + 2] ?? -1;
-      if (s >= 0 && (includesSlot === undefined || includesSlot(s))) b4 = s;
+    for (let i1 = 0; i1 < inCount; i1 += 1) {
+      const in1 = store.beltPool.inBeltSlots[b3 + i1] ?? -1;
+      if (in1 < 0 || (includesSlot !== undefined && !includesSlot(in1))) continue;
+      if (isDirectlyOnFac(in1, true)) return true;
+      const in1Idx = store.sparseIndex[in1] ?? -1;
+      if (in1Idx >= 0) {
+        const in1Base = in1Idx * 3;
+        const in2Count = store.beltPool.inBeltCount[in1Idx] ?? 0;
+        for (let i2 = 0; i2 < in2Count; i2 += 1) {
+          const in2 = store.beltPool.inBeltSlots[in1Base + i2] ?? -1;
+          if (in2 < 0 || (includesSlot !== undefined && !includesSlot(in2))) continue;
+          if (isDirectlyOnFac(in2, false)) return true;
+        }
+      }
     }
   }
 
-  const base = pIdx * pool.stride;
-  for (let p = 0; p < pool.stride; p += 1) {
-    if ((pool.portDirs[base + p] ?? 0) === PORT_DIR.None) continue;
-    const pBelt = pool.portBeltSlots[base + p] ?? -1;
-    if (
-      pBelt >= 0 &&
-      (pBelt === b0 || pBelt === b1 || pBelt === b2 || pBelt === b3Slot || pBelt === b4)
-    ) {
-      CONNECTED_PORTS_SCRATCH.push(p);
-    }
-  }
-  return CONNECTED_PORTS_SCRATCH;
+  return false;
 }
 
 function isBeltFacilityExempt(
@@ -761,17 +933,6 @@ function isBeltFacilityExempt(
   facSlot: number,
   includesSlot?: (slot: number) => boolean,
 ): boolean {
-  const bIdx = store.sparseIndex[beltSlot] ?? -1;
-  if (bIdx >= 0) {
-    if (
-      (store.beltPool.inPortBuildingSlot[bIdx] === facSlot ||
-        store.beltPool.outPortBuildingSlot[bIdx] === facSlot) &&
-      (includesSlot === undefined || includesSlot(facSlot))
-    ) {
-      return true;
-    }
-  }
-
   const facKind = store.kind[facSlot] ?? 0;
   if (
     facKind === KIND_CODE.TrafficMonitor ||
@@ -781,30 +942,22 @@ function isBeltFacilityExempt(
     if (addonPassesBeltWorld(store, facSlot, beltSlot, undefined, includesSlot)) {
       return true;
     }
+    const facPos: Vector3 = {
+      x: store.posX[facSlot] ?? 0,
+      y: store.posY[facSlot] ?? 0,
+      z: store.posZ[facSlot] ?? 0,
+    };
+    const beltW = toWorld({
+      x: store.posX[beltSlot] ?? 0,
+      y: store.posY[beltSlot] ?? 0,
+      z: store.posZ[beltSlot] ?? 0,
+    });
+    if (addonPass2ExemptsBeltPose(facPos, store.yaw[facSlot] ?? 0, facKind, beltW)) {
+      return true;
+    }
   }
 
-  const connectedPorts = getConnectedBeltPortIndices(store, facSlot, beltSlot, includesSlot);
-  if (connectedPorts.length > 0) {
-    return ownsBeltPortApproachPose(
-      store.itemId[facSlot] ?? 0,
-      facKind,
-      store.variant[facSlot] ?? 0,
-      {
-        x: store.posX[facSlot] ?? 0,
-        y: store.posY[facSlot] ?? 0,
-        z: store.posZ[facSlot] ?? 0,
-      },
-      store.yaw[facSlot] ?? 0,
-      {
-        x: store.posX[beltSlot] ?? 0,
-        y: store.posY[beltSlot] ?? 0,
-        z: store.posZ[beltSlot] ?? 0,
-      },
-      connectedPorts,
-    );
-  }
-
-  return false;
+  return isBeltConnectedToFacilityWithin2Hops(store, beltSlot, facSlot, includesSlot);
 }
 
 function buildingRef(buildingId: number): DiagnosticRef {
@@ -927,19 +1080,8 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
           y: store.posY[slot] ?? 0,
           z: store.posZ[slot] ?? 0,
         });
-        const up = vec3Normalize(bw);
-        const sx = bw.x + up.x * BELT_COLLIDER_OFFSET_Y;
-        const sy = bw.y + up.y * BELT_COLLIDER_OFFSET_Y;
-        const sz = bw.z + up.z * BELT_COLLIDER_OFFSET_Y;
-        const r = BELT_COLLIDER_RADIUS;
-        insertLocalBox(slot, {
-          minX: sx - r,
-          minY: sy - r,
-          minZ: sz - r,
-          maxX: sx + r,
-          maxY: sy + r,
-          maxZ: sz + r,
-        });
+        fillBeltSphereAabb(bw, BELT_COLLIDER_RADIUS, SCRATCH_AABB);
+        insertLocalBox(slot, SCRATCH_AABB);
       } else {
         const obbs = buildBuildingObbsForSlot(store, slot, includesFn);
         localObbsBySlot.set(slot, obbs);
@@ -982,7 +1124,6 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
     }
   };
   const spacingBuckets: SpacingEntry[][] = SPACING_RULE_GROUPS.map(() => []);
-  const ejectorBlockers: EjectorBlockerEntry[] = [];
   const outOfLatRefs: DiagnosticRef[] = [];
   const shieldIds: number[] = [];
   const holoBeaconIds: number[] = [];
@@ -1012,7 +1153,7 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
     if (kindCode === KIND_CODE.PlanetaryShieldGenerator) shieldIds.push(id);
     if (kindCode === KIND_CODE.HoloBeacon) holoBeaconIds.push(id);
 
-    // Spacing & ejector blockers (compute toWorld lazily only when needed)
+    // Spacing (compute toWorld lazily only when needed)
     let worldPos: Vector3 | undefined;
     if (kindCode !== KIND_CODE.ConveyorBelt) {
       for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
@@ -1021,28 +1162,24 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
           spacingBuckets[g]!.push({ id, kindCode, worldPos });
         }
       }
-      const blocker = createEjectorBlockerEntry(id, itemId, kindCode, variant, pos, yaw, worldPos);
-      if (blocker !== null) ejectorBlockers.push(blocker);
     }
 
-    // 1. OUT_OF_HEIGHT
-    if (pos.z < MIN_BUILD_HEIGHT || pos.z > MAX_BUILD_HEIGHT) {
+    // 1. OUT_OF_HEIGHT (primary pos.z only; no -0.1 lower bound in DSP blueprint paste)
+    if (isOutOfBuildHeight(pos.z)) {
       pushDiag(diagnostics, DiagnosticCode.OUT_OF_HEIGHT, [buildingRef(id)]);
-    } else if (kindCode === KIND_CODE.Sorter) {
-      const endPosZ = store.endPosZ[slot] ?? 0;
-      if (endPosZ < MIN_BUILD_HEIGHT || endPosZ > MAX_BUILD_HEIGHT) {
-        pushDiag(diagnostics, DiagnosticCode.OUT_OF_HEIGHT, [buildingRef(id)]);
-      }
     }
 
     // 2. STACK_LIMIT, NEED_GROUND, NEED_DEPOT
     if (kindCode === KIND_CODE.LogisticsDistributor) {
       const bottom = store.stackBottomSlot[slot] ?? -1;
-      if (bottom < 0 || (includesFn !== undefined && !includesFn(bottom))) {
+      if (
+        bottom < 0 ||
+        (includesFn !== undefined && !includesFn(bottom)) ||
+        yawDeltaDegrees(yaw, store.yaw[bottom] ?? 0) > 0.01
+      ) {
         pushDiag(diagnostics, DiagnosticCode.NEED_DEPOT, [buildingRef(id)]);
       }
     } else if (isMultiLevelGroundStackKind(kindCode)) {
-      const maxStack = getStackLimit(kindCode);
       let depth = 1;
       let cur = slot;
       while (true) {
@@ -1054,14 +1191,14 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
         depth += 1;
         if (depth > 128) break;
       }
-      if (maxStack > 0 && depth > maxStack) {
+      if (exceedsStackLimit(kindCode, pos.z, depth)) {
         pushDiag(diagnostics, DiagnosticCode.STACK_LIMIT, [buildingRef(id)]);
       }
       const baseZ = store.posZ[cur] ?? 0;
-      if (baseZ > GROUND_HEIGHT_EPS) {
+      if (Math.abs(baseZ) > GROUND_HEIGHT_TOLERANCE) {
         pushDiag(diagnostics, DiagnosticCode.NEED_GROUND, [buildingRef(id)]);
       }
-    } else if (!isGroundOptionalKind(kindCode) && pos.z > GROUND_HEIGHT_EPS) {
+    } else if (!isGroundOptionalKind(kindCode) && Math.abs(pos.z) > GROUND_HEIGHT_TOLERANCE) {
       pushDiag(diagnostics, DiagnosticCode.NEED_GROUND, [buildingRef(id)]);
     }
 
@@ -1098,15 +1235,51 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
           w: sp.outRotW[sIdx] ?? 1,
         };
 
+        const inIsBelt = inKind === SORTER_TARGET_KIND.Belt;
+        const outIsBelt = outKind === SORTER_TARGET_KIND.Belt;
+        let sorterRefWorld: Vector3 | undefined;
+        if (inIsBelt && !outIsBelt && outVisible) {
+          sorterRefWorld = toWorld({
+            x: store.posX[rawOutSlot] ?? 0,
+            y: store.posY[rawOutSlot] ?? 0,
+            z: store.posZ[rawOutSlot] ?? 0,
+          });
+        } else if (!inIsBelt && outIsBelt && inVisible) {
+          sorterRefWorld = toWorld({
+            x: store.posX[rawInSlot] ?? 0,
+            y: store.posY[rawInSlot] ?? 0,
+            z: store.posZ[rawInSlot] ?? 0,
+          });
+        } else if (inVisible && outVisible) {
+          // DSP BuildTool_BlueprintPaste.CheckBuildConditions passes the midpoint of both target centers
+          // for slot-to-slot and belt-to-belt sorters.
+          const inW = toWorld({
+            x: store.posX[rawInSlot] ?? 0,
+            y: store.posY[rawInSlot] ?? 0,
+            z: store.posZ[rawInSlot] ?? 0,
+          });
+          const outW = toWorld({
+            x: store.posX[rawOutSlot] ?? 0,
+            y: store.posY[rawOutSlot] ?? 0,
+            z: store.posZ[rawOutSlot] ?? 0,
+          });
+          sorterRefWorld = {
+            x: (inW.x + outW.x) * 0.5,
+            y: (inW.y + outW.y) * 0.5,
+            z: (inW.z + outW.z) * 0.5,
+          };
+        }
+
         const issues = checkSorterGeometry(
           pos,
           toPos,
           inRot,
           outRot,
-          inKind === SORTER_TARGET_KIND.Belt,
+          inIsBelt,
           inKind === SORTER_TARGET_KIND.Slot,
-          outKind === SORTER_TARGET_KIND.Belt,
+          outIsBelt,
           outKind === SORTER_TARGET_KIND.Slot,
+          sorterRefWorld,
         );
         for (let k = 0; k < issues.length; k += 1) {
           pushDiag(diagnostics, issues[k]!, [buildingRef(id)]);
@@ -1213,6 +1386,12 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
               y: store.posY[otherSlot] ?? 0,
               z: store.posZ[otherSlot] ?? 0,
             };
+            const bw = toWorld(beltPos);
+            // Gate PORT_OCCUPIED / PORT_CONFLICT behind actual OBB overlap in diagnoseFactory so
+            // nearby non-colliding belts do not emit false diagnostics on valid blueprints.
+            if (!beltSlotCollidesWithObbs(store, otherSlot, bw, obbs, includesFn)) {
+              continue;
+            }
             if (portPool !== null) {
               const bDirs = getBeltDirectionWorld(store, otherSlot, includesFn);
               const portMatch = matchBeltToFacilityPort(
@@ -1247,24 +1426,7 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
                 continue;
               }
             }
-            const bw = toWorld(beltPos);
-            const up = vec3Normalize(bw);
-            const sx = bw.x + up.x * BELT_COLLIDER_OFFSET_Y;
-            const sy = bw.y + up.y * BELT_COLLIDER_OFFSET_Y;
-            const sz = bw.z + up.z * BELT_COLLIDER_OFFSET_Y;
-            let hit = false;
-            for (let oi = 0; oi < obbs.length; oi += 1) {
-              if (sphereIntersectsObb(sx, sy, sz, BELT_COLLIDER_RADIUS, obbs[oi]!)) {
-                hit = true;
-                break;
-              }
-            }
-            if (hit) {
-              pushDiag(diagnostics, DiagnosticCode.COLLIDE, [
-                buildingRef(id),
-                buildingRef(otherId),
-              ]);
-            }
+            pushDiag(diagnostics, DiagnosticCode.COLLIDE, [buildingRef(id), buildingRef(otherId)]);
             continue;
           }
           if (otherSlot <= slot) continue;
@@ -1298,16 +1460,9 @@ function runSingleViewDiagnostics(binding: FactoryViewBinding): readonly Diagnos
   for (let g = 0; g < SPACING_RULE_GROUPS.length; g += 1) {
     runSelfSpacingDiagnostics(SPACING_RULE_GROUPS[g]!, spacingBuckets[g]!, diagnostics);
   }
-  runEjectorBlockedDiagnostics(
-    spacingBuckets[EJECTOR_SPACING_GROUP_INDEX]!,
-    ejectorBlockers,
-    (ejectorId, blockerId) => {
-      pushDiag(diagnostics, DiagnosticCode.EJECTOR_BLOCKED, [
-        buildingRef(ejectorId),
-        buildingRef(blockerId),
-      ]);
-    },
-  );
+  // EJECTOR_BLOCKED is NOT checked intra-blueprint in DSP BuildTool_BlueprintPaste.CheckBuildConditions;
+  // only EJECTOR_TOO_CLOSE (10.6 m) applies within a single blueprint, while EJECTOR_BLOCKED
+  // applies against existing factory buildings in diagnoseMerge.
   if (shieldIds.length > MAX_SHIELD_GENERATORS) {
     // Sort by ascending immutable buildingId so reported excess refs stay deterministic across
     // FactoryStore swap-remove slot churn.
@@ -1689,6 +1844,10 @@ function evaluateSingleBeltVsFacility(
     y: store.posY[beltSlot] ?? 0,
     z: store.posZ[beltSlot] ?? 0,
   };
+  const bw = toWorld(beltPos);
+  if (!beltSlotCollidesWithObbs(store, beltSlot, bw, facObbs)) {
+    return;
+  }
   const portPool = getPortPoolForKind(store, facKind);
   if (portPool !== null) {
     const bDirs = getBeltDirectionWorld(store, beltSlot);
@@ -1723,24 +1882,10 @@ function evaluateSingleBeltVsFacility(
       return;
     }
   }
-  const bw = toWorld(beltPos);
-  const up = vec3Normalize(bw);
-  const sx = bw.x + up.x * BELT_COLLIDER_OFFSET_Y;
-  const sy = bw.y + up.y * BELT_COLLIDER_OFFSET_Y;
-  const sz = bw.z + up.z * BELT_COLLIDER_OFFSET_Y;
-  let hit = false;
-  for (let oi = 0; oi < facObbs.length; oi += 1) {
-    if (sphereIntersectsObb(sx, sy, sz, BELT_COLLIDER_RADIUS, facObbs[oi]!)) {
-      hit = true;
-      break;
-    }
-  }
-  if (hit) {
-    recordIncrementalPair(state, DiagnosticCode.COLLIDE, facId, beltId, [
-      buildingRef(facId),
-      buildingRef(beltId),
-    ]);
-  }
+  recordIncrementalPair(state, DiagnosticCode.COLLIDE, facId, beltId, [
+    buildingRef(facId),
+    buildingRef(beltId),
+  ]);
 }
 
 function updateIncrementalDiagState(
@@ -1795,6 +1940,24 @@ function updateIncrementalDiagState(
       if (!recomputeIds.has(tid)) {
         recomputeIds.add(tid);
         queue.push(tid);
+      }
+    }
+  }
+  // Expand from dirty port-host facilities to their connected belts because port hosts
+  // contribute to weighted BELT_OVERLAP centroids and dead-end addon alignment.
+  for (const id of recomputeIds) {
+    const slot = slotOf(store, id);
+    if (slot < 0) continue;
+    const pool = getPortPoolForKind(store, store.kind[slot] ?? 0);
+    if (pool === null) continue;
+    const pIdx = store.sparseIndex[slot] ?? -1;
+    if (pIdx < 0) continue;
+    const base = pIdx * pool.stride;
+    for (let p = 0; p < pool.stride; p += 1) {
+      const pbSlot = pool.portBeltSlots[base + p] ?? -1;
+      if (pbSlot >= 0) {
+        const pbId = store.buildingId[pbSlot] ?? 0;
+        recomputeIds.add(pbId);
       }
     }
   }
@@ -1860,21 +2023,16 @@ function updateIncrementalDiagState(
     if (kindCode === KIND_CODE.HoloBeacon) state.holoBeaconIds.add(id);
 
     const unary: Diagnostic[] = [];
-    if (pos.z < MIN_BUILD_HEIGHT || pos.z > MAX_BUILD_HEIGHT) {
+    if (isOutOfBuildHeight(pos.z)) {
       pushDiag(unary, DiagnosticCode.OUT_OF_HEIGHT, [buildingRef(id)]);
-    } else if (kindCode === KIND_CODE.Sorter) {
-      const endPosZ = store.endPosZ[slot] ?? 0;
-      if (endPosZ < MIN_BUILD_HEIGHT || endPosZ > MAX_BUILD_HEIGHT) {
-        pushDiag(unary, DiagnosticCode.OUT_OF_HEIGHT, [buildingRef(id)]);
-      }
     }
 
     if (kindCode === KIND_CODE.LogisticsDistributor) {
-      if ((store.stackBottomSlot[slot] ?? -1) < 0) {
+      const bottom = store.stackBottomSlot[slot] ?? -1;
+      if (bottom < 0 || yawDeltaDegrees(yaw, store.yaw[bottom] ?? 0) > 0.01) {
         pushDiag(unary, DiagnosticCode.NEED_DEPOT, [buildingRef(id)]);
       }
     } else if (isMultiLevelGroundStackKind(kindCode)) {
-      const maxStack = getStackLimit(kindCode);
       let depth = 1;
       let cur = slot;
       while (true) {
@@ -1884,13 +2042,13 @@ function updateIncrementalDiagState(
         depth += 1;
         if (depth > 128) break;
       }
-      if (maxStack > 0 && depth > maxStack) {
+      if (exceedsStackLimit(kindCode, pos.z, depth)) {
         pushDiag(unary, DiagnosticCode.STACK_LIMIT, [buildingRef(id)]);
       }
-      if ((store.posZ[cur] ?? 0) > GROUND_HEIGHT_EPS) {
+      if (Math.abs(store.posZ[cur] ?? 0) > GROUND_HEIGHT_TOLERANCE) {
         pushDiag(unary, DiagnosticCode.NEED_GROUND, [buildingRef(id)]);
       }
-    } else if (!isGroundOptionalKind(kindCode) && pos.z > GROUND_HEIGHT_EPS) {
+    } else if (!isGroundOptionalKind(kindCode) && Math.abs(pos.z) > GROUND_HEIGHT_TOLERANCE) {
       pushDiag(unary, DiagnosticCode.NEED_GROUND, [buildingRef(id)]);
     }
 
@@ -1918,15 +2076,52 @@ function updateIncrementalDiagState(
           z: sp.outRotZ[sIdx] ?? 0,
           w: sp.outRotW[sIdx] ?? 1,
         };
+        const inIsBelt = inKind === SORTER_TARGET_KIND.Belt;
+        const outIsBelt = outKind === SORTER_TARGET_KIND.Belt;
+        let sorterRefWorld: Vector3 | undefined;
+        if (inIsBelt && !outIsBelt && (sp.outTargetSlot[sIdx] ?? -1) >= 0) {
+          const outSlot = sp.outTargetSlot[sIdx]!;
+          sorterRefWorld = toWorld({
+            x: store.posX[outSlot] ?? 0,
+            y: store.posY[outSlot] ?? 0,
+            z: store.posZ[outSlot] ?? 0,
+          });
+        } else if (!inIsBelt && outIsBelt && (sp.inTargetSlot[sIdx] ?? -1) >= 0) {
+          const inSlot = sp.inTargetSlot[sIdx]!;
+          sorterRefWorld = toWorld({
+            x: store.posX[inSlot] ?? 0,
+            y: store.posY[inSlot] ?? 0,
+            z: store.posZ[inSlot] ?? 0,
+          });
+        } else if ((sp.inTargetSlot[sIdx] ?? -1) >= 0 && (sp.outTargetSlot[sIdx] ?? -1) >= 0) {
+          const inSlot = sp.inTargetSlot[sIdx]!;
+          const outSlot = sp.outTargetSlot[sIdx]!;
+          const inW = toWorld({
+            x: store.posX[inSlot] ?? 0,
+            y: store.posY[inSlot] ?? 0,
+            z: store.posZ[inSlot] ?? 0,
+          });
+          const outW = toWorld({
+            x: store.posX[outSlot] ?? 0,
+            y: store.posY[outSlot] ?? 0,
+            z: store.posZ[outSlot] ?? 0,
+          });
+          sorterRefWorld = {
+            x: (inW.x + outW.x) * 0.5,
+            y: (inW.y + outW.y) * 0.5,
+            z: (inW.z + outW.z) * 0.5,
+          };
+        }
         const issues = checkSorterGeometry(
           pos,
           toPos,
           inRot,
           outRot,
-          inKind === SORTER_TARGET_KIND.Belt,
+          inIsBelt,
           inKind === SORTER_TARGET_KIND.Slot,
-          outKind === SORTER_TARGET_KIND.Belt,
+          outIsBelt,
           outKind === SORTER_TARGET_KIND.Slot,
+          sorterRefWorld,
         );
         for (let k = 0; k < issues.length; k += 1) {
           pushDiag(unary, issues[k]!, [buildingRef(id)]);
@@ -2032,18 +2227,8 @@ function updateIncrementalDiagState(
       hasDirtyBelt = true;
       dirtyBeltSlots.push(slot);
       const bw = toWorld(pos);
-      const up = vec3Normalize(bw);
       // Pad the belt query by +0.5 m beyond BELT_COLLIDER_RADIUS to cover facility port corridors.
-      const r = BELT_COLLIDER_RADIUS + 0.5;
-      const cx = bw.x + up.x * BELT_COLLIDER_OFFSET_Y;
-      const cy = bw.y + up.y * BELT_COLLIDER_OFFSET_Y;
-      const cz = bw.z + up.z * BELT_COLLIDER_OFFSET_Y;
-      SCRATCH_AABB.minX = cx - r;
-      SCRATCH_AABB.minY = cy - r;
-      SCRATCH_AABB.minZ = cz - r;
-      SCRATCH_AABB.maxX = cx + r;
-      SCRATCH_AABB.maxY = cy + r;
-      SCRATCH_AABB.maxZ = cz + r;
+      fillBeltSphereAabb(bw, BELT_COLLIDER_RADIUS + 0.5, SCRATCH_AABB);
       bvh.queryAabb(SCRATCH_AABB, BVH_MASK_FACILITY, queryScratch);
       for (let q = 0; q < queryScratch.length; q += 1) {
         const facSlot = queryScratch[q]!;
@@ -2108,71 +2293,8 @@ function updateIncrementalDiagState(
       }
     }
 
-    // EJECTOR_BLOCKED against ALL live neighbors via BVH
-    if (kindCode === KIND_CODE.EMRailEjector) {
-      // 26 m covers the largest possible blocker reach (advanced mining machine offset + 14.6 m radius).
-      const r = 26;
-      SCRATCH_AABB.minX = worldPos.x - r;
-      SCRATCH_AABB.minY = worldPos.y - r;
-      SCRATCH_AABB.minZ = worldPos.z - r;
-      SCRATCH_AABB.maxX = worldPos.x + r;
-      SCRATCH_AABB.maxY = worldPos.y + r;
-      SCRATCH_AABB.maxZ = worldPos.z + r;
-      bvh.queryAabb(SCRATCH_AABB, BVH_MASK_FACILITY, queryScratch);
-      for (let q = 0; q < queryScratch.length; q += 1) {
-        const otherSlot = queryScratch[q]!;
-        if (otherSlot === slot) continue;
-        const otherId = store.buildingId[otherSlot] ?? 0;
-        const blocker = createEjectorBlockerEntry(
-          otherId,
-          store.itemId[otherSlot] ?? 0,
-          store.kind[otherSlot] ?? 0,
-          store.variant[otherSlot] ?? 0,
-          {
-            x: store.posX[otherSlot] ?? 0,
-            y: store.posY[otherSlot] ?? 0,
-            z: store.posZ[otherSlot] ?? 0,
-          },
-          store.yaw[otherSlot] ?? 0,
-        );
-        if (blocker !== null && vec3DistanceSq(worldPos, blocker.centerWorld) < blocker.radiusSq) {
-          recordIncrementalPair(state, DiagnosticCode.EJECTOR_BLOCKED, id, otherId, [
-            buildingRef(id),
-            buildingRef(otherId),
-          ]);
-        }
-      }
-    } else {
-      const selfBlocker = createEjectorBlockerEntry(id, itemId, kindCode, variant, pos, yaw);
-      if (selfBlocker !== null) {
-        const r = selfBlocker.radius + 1;
-        const cw = selfBlocker.centerWorld;
-        SCRATCH_AABB.minX = cw.x - r;
-        SCRATCH_AABB.minY = cw.y - r;
-        SCRATCH_AABB.minZ = cw.z - r;
-        SCRATCH_AABB.maxX = cw.x + r;
-        SCRATCH_AABB.maxY = cw.y + r;
-        SCRATCH_AABB.maxZ = cw.z + r;
-        bvh.queryAabb(SCRATCH_AABB, BVH_MASK_FACILITY, queryScratch);
-        for (let q = 0; q < queryScratch.length; q += 1) {
-          const otherSlot = queryScratch[q]!;
-          if (otherSlot === slot) continue;
-          if ((store.kind[otherSlot] ?? 0) !== KIND_CODE.EMRailEjector) continue;
-          const ejectorW = toWorld({
-            x: store.posX[otherSlot] ?? 0,
-            y: store.posY[otherSlot] ?? 0,
-            z: store.posZ[otherSlot] ?? 0,
-          });
-          if (vec3DistanceSq(ejectorW, cw) < selfBlocker.radiusSq) {
-            const ejectorId = store.buildingId[otherSlot] ?? 0;
-            recordIncrementalPair(state, DiagnosticCode.EJECTOR_BLOCKED, ejectorId, id, [
-              buildingRef(ejectorId),
-              buildingRef(id),
-            ]);
-          }
-        }
-      }
-    }
+    // EJECTOR_BLOCKED is only checked against existing factory buildings in diagnoseMerge
+    // (matching DSP BuildTool_BlueprintPaste.CheckBuildConditions).
 
     const obbs = bvh.getObbs(id, slot);
     if (obbs.length === 0) continue;
@@ -2398,19 +2520,8 @@ function createSparseTargetSpatialIndex(
         y: store.posY[slot] ?? 0,
         z: store.posZ[slot] ?? 0,
       });
-      const up = vec3Normalize(bw);
-      const sx = bw.x + up.x * BELT_COLLIDER_OFFSET_Y;
-      const sy = bw.y + up.y * BELT_COLLIDER_OFFSET_Y;
-      const sz = bw.z + up.z * BELT_COLLIDER_OFFSET_Y;
-      const r = BELT_COLLIDER_RADIUS;
-      insertBox(slot, {
-        minX: sx - r,
-        minY: sy - r,
-        minZ: sz - r,
-        maxX: sx + r,
-        maxY: sy + r,
-        maxZ: sz + r,
-      });
+      fillBeltSphereAabb(bw, BELT_COLLIDER_RADIUS, SCRATCH_AABB);
+      insertBox(slot, SCRATCH_AABB);
     } else {
       const obbs = buildBuildingObbsForSlot(store, slot, includesFn);
       obbsBySlot.set(slot, obbs);
@@ -2531,13 +2642,12 @@ function findMergeStackSupport(
     );
     if (vec3DistanceSq(item.worldPos, expected) > STACK_JOINT_WORLD_SQ) continue;
 
-    // Validate yaw alignment (matches stacking.ts)
-    const isSplitterPair = item.kindCode === KIND_CODE.Splitter && tKind === KIND_CODE.Splitter;
-    const isBattleBaseDepotPair =
-      item.kindCode === KIND_CODE.DepotMkII && tKind === KIND_CODE.BattlefieldAnalysisBase;
-    if (isBattleBaseDepotPair) {
-      if (Math.abs(yawDeltaDegrees(item.yaw, tYaw) - 90) > 1e-4) continue;
-    } else if (!isSplitterPair && yawDeltaDegrees(item.yaw, tYaw) > 1e-4) {
+    // Only LogisticsDistributor requires <= 0.01 deg yaw match onto an existing storage depot;
+    // multi-level upper stacks allow arbitrary yaw in DSP blueprint paste.
+    if (
+      item.kindCode === KIND_CODE.LogisticsDistributor &&
+      yawDeltaDegrees(item.yaw, tYaw) > 0.01
+    ) {
       continue;
     }
 
@@ -2550,7 +2660,7 @@ function findMergeStackSupport(
       depth += 1;
       if (depth > 128) break;
     }
-    const baseGrounded = (tgtStore.posZ[cur] ?? 0) <= GROUND_HEIGHT_EPS;
+    const baseGrounded = Math.abs(tgtStore.posZ[cur] ?? 0) <= GROUND_HEIGHT_TOLERANCE;
     return { supported: true, baseDepth: depth, baseGrounded };
   }
   return { supported: false, baseDepth: 0, baseGrounded: false };
@@ -3062,15 +3172,32 @@ export function diagnoseMerge(
   if (!isPureEastWestRigidShift) {
     for (let i = 0; i < srcItems.length; i += 1) {
       const item = srcItems[i]!;
-      if (item.pos.z < MIN_BUILD_HEIGHT || item.pos.z > MAX_BUILD_HEIGHT) {
-        pushMergeDiag(out, DiagnosticCode.OUT_OF_HEIGHT, [buildingRef(item.id)], []);
-      } else if (
-        item.kindCode === KIND_CODE.Sorter &&
-        (item.endPos.z < MIN_BUILD_HEIGHT || item.endPos.z > MAX_BUILD_HEIGHT)
-      ) {
+      if (isOutOfBuildHeight(item.pos.z)) {
         pushMergeDiag(out, DiagnosticCode.OUT_OF_HEIGHT, [buildingRef(item.id)], []);
       }
       if (item.kindCode === KIND_CODE.Sorter && item.inRot && item.outRot) {
+        const sp = srcStore.sorterPool;
+        const sIdx = srcStore.sparseIndex[item.slot] ?? -1;
+        let sorterRefWorld: Vector3 | undefined;
+        if (sIdx >= 0) {
+          const inSlot = sp.inTargetSlot[sIdx] ?? -1;
+          const outSlot = sp.outTargetSlot[sIdx] ?? -1;
+          const inIdx = srcSlotToIdx.get(inSlot);
+          const outIdx = srcSlotToIdx.get(outSlot);
+          if (item.inIsBelt && !item.outIsBelt && outIdx !== undefined) {
+            sorterRefWorld = srcItems[outIdx]!.worldPos;
+          } else if (!item.inIsBelt && item.outIsBelt && inIdx !== undefined) {
+            sorterRefWorld = srcItems[inIdx]!.worldPos;
+          } else if (inIdx !== undefined && outIdx !== undefined) {
+            const inW = srcItems[inIdx]!.worldPos;
+            const outW = srcItems[outIdx]!.worldPos;
+            sorterRefWorld = {
+              x: (inW.x + outW.x) * 0.5,
+              y: (inW.y + outW.y) * 0.5,
+              z: (inW.z + outW.z) * 0.5,
+            };
+          }
+        }
         const issues = checkSorterGeometry(
           item.pos,
           item.endPos,
@@ -3080,13 +3207,12 @@ export function diagnoseMerge(
           item.inIsSlot,
           item.outIsBelt,
           item.outIsSlot,
+          sorterRefWorld,
         );
         for (let k = 0; k < issues.length; k += 1) {
           pushMergeDiag(out, issues[k]!, [buildingRef(item.id)], []);
         }
-        const sIdx = srcStore.sparseIndex[item.slot] ?? -1;
         if (sIdx >= 0) {
-          const sp = srcStore.sorterPool;
           if (item.inIsBelt) {
             const bIdx = srcSlotToIdx.get(sp.inTargetSlot[sIdx] ?? -1);
             if (
@@ -3117,17 +3243,7 @@ export function diagnoseMerge(
         pushMergeDiag(out, d.code, d.refs, []);
       }
     }
-    const selfEjectors = sourceSpacingBuckets[EJECTOR_SPACING_GROUP_INDEX]!;
-    if (selfEjectors.length > 0 && sourceEjectorBlockers.length > 0) {
-      runEjectorBlockedDiagnostics(selfEjectors, sourceEjectorBlockers, (ejId, blockId) => {
-        pushMergeDiag(
-          out,
-          DiagnosticCode.EJECTOR_BLOCKED,
-          [buildingRef(ejId), buildingRef(blockId)],
-          [],
-        );
-      });
-    }
+    // Intra-source EJECTOR_BLOCKED is skipped to match DSP BuildTool_BlueprintPaste.CheckBuildConditions.
     const selfCellM = 12;
     const selfGrid = new Map<CellKey3D, number[]>();
     const selfCount = srcItems.length;
@@ -3211,7 +3327,9 @@ export function diagnoseMerge(
     if (item.kindCode === KIND_CODE.LogisticsDistributor) {
       const bottom = srcStore.stackBottomSlot[item.slot] ?? -1;
       const hasVisibleSrcSupport =
-        bottom >= 0 && (srcIncludes === undefined || srcIncludes(bottom));
+        bottom >= 0 &&
+        (srcIncludes === undefined || srcIncludes(bottom)) &&
+        yawDeltaDegrees(item.yaw, srcStore.yaw[bottom] ?? 0) <= 0.01;
       if (!hasVisibleSrcSupport && !getCachedSupport(i).supported) {
         pushMergeDiag(out, DiagnosticCode.NEED_DEPOT, [buildingRef(item.id)], []);
       }
@@ -3227,28 +3345,30 @@ export function diagnoseMerge(
       }
       const baseIdx = srcSlotToIdx.get(curSlot) ?? i;
       const baseItem = srcItems[baseIdx]!;
-      const limit = getStackLimit(item.kindCode);
-      if (baseItem.pos.z <= GROUND_HEIGHT_EPS) {
-        if (limit > 0 && depthInSrc > limit) {
+      if (Math.abs(baseItem.pos.z) <= GROUND_HEIGHT_TOLERANCE) {
+        if (exceedsStackLimit(item.kindCode, item.pos.z, depthInSrc)) {
           pushMergeDiag(out, DiagnosticCode.STACK_LIMIT, [buildingRef(item.id)], []);
         }
       } else {
         const support = getCachedSupport(baseIdx);
         if (!support.supported) {
           pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.id)], []);
-          if (limit > 0 && depthInSrc > limit) {
+          if (exceedsStackLimit(item.kindCode, item.pos.z, depthInSrc)) {
             pushMergeDiag(out, DiagnosticCode.STACK_LIMIT, [buildingRef(item.id)], []);
           }
         } else {
           if (!support.baseGrounded) {
             pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.id)], []);
           }
-          if (limit > 0 && support.baseDepth + depthInSrc > limit) {
+          if (exceedsStackLimit(item.kindCode, item.pos.z, support.baseDepth + depthInSrc)) {
             pushMergeDiag(out, DiagnosticCode.STACK_LIMIT, [buildingRef(item.id)], []);
           }
         }
       }
-    } else if (!isGroundOptionalKind(item.kindCode) && item.pos.z > GROUND_HEIGHT_EPS) {
+    } else if (
+      !isGroundOptionalKind(item.kindCode) &&
+      Math.abs(item.pos.z) > GROUND_HEIGHT_TOLERANCE
+    ) {
       pushMergeDiag(out, DiagnosticCode.NEED_GROUND, [buildingRef(item.id)], []);
     }
   }
@@ -3323,39 +3443,37 @@ export function diagnoseMerge(
       for (let i = 0; i < srcItems.length; i += 1) {
         const beltItem = srcItems[i]!;
         if (beltItem.kindCode !== KIND_CODE.ConveyorBelt) continue;
-        const up = vec3Normalize(beltItem.worldPos);
-        const sx = beltItem.worldPos.x + up.x * BELT_COLLIDER_OFFSET_Y;
-        const sy = beltItem.worldPos.y + up.y * BELT_COLLIDER_OFFSET_Y;
-        const sz = beltItem.worldPos.z + up.z * BELT_COLLIDER_OFFSET_Y;
-        const r = BELT_COLLIDER_RADIUS;
-        const x0 = Math.floor((sx - r) / facCellM);
-        const x1 = Math.floor((sx + r) / facCellM);
-        const y0 = Math.floor((sy - r) / facCellM);
-        const y1 = Math.floor((sy + r) / facCellM);
-        const z0 = Math.floor((sz - r) / facCellM);
-        const z1 = Math.floor((sz + r) / facCellM);
-
         const rawOutSlot = srcStore.beltOutSlot[beltItem.slot] ?? -1;
         const outVis = rawOutSlot >= 0 && (srcIncludes === undefined || srcIncludes(rawOutSlot));
         const outIdx = outVis ? srcSlotToIdx.get(rawOutSlot) : undefined;
         const tBeltOutPos = outIdx !== undefined ? transformedPosByIdx[outIdx]! : null;
+        const tBeltOutWorld = tBeltOutPos !== null ? toWorld(tBeltOutPos) : null;
         const tOutDir =
-          tBeltOutPos !== null
+          tBeltOutWorld !== null
             ? (() => {
-                const d = vec3Sub(toWorld(tBeltOutPos), beltItem.worldPos);
+                const d = vec3Sub(tBeltOutWorld, beltItem.worldPos);
                 return d.x * d.x + d.y * d.y + d.z * d.z > 1e-8 ? vec3Normalize(d) : null;
               })()
             : null;
         const rawInSlot = resolveMainInputSlot(srcStore, beltItem.slot, srcIncludes);
         const inIdx = rawInSlot >= 0 ? srcSlotToIdx.get(rawInSlot) : undefined;
         const tBeltInPos = inIdx !== undefined ? transformedPosByIdx[inIdx]! : null;
+        const tBeltInWorld = tBeltInPos !== null ? toWorld(tBeltInPos) : null;
         const tInDir =
-          tBeltInPos !== null
+          tBeltInWorld !== null
             ? (() => {
-                const d = vec3Sub(beltItem.worldPos, toWorld(tBeltInPos));
+                const d = vec3Sub(beltItem.worldPos, tBeltInWorld);
                 return d.x * d.x + d.y * d.y + d.z * d.z > 1e-8 ? vec3Normalize(d) : null;
               })()
             : null;
+        fillBeltCollider(beltItem.worldPos, tBeltInWorld, tBeltOutWorld, BELT_SHAPE_SCRATCH);
+        const r = BELT_COLLIDER_RADIUS;
+        const x0 = Math.floor((BELT_SHAPE_SCRATCH.sx - r) / facCellM);
+        const x1 = Math.floor((BELT_SHAPE_SCRATCH.sx + r) / facCellM);
+        const y0 = Math.floor((BELT_SHAPE_SCRATCH.sy - r) / facCellM);
+        const y1 = Math.floor((BELT_SHAPE_SCRATCH.sy + r) / facCellM);
+        const z0 = Math.floor((BELT_SHAPE_SCRATCH.sz - r) / facCellM);
+        const z1 = Math.floor((BELT_SHAPE_SCRATCH.sz + r) / facCellM);
 
         for (let cx = x0; cx <= x1; cx += 1) {
           for (let cy = y0; cy <= y1; cy += 1) {
@@ -3382,30 +3500,39 @@ export function diagnoseMerge(
                   fac.kindCode === KIND_CODE.SprayCoater ||
                   isAmmoTurretKindCode(fac.kindCode)
                 ) {
+                  const rawInPort =
+                    bIdx >= 0 ? (srcStore.beltPool.inPortBuildingSlot[bIdx] ?? -1) : -1;
+                  const inPortVis =
+                    rawInPort >= 0 && (srcIncludes === undefined || srcIncludes(rawInPort));
+                  const inPortIdx = inPortVis ? srcSlotToIdx.get(rawInPort) : undefined;
+                  const srcBeltInPortPos =
+                    inPortIdx !== undefined ? transformedPosByIdx[inPortIdx]! : null;
                   if (
-                    addonPassesBeltPose(fac.pos, fac.yaw, fac.kindCode, beltItem.pos, tBeltOutPos)
+                    addonPassesBeltPose(
+                      fac.pos,
+                      fac.yaw,
+                      fac.kindCode,
+                      beltItem.pos,
+                      tBeltOutPos,
+                      undefined,
+                      srcBeltInPortPos,
+                    ) ||
+                    addonPass2ExemptsBeltPose(fac.pos, fac.yaw, fac.kindCode, beltItem.worldPos)
                   ) {
                     continue;
                   }
                 }
-                const connectedPorts = getConnectedBeltPortIndices(
-                  srcStore,
-                  fac.slot,
-                  beltItem.slot,
-                  srcIncludes,
-                );
                 if (
-                  connectedPorts.length > 0 &&
-                  ownsBeltPortApproachPose(
-                    fac.itemId,
-                    fac.kindCode,
-                    fac.variant,
-                    fac.pos,
-                    fac.yaw,
-                    beltItem.pos,
-                    connectedPorts,
+                  isBeltConnectedToFacilityWithin2Hops(
+                    srcStore,
+                    beltItem.slot,
+                    fac.slot,
+                    srcIncludes,
                   )
                 ) {
+                  continue;
+                }
+                if (!beltColliderIntersectsObbs(BELT_SHAPE_SCRATCH, fac.obbs)) {
                   continue;
                 }
                 const portPool = getPortPoolForKind(srcStore, fac.kindCode);
@@ -3446,21 +3573,12 @@ export function diagnoseMerge(
                     continue;
                   }
                 }
-                let hit = false;
-                for (let oi = 0; oi < fac.obbs.length; oi += 1) {
-                  if (sphereIntersectsObb(sx, sy, sz, BELT_COLLIDER_RADIUS, fac.obbs[oi]!)) {
-                    hit = true;
-                    break;
-                  }
-                }
-                if (hit) {
-                  pushMergeDiag(
-                    out,
-                    DiagnosticCode.COLLIDE,
-                    [buildingRef(fac.id), buildingRef(beltItem.id)],
-                    [],
-                  );
-                }
+                pushMergeDiag(
+                  out,
+                  DiagnosticCode.COLLIDE,
+                  [buildingRef(fac.id), buildingRef(beltItem.id)],
+                  [],
+                );
               }
             }
           }
@@ -3498,41 +3616,40 @@ export function diagnoseMerge(
   for (let i = 0; i < srcItems.length; i += 1) {
     const item = srcItems[i]!;
     if (item.kindCode === KIND_CODE.ConveyorBelt) {
-      const up = vec3Normalize(item.worldPos);
-      const sx = item.worldPos.x + up.x * BELT_COLLIDER_OFFSET_Y;
-      const sy = item.worldPos.y + up.y * BELT_COLLIDER_OFFSET_Y;
-      const sz = item.worldPos.z + up.z * BELT_COLLIDER_OFFSET_Y;
-      const r = BELT_COLLIDER_RADIUS;
-      const box: Aabb3 = {
-        minX: sx - r,
-        minY: sy - r,
-        minZ: sz - r,
-        maxX: sx + r,
-        maxY: sy + r,
-        maxZ: sz + r,
-      };
-      targetBvh.queryAabb(box, BVH_MASK_FACILITY, queryScratch);
       const rawOutSlot = srcStore.beltOutSlot[item.slot] ?? -1;
       const outVis = rawOutSlot >= 0 && (srcIncludes === undefined || srcIncludes(rawOutSlot));
       const outIdx = outVis ? srcSlotToIdx.get(rawOutSlot) : undefined;
       const srcBeltOutPos = outIdx !== undefined ? transformedPosByIdx[outIdx]! : null;
+      const srcBeltOutWorld = srcBeltOutPos !== null ? toWorld(srcBeltOutPos) : null;
       const transformedOutDir =
-        srcBeltOutPos !== null
+        srcBeltOutWorld !== null
           ? (() => {
-              const d = vec3Sub(toWorld(srcBeltOutPos), item.worldPos);
+              const d = vec3Sub(srcBeltOutWorld, item.worldPos);
               return d.x * d.x + d.y * d.y + d.z * d.z > 1e-8 ? vec3Normalize(d) : null;
             })()
           : null;
       const rawInSlot = resolveMainInputSlot(srcStore, item.slot, srcIncludes);
       const inIdx = rawInSlot >= 0 ? srcSlotToIdx.get(rawInSlot) : undefined;
       const srcBeltInPos = inIdx !== undefined ? transformedPosByIdx[inIdx]! : null;
+      const srcBeltInWorld = srcBeltInPos !== null ? toWorld(srcBeltInPos) : null;
       const transformedInDir =
-        srcBeltInPos !== null
+        srcBeltInWorld !== null
           ? (() => {
-              const d = vec3Sub(item.worldPos, toWorld(srcBeltInPos));
+              const d = vec3Sub(item.worldPos, srcBeltInWorld);
               return d.x * d.x + d.y * d.y + d.z * d.z > 1e-8 ? vec3Normalize(d) : null;
             })()
           : null;
+      fillBeltCollider(item.worldPos, srcBeltInWorld, srcBeltOutWorld, BELT_SHAPE_SCRATCH);
+      const r = BELT_COLLIDER_RADIUS;
+      const box: Aabb3 = {
+        minX: BELT_SHAPE_SCRATCH.sx - r,
+        minY: BELT_SHAPE_SCRATCH.sy - r,
+        minZ: BELT_SHAPE_SCRATCH.sz - r,
+        maxX: BELT_SHAPE_SCRATCH.sx + r,
+        maxY: BELT_SHAPE_SCRATCH.sy + r,
+        maxZ: BELT_SHAPE_SCRATCH.sz + r,
+      };
+      targetBvh.queryAabb(box, BVH_MASK_FACILITY, queryScratch);
 
       for (let q = 0; q < queryScratch.length; q += 1) {
         const tSlot = queryScratch[q]!;
@@ -3548,13 +3665,29 @@ export function diagnoseMerge(
         };
         const tYaw = tgtStore.yaw[tSlot] ?? 0;
 
-        // Addon pass-through exemption (requires planetary grid coordinates)
+        // Addon pass-through exemption (requires planetary grid coordinates).
+        // Only port-fed dead-end belts (inPortBuildingSlot) supply beltInPos to match DSP AddonPass.
         if (
           tKind === KIND_CODE.TrafficMonitor ||
           tKind === KIND_CODE.SprayCoater ||
           isAmmoTurretKindCode(tKind)
         ) {
-          if (addonPassesBeltPose(tPos, tYaw, tKind, item.pos, srcBeltOutPos)) {
+          const bIdx = srcStore.sparseIndex[item.slot] ?? -1;
+          const rawInPort = bIdx >= 0 ? (srcStore.beltPool.inPortBuildingSlot[bIdx] ?? -1) : -1;
+          const inPortVis = rawInPort >= 0 && (srcIncludes === undefined || srcIncludes(rawInPort));
+          const inPortIdx = inPortVis ? srcSlotToIdx.get(rawInPort) : undefined;
+          const srcBeltInPortPos = inPortIdx !== undefined ? transformedPosByIdx[inPortIdx]! : null;
+          if (
+            addonPassesBeltPose(
+              tPos,
+              tYaw,
+              tKind,
+              item.pos,
+              srcBeltOutPos,
+              undefined,
+              srcBeltInPortPos,
+            )
+          ) {
             continue;
           }
         }
@@ -3599,14 +3732,7 @@ export function diagnoseMerge(
           tKind === KIND_CODE.Sorter && tgtIncludes !== undefined
             ? buildBuildingObbsForSlot(tgtStore, tSlot, tgtIncludes)
             : targetBvh.getObbs(tId, tSlot);
-        let hit = false;
-        for (let oi = 0; oi < tObbs.length; oi += 1) {
-          if (sphereIntersectsObb(sx, sy, sz, r, tObbs[oi]!)) {
-            hit = true;
-            break;
-          }
-        }
-        if (hit) {
+        if (beltColliderIntersectsObbs(BELT_SHAPE_SCRATCH, tObbs)) {
           const key = i * tgtStore.count + tSlot;
           if (!seenCollide.has(key)) {
             seenCollide.add(key);
@@ -3664,13 +3790,35 @@ export function diagnoseMerge(
             }
           : null;
 
-        // Symmetric addon pass-through exemption (source addon placed over existing target belt)
+        // Symmetric addon pass-through exemption (source addon placed over existing target belt).
+        // Only port-fed dead-end belts (inPortBuildingSlot) supply beltInPos to match DSP AddonPass.
         if (
           item.kindCode === KIND_CODE.TrafficMonitor ||
           item.kindCode === KIND_CODE.SprayCoater ||
           isAmmoTurretKindCode(item.kindCode)
         ) {
-          if (addonPassesBeltPose(item.pos, item.yaw, item.kindCode, tBeltPos, tBeltOutPos)) {
+          const tBIdx = tgtStore.sparseIndex[tSlot] ?? -1;
+          const rawTInPort = tBIdx >= 0 ? (tgtStore.beltPool.inPortBuildingSlot[tBIdx] ?? -1) : -1;
+          const tInPortVis =
+            rawTInPort >= 0 && (tgtIncludes === undefined || tgtIncludes(rawTInPort));
+          const tBeltInPortPos: Vector3 | null = tInPortVis
+            ? {
+                x: tgtStore.posX[rawTInPort] ?? 0,
+                y: tgtStore.posY[rawTInPort] ?? 0,
+                z: tgtStore.posZ[rawTInPort] ?? 0,
+              }
+            : null;
+          if (
+            addonPassesBeltPose(
+              item.pos,
+              item.yaw,
+              item.kindCode,
+              tBeltPos,
+              tBeltOutPos,
+              undefined,
+              tBeltInPortPos,
+            )
+          ) {
             continue;
           }
         }
@@ -3717,18 +3865,7 @@ export function diagnoseMerge(
         }
 
         const bw = toWorld(tBeltPos);
-        const up = vec3Normalize(bw);
-        const sx = bw.x + up.x * BELT_COLLIDER_OFFSET_Y;
-        const sy = bw.y + up.y * BELT_COLLIDER_OFFSET_Y;
-        const sz = bw.z + up.z * BELT_COLLIDER_OFFSET_Y;
-        let hit = false;
-        for (let oi = 0; oi < item.obbs.length; oi += 1) {
-          if (sphereIntersectsObb(sx, sy, sz, BELT_COLLIDER_RADIUS, item.obbs[oi]!)) {
-            hit = true;
-            break;
-          }
-        }
-        if (hit) {
+        if (beltSlotCollidesWithObbs(tgtStore, tSlot, bw, item.obbs, tgtIncludes)) {
           const key = i * tgtStore.count + tSlot;
           if (!seenCollide.has(key)) {
             seenCollide.add(key);

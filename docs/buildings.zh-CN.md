@@ -23,15 +23,16 @@
 
 - `UprightBuilding`：单点行星网格坐标与水平 `yaw`（除双端点的 `Sorter` 外所有建筑均实现）。
 - `HasPorts`（`ports: readonly Port[]`）：固定物理传送带端口（四向分流器、分馏塔、储液罐、行星/星际物流站、大/小矿机、抽油/抽水机、能量枢纽、射线接收站等）。在 `@dspws/core` 中，所有端口（包括采集建筑端口）在物理上均为双向——既可接输入带也可接输出带；调用 `draft.buildings.reverse(belt)` 时，除非遇到汇流冲突，两端所连建筑端口会随之自动翻转方向。
-- `HasSlots`（`slots: readonly Slot[]`）：固定物理分拣器槽位（制造台、熔炉、化工厂、精炼厂、粒子对撞机、研究站、储物仓、火力/聚变/人造恒星、电磁轨道弹射器、垂直发射井、战场分析基站等）。堆叠研究站只有底层（`stackBottom === undefined`）允许挂接分拣器。
-- `CanStack`（`stackBottom`、`stackTop`）：`draft.buildings.stack(top, bottom)` 按满科技上限校验以下原版堆叠规则：
-  - 四向分流器叠四向分流器（最多 `8` 层，允许任意朝向）
+- `HasSlots`（`slots: readonly Slot[]`）：固定物理分拣器槽位（制造台、熔炉、化工厂、精炼厂、粒子对撞机、研究站、储物仓、火力/聚变/人造恒星、电磁轨道弹射器、垂直发射井、战场分析基站等）。堆叠研究站的每一层都暴露全部 12 个分拣器槽位。
+- `CanStack`（`stackBottom`、`stackTop`）：`draft.buildings.stack(top, bottom)` 按满科技上限校验以下原版堆叠规则（对齐原版蓝图粘贴，`multiLevel` 堆叠上层允许任意朝向）：
+  - 四向分流器叠四向分流器（最多 `8` 层）
   - 小储物仓叠小储物仓或四向分流器（最多 `8` 层）
-  - 大储物仓叠大储物仓或战场分析基站（最多 `8` 层；叠在战场分析基站上需保持 `±90°` 朝向差）
+  - 大储物仓叠大储物仓或战场分析基站（最多 `8` 层）
   - 储液罐叠储液罐（最多 `8` 层）
   - 研究站叠研究站（最多 `15` 层，整叠同步配方与模式）
-  - 自动集装机叠自动集装机（同朝向，仅受星球建造高度限制）
-  - 物流配送器叠顶层大小储物仓（同朝向，不计入 8 层储物仓堆叠上限）
+  - 自动集装机叠自动集装机（仅受星球建造高度限制）
+  - 喷涂机叠喷涂机（`2.666667 m` 步高，仅受星球建造高度限制）
+  - 物流配送器叠顶层大小储物仓（朝向角差 `<= 0.01°`，不计入 8 层储物仓堆叠上限）
 - `CanProduce` / `CanProduceDraft`：限定设施配方类型的 `recipeId` 与 `forceAcceleration`。
 - `CanGridStore` / `CanStationStore` / `CanPlanetaryTransport` / `CanInterstellarTransport`：储物仓/基站格位过滤与自动化输入限制、物流塔槽位与无人机/运输船参数（物流塔输出端口绑定在断带后保留，续接时自动沿用）。
 - `CanConnectPower` / `CanSupplyPower` / `CanConsumePower` / `CanCharge`：电网互联、区域供电覆盖、用电接收与充能上限。

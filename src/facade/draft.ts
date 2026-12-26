@@ -2196,6 +2196,7 @@ function createDraftWrapper(
         kind !== BuildingKind.DepotMkII &&
         kind !== BuildingKind.StorageTank &&
         kind !== BuildingKind.AutomaticPiler &&
+        kind !== BuildingKind.SprayCoater &&
         kind !== BuildingKind.LogisticsDistributor &&
         kind !== BuildingKind.BattlefieldAnalysisBase
       ) {

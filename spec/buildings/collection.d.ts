@@ -340,9 +340,11 @@ export interface BuildingDraftCollection extends BuildingCollection {
   stack(top: DepotMkII, bottom: DepotMkII | BattlefieldAnalysisBase): void;
   /** Stacks `top` fluid storage tank directly on top of another storage tank (maximum height `8` layers). */
   stack(top: StorageTank, bottom: StorageTank): void;
-  /** Stacks `top` automatic piler directly on top of another automatic piler with matching yaw. */
+  /** Stacks `top` automatic piler directly on top of another automatic piler. */
   stack(top: AutomaticPiler, bottom: AutomaticPiler): void;
-  /** Stacks `top` logistics distributor directly on top of a Mk.I or Mk.II storage depot with matching yaw. */
+  /** Stacks `top` spray coater directly on top of another spray coater (`2.666667 m` step, uncapped except by planetary build height). */
+  stack(top: SprayCoater, bottom: SprayCoater): void;
+  /** Stacks `top` logistics distributor directly on top of a Mk.I or Mk.II storage depot (matching yaw within `0.01°`). */
   stack(top: LogisticsDistributor, bottom: DepotMkI | DepotMkII): void;
 
   /**

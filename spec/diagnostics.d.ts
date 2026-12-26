@@ -4,19 +4,19 @@ import type { FactoryMergeOptions, FactoryView } from "./factory.js";
 export declare const DiagnosticCode: {
   /** Building build volume overlaps another building under native DSP blueprint-paste collision rules. */
   readonly COLLIDE: "COLLIDE";
-  /** Same-tier conveyor belt nodes fall into the same native blueprint deduplication bucket. */
+  /** Same-tier conveyor belt nodes fall into the same native DSP `hash_one` / `hash_two` (`0.2 m`) deduplication bucket with representative centroids `< 0.5 m` apart. */
   readonly BELT_OVERLAP: "BELT_OVERLAP";
   /** Same-tier sorters fall into the same native blueprint deduplication bucket and would be merged on paste. */
   readonly SORTER_OVERLAP: "SORTER_OVERLAP";
   /** Both endpoints of a tilted sorter push its top normal below the planetary surface (`MayBeBuried`). */
   readonly SORTER_BURIED: "SORTER_BURIED";
-  /** Elevated building lacks valid ground or stacked support beneath it. */
+  /** Elevated or underground building lacks valid ground (`±0.5 m` / `±0.375` layers) or stacked support beneath it. */
   readonly NEED_GROUND: "NEED_GROUND";
   /** Logistics distributor lacks a valid top-layer storage depot (`DepotMkI` or `DepotMkII`) directly beneath it with matching yaw. */
   readonly NEED_DEPOT: "NEED_DEPOT";
-  /** Vertical stack exceeds the maximum supported stack height for this building family. */
+  /** Vertical stack or altitude index exceeds the maximum supported stack height for this building family. */
   readonly STACK_LIMIT: "STACK_LIMIT";
-  /** Building elevation lies outside the supported planetary build height range (`-0.1` to `≈ 48.225` layers / `64.3 m`). */
+  /** Building elevation lies outside the supported planetary build radius bounds (`1.0 m` to `264.5 m`, ≈ `48.225` layers above surface). */
   readonly OUT_OF_HEIGHT: "OUT_OF_HEIGHT";
   /** Building north-south position lies outside buildable planetary latitude rows (`[-250, +250]`). */
   readonly OUT_OF_LATITUDE_BOUNDS: "OUT_OF_LATITUDE_BOUNDS";
@@ -50,9 +50,9 @@ export declare const DiagnosticCode: {
   readonly ADVANCED_MINER_TOO_CLOSE: "ADVANCED_MINER_TOO_CLOSE";
   /** Two EM-Rail Ejectors lie closer than the minimum native spacing (`10.6 m`). */
   readonly EJECTOR_TOO_CLOSE: "EJECTOR_TOO_CLOSE";
-  /** A tall building (`top height > 4.9 m`) intrudes into an EM-Rail Ejector's muzzle clearance zone (`7.2 m + horizontal radius`, or `14.6 m` for an advanced mining machine). */
+  /** A tall existing building (`0.2 + z * LAYER_METRES + cullingHeight > 4.9 m`) intrudes into an EM-Rail Ejector's muzzle clearance zone (`7.2 m + horizontal radius`, or `14.6 m` for an advanced mining machine). Emitted only by {@link diagnoseMerge} against existing buildings, matching DSP blueprint paste. */
   readonly EJECTOR_BLOCKED: "EJECTOR_BLOCKED";
-  /** Two non-accumulator power nodes lie closer than the minimum native spacing (`3.5 m`). */
+  /** Two power nodes (including against accumulators, excluding accumulator–accumulator pairs) lie closer than the minimum native spacing (`3.5 m`). */
   readonly POWER_TOO_CLOSE: "POWER_TOO_CLOSE";
   /** Two wind turbines lie closer than the minimum native spacing (`10.5 m`). */
   readonly WIND_TOO_CLOSE: "WIND_TOO_CLOSE";

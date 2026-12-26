@@ -16,7 +16,7 @@ export interface AutomaticPilerInitOptions extends UprightBuildingInitOptions {
 }
 
 /**
- * Read-only automatic piler (2 belt ports, vertically stackable with matching yaw, consumes power).
+ * Read-only automatic piler (2 belt ports, vertically stackable with arbitrary yaw, consumes power).
  *
  * Port `0` lies on the front (prefab local `+Z`, facing `+Y` North at `yaw = 0°`) end and port `1`
  * on the rear (prefab local `-Z`, facing `-Y` South at `yaw = 0°`) end. Cargo flowing forward

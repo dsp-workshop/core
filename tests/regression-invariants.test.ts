@@ -551,7 +551,7 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
     if (rtBelt.kind !== BuildingKind.ConveyorBelt) throw new Error("Expected belt");
     expect(rtBelt.signal?.number).toBe(-5);
 
-    // Vertical belt at large wrapped longitude & high latitude preserves micro-slope taper
+    // Vertical belt at large wrapped longitude & high latitude preserves raw DSP micro-slope taper
     const farVert = createFactory();
     editFactory(farVert, (d) => {
       const b0 = d.buildings.add({
@@ -573,9 +573,10 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
       (b): b is Extract<typeof b, { kind: typeof BuildingKind.ConveyorBelt }> =>
         b.kind === BuildingKind.ConveyorBelt,
     );
-    expect(farBelts[0]!.position.y).toBe(farBelts[1]!.position.y);
+    expect(farBelts[0]!.position.y).not.toBe(farBelts[1]!.position.y);
+    expect(Math.abs(farBelts[0]!.position.y - farBelts[1]!.position.y)).toBeLessThan(0.003);
 
-    // Reversing vertical chain (up 1 layer, then down 10 layers) normalizes all nodes to crisp anchor
+    // Reversing vertical chain (up 1 layer, then down 10 layers) preserves raw taper without double-tapering
     const revVert = createFactory();
     editFactory(revVert, (d) => {
       const zs = [9, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
@@ -586,17 +587,26 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
         d.buildings.connect(bs[i]!, bs[i + 1]!);
       }
     });
-    const revRt = blueprintToFactory(factoryToBlueprint(revVert));
-    const revBelts = [...revRt.buildings].filter(
-      (b): b is Extract<typeof b, { kind: typeof BuildingKind.ConveyorBelt }> =>
-        b.kind === BuildingKind.ConveyorBelt,
-    );
-    for (const b of revBelts) {
-      expect(b.position.x).toBe(revBelts[0]!.position.x);
-      expect(b.position.y).toBe(revBelts[0]!.position.y);
+    const revBp1 = factoryToBlueprint(revVert);
+    const revRt = blueprintToFactory(revBp1);
+    const revBp2 = factoryToBlueprint(revRt);
+    // Relative vertical micro-slope offsets remain within 1e-4 (no double-tapering).
+    const revLast1 = revBp1.buildings[revBp1.buildings.length - 1]!;
+    const revLast2 = revBp2.buildings[revBp2.buildings.length - 1]!;
+    for (let i = 0; i < revBp1.buildings.length; i += 1) {
+      const a = revBp1.buildings[i]!;
+      const b = revBp2.buildings[i]!;
+      expect(b.localOffsetX - revLast2.localOffsetX).toBeCloseTo(
+        a.localOffsetX - revLast1.localOffsetX,
+        5,
+      );
+      expect(b.localOffsetY - revLast2.localOffsetY).toBeCloseTo(
+        a.localOffsetY - revLast1.localOffsetY,
+        5,
+      );
     }
 
-    // Pure vertical cycle (z: 0 -> 1 -> 0.5 -> 0) normalizes all nodes to crisp anchor
+    // Pure vertical cycle (z: 0 -> 1 -> 0.5 -> 0) preserves DSP horizontal micro-offsets verbatim
     const cycVert = createFactory();
     editFactory(cycVert, (d) => {
       const b0 = d.buildings.add({
@@ -624,8 +634,8 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
         b.kind === BuildingKind.ConveyorBelt,
     );
     for (const b of cycBelts) {
-      expect(b.position.x).toBe(cycBelts[0]!.position.x);
-      expect(b.position.y).toBe(cycBelts[0]!.position.y);
+      expect(b.position.x).toBeCloseTo(cycBelts[0]!.position.x, 2);
+      expect(b.position.y).toBeCloseTo(cycBelts[0]!.position.y, 2);
     }
 
     // Splitter import must not leak unconnected preset filter (params[5]) onto an unfiltered connected priority output
@@ -734,16 +744,11 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
         },
       ],
     });
-    expectFactoryError(
-      () => blueprintToFactory(makeBabBp(new Int32Array(11))),
-      FactoryErrorCode.INVALID_BLUEPRINT,
-    );
-    const badModeParams = new Int32Array(110);
-    badModeParams[1] = 5;
-    expectFactoryError(
-      () => blueprintToFactory(makeBabBp(badModeParams)),
-      FactoryErrorCode.INVALID_BLUEPRINT,
-    );
+    // Short BattleBase parameters keep defaults instead of throwing
+    expect(blueprintToFactory(makeBabBp(new Int32Array(11))).buildings.size).toBe(1);
+    const nonZeroModeParams = new Int32Array(110);
+    nonZeroModeParams[1] = 5;
+    expect(blueprintToFactory(makeBabBp(nonZeroModeParams)).buildings.size).toBe(1);
   });
 
   it("maintains diagnostic parity for Narrowest rotation, eccentric BVH expansion, Dynamic spacing order, stack support, T-junction overlap, filtered views, and AdvancedMiningMachine ejector blocking", () => {
@@ -806,7 +811,7 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
       true,
     );
 
-    // 4. findMergeStackSupport enforces yaw match and grounded base; no duplicate STACK_LIMIT
+    // 4. Multi-level upper stacks allow arbitrary yaw in DSP blueprint paste; floating base propagates NEED_GROUND
     const labTarget = createFactory();
     const labJointY = BUILDING_SPECS[ItemId.MatrixLab].lapJoint.y;
     const labLayerZ = labJointY / (4 / 3);
@@ -822,7 +827,7 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
       });
     });
     const rotLabMerge = diagnoseMerge(labTarget, rotatedLabSrc);
-    expect(rotLabMerge.some((d) => d.code === DiagnosticCode.NEED_GROUND)).toBe(true);
+    expect(rotLabMerge.some((d) => d.code === DiagnosticCode.NEED_GROUND)).toBe(false);
 
     // Floating target base propagates NEED_GROUND to stacked source
     const floatingLabTarget = createFactory();
@@ -912,9 +917,10 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
     const sortersOnly = filterFactory(viewFac, [s1Id, s2Id]);
     expect(diagnoseFactory(sortersOnly).some((d) => d.code === DiagnosticCode.COLLIDE)).toBe(true);
 
-    // 6. AdvancedMiningMachine EJECTOR_BLOCKED keeps rigid -10m local offset on the sphere
-    const ejBlocked = createFactory();
-    editFactory(ejBlocked, (d) => {
+    // 6. AdvancedMiningMachine EJECTOR_BLOCKED keeps rigid -10m local offset on the sphere in diagnoseMerge
+    const ejTarget = createFactory();
+    const ejSource = createFactory();
+    editFactory(ejTarget, (d) => {
       // Miner at (0, 230, 0), yaw=90 -> local (0,0,-10) rotates to (-10m, 0, 0) east-west offset.
       // At y = 230 (stepX = 6.25, ~0.9854 m per local cell), e.x = -150 (-24 local cells) sits
       // ~13.6 m from the miner center (< 14.6 m -> blocked).
@@ -923,13 +929,15 @@ describe("core engine, buildings, projection, and diagnostics invariants", () =>
         position: { x: 0, y: 230, z: 0 },
         yaw: 90,
       });
+    });
+    editFactory(ejSource, (d) => {
       d.buildings.add({
         itemId: ItemId.EMRailEjector,
         position: { x: -150, y: 230, z: 0 },
       });
     });
-    expect(diagnoseFactory(ejBlocked).some((d) => d.code === DiagnosticCode.EJECTOR_BLOCKED)).toBe(
-      true,
-    );
+    expect(
+      diagnoseMerge(ejTarget, ejSource).some((d) => d.code === DiagnosticCode.EJECTOR_BLOCKED),
+    ).toBe(true);
   });
 });

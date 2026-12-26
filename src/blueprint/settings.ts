@@ -12,8 +12,10 @@
  *   Station output-port storage bindings depend on finalized belt-port edge directions, so they
  *   are deferred to `restoreSplitterSettingsFromRecords` and `restoreStationSettingsFromRecords`
  *   after `importConnectionsAndStacks` runs.
- * - Strict validation: rejects unsupported items, out-of-range parameters, invalid recipes for
- *   a facility kind, or non-standard legacy poses (`needsLegacyPose`) with `INVALID_BLUEPRINT`.
+ * - Blueprint-paste parity: mirrors DSP's `BuildingParameters.ApplyPrebuildParametersToEntity`
+ *   by clamping or ignoring out-of-range vanilla-like parameters, stale recipes, and inert port
+ *   bindings, while still rejecting unsupported items/models, non-finite coordinates, duplicate
+ *   station storage items, invalid AdvancedMiningMachine speeds, and invalid legacy poses.
  */
 import type { BlueprintBuilding } from "@dspws/blueprint";
 import { computeSorterReach } from "../analysis/sorter.js";
@@ -132,7 +134,8 @@ function needsLegacyPose(record: BlueprintBuilding): boolean {
     differs(record.localOffsetY2, record.localOffsetY) ||
     differs(record.localOffsetZ2, record.localOffsetZ) ||
     differs(record.yaw2, record.yaw) ||
-    differs(record.tilt2, record.tilt ?? 0) ||
+    // Legacy DSP (-100) belt records decode tilt2 = 0 even when tilt != 0.
+    (!isBeltItemId(record.itemId) && differs(record.tilt2, record.tilt ?? 0)) ||
     (!isBeltItemId(record.itemId) && (record.tilt ?? 0) !== 0)
   );
 }
@@ -196,17 +199,6 @@ function importBeltRecord(
   const iconId = params.length > 0 ? (params[0] ?? 0) : 0;
   const rawNum = params.length > 1 ? (params[1] ?? 0) : 0;
   const signalNumber = Math.fround(rawNum);
-  if (iconId === 0) {
-    if (rawNum !== 0) {
-      throw invalidBlueprint(
-        `Native building ${record.index}: cannot represent belt signal 0 with number ${rawNum}.`,
-      );
-    }
-  } else if (!Number.isInteger(iconId) || !isValidSignalIconId(iconId) || signalNumber !== rawNum) {
-    throw invalidBlueprint(
-      `Native building ${record.index}: cannot represent belt signal ${iconId} with number ${rawNum}.`,
-    );
-  }
 
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const tilt = checkFiniteF32(record.tilt ?? 0, record.index, "tilt");
@@ -217,7 +209,9 @@ function importBeltRecord(
     tilt,
   });
 
-  if (iconId !== 0) {
+  // DSP's CargoTraffic.SetBeltSignalNumber silently ignores numbers when iconId is 0 or
+  // unrenderable; only valid SignalIconId entries are persisted in FactoryStore.
+  if (Number.isInteger(iconId) && iconId > 0 && isValidSignalIconId(iconId)) {
     const bIdx = ensureBeltPoolEntry(store, slot);
     store.beltPool.signalIconId[bIdx] = iconId;
     store.beltPool.signalNumber[bIdx] = signalNumber;
@@ -300,31 +294,16 @@ function importLabRecord(
     yaw,
   });
 
-  const mode = params.length > 0 ? (params[0] ?? 0) : 0;
-  const p1 = params.length > 1 ? (params[1] ?? 0) : 0;
+  // Match DSP BuildingParameters.ApplyPrebuildParametersToEntity: params.length < 2 infers mode from recipeId > 0.
+  const mode = params.length >= 2 ? (params[0] ?? 0) : record.recipeId > 0 ? 1 : 0;
+  const p1 = params.length >= 2 ? (params[1] ?? 0) : 0;
   if (mode === 2) {
-    if (record.recipeId !== 0) {
-      throw invalidBlueprint(
-        `Native building ${record.index}: research-mode Lab cannot specify recipeId ${record.recipeId}.`,
-      );
-    }
     store.flags[slot] = (store.flags[slot] ?? 0) | BUILDING_FLAGS.RESEARCH_MODE;
     store.recipeId[slot] = 0;
     return slot;
   }
-  if (mode !== 0 && mode !== 1) {
-    throw invalidBlueprint(`Native building ${record.index}: invalid lab mode ${mode}.`);
-  }
-  if (record.recipeId !== 0) {
-    if (
-      !Number.isInteger(record.recipeId) ||
-      !isValidRecipeForKind(KIND_CODE.Lab, record.recipeId)
-    ) {
-      throw invalidBlueprint(
-        `Native building ${record.index}: recipe ${record.recipeId} is invalid for Lab.`,
-      );
-    }
-    if (mode === 1) {
+  if (mode === 1 && Number.isInteger(record.recipeId) && record.recipeId > 0) {
+    if (isValidRecipeForKind(KIND_CODE.Lab, record.recipeId)) {
       store.recipeId[slot] = record.recipeId;
       if (p1 === 1 && checkRecipeExtraProducts(record.recipeId)) {
         store.flags[slot] = (store.flags[slot] ?? 0) | BUILDING_FLAGS.FORCE_ACCELERATION;
@@ -340,18 +319,13 @@ function importMonitorRecord(
   position: Vector3,
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
-  if (params.length > 0 && params.length < MONITOR_PARAMETER_COUNT) {
-    throw invalidBlueprint(
-      `Native monitor ${record.index}: expected 0 or >= ${MONITOR_PARAMETER_COUNT} parameters, got ${params.length}.`,
-    );
-  }
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const { slot } = addBuildingDirect(store, {
     itemId: record.itemId,
     position,
     yaw,
   });
-  if (params.length === 0) {
+  if (params.length < MONITOR_PARAMETER_COUNT) {
     return slot;
   }
 
@@ -359,62 +333,52 @@ function importMonitorRecord(
   const mp = store.monitorPool;
 
   const rawOffset = params[1] ?? 0;
-  const targetCargoBytes = params[2] ?? 0;
-  const periodTicks = params[3] ?? 0;
-  const comparison = params[4] ?? 0;
-  const passColor = params[5] ?? 0;
-  const failColor = params[6] ?? 0;
+  const rawTargetCargoBytes = params[2] ?? 0;
+  const rawPeriodTicks = params[3] ?? 0;
+  const rawComparison = params[4] ?? 0;
+  const rawPassColor = params[5] ?? 0;
+  const rawFailColor = params[6] ?? 0;
   const rawTone = params[7] ?? 0;
-  const volume = params[8] ?? 0;
+  const rawVolume = params[8] ?? 0;
   const rawPitch = params[9] ?? 0;
-  const warningTrigger = params[10] ?? 0;
-  const repeatSound = params[11] ?? 0;
-  const speakerTrigger = params[12] ?? 0;
-  const soundLength = params[13] ?? 0;
+  const rawWarningTrigger = params[10] ?? 0;
+  const rawRepeatSound = params[11] ?? 0;
+  const rawSpeakerTrigger = params[12] ?? 0;
+  const rawSoundLength = params[13] ?? 0;
   const rawFilter = params[14] ?? 0;
-  const warningIconId = params[17] ?? 0;
-  const innerFalloff = params[18] ?? 0;
-  const outerFalloff = params[19] ?? 0;
-  const sandboxMode = params[20] ?? 0;
-  const digitalSignalChannel = params[21] ?? 0;
+  const rawWarningIconId = params[17] ?? 0;
+  const rawInnerFalloff = params[18] ?? 0;
+  const rawOuterFalloff = params[19] ?? 0;
+  const rawSandboxMode = params[20] ?? 0;
+  const rawDigitalSignalChannel = params[21] ?? 0;
 
-  const toneId = rawTone === 0 ? DEFAULT_MONITOR_TONE_ID : rawTone;
-  const soundPitch = rawTone === 0 && rawPitch === 0 ? DEFAULT_MONITOR_PITCH : rawPitch;
-
-  if (
-    targetCargoBytes < 0 ||
-    targetCargoBytes > MAX_MONITOR_CARGO_BYTES ||
-    periodTicks < MIN_MONITOR_PERIOD_TICKS ||
-    periodTicks > MAX_MONITOR_PERIOD_TICKS ||
-    comparison < 0 ||
-    comparison > 5 ||
-    passColor < 0 ||
-    passColor > 255 ||
-    failColor < 0 ||
-    failColor > 255 ||
-    !isValidToneId(toneId) ||
-    volume < 0 ||
-    volume > 100 ||
-    soundPitch < 1 ||
-    soundPitch > 109 ||
-    warningTrigger < 0 ||
-    warningTrigger > 6 ||
-    (repeatSound !== 0 && repeatSound !== 1) ||
-    speakerTrigger < 0 ||
-    speakerTrigger > 6 ||
-    soundLength < 0 ||
-    (rawFilter !== 0 && !isValidItemId(rawFilter)) ||
-    (warningIconId !== 0 && !isValidSignalIconId(warningIconId)) ||
-    innerFalloff < 0 ||
-    innerFalloff > outerFalloff ||
-    outerFalloff > MAX_MONITOR_FALLOFF_TENTHS ||
-    sandboxMode < 0 ||
-    sandboxMode > 2 ||
-    digitalSignalChannel < 0 ||
-    digitalSignalChannel > 999
-  ) {
-    throw invalidBlueprint(`Native monitor ${record.index}: invalid monitor parameters.`);
-  }
+  // Match DSP MonitorComponent / SpeakerComponent setters which clamp or ignore out-of-range ints.
+  const targetCargoBytes = Math.max(0, Math.min(MAX_MONITOR_CARGO_BYTES, rawTargetCargoBytes));
+  const periodTicks = Math.max(
+    MIN_MONITOR_PERIOD_TICKS,
+    Math.min(MAX_MONITOR_PERIOD_TICKS, rawPeriodTicks),
+  );
+  const comparison = Math.min(5, rawComparison & 0xff);
+  const passColor = rawPassColor & 0xff;
+  const failColor = rawFailColor & 0xff;
+  const toneCandidate =
+    rawTone === 0 ? DEFAULT_MONITOR_TONE_ID : Math.max(0, Math.min(255, rawTone));
+  const toneId = isValidToneId(toneCandidate) ? toneCandidate : DEFAULT_MONITOR_TONE_ID;
+  const volume = Math.max(0, Math.min(100, rawVolume));
+  const soundPitch =
+    rawTone === 0 && rawPitch === 0 ? DEFAULT_MONITOR_PITCH : Math.max(1, Math.min(109, rawPitch));
+  const warningTrigger = rawWarningTrigger >= 0 && rawWarningTrigger <= 6 ? rawWarningTrigger : 0;
+  const repeatSound = rawRepeatSound === 1 ? 1 : 0;
+  const speakerTrigger = Math.min(6, rawSpeakerTrigger & 0xff);
+  const soundLength = Math.max(0, rawSoundLength);
+  const filterId = rawFilter !== 0 && isValidItemId(rawFilter) ? rawFilter : 0;
+  const warningIconId =
+    rawWarningIconId !== 0 && isValidSignalIconId(rawWarningIconId) ? rawWarningIconId : 0;
+  const outerFalloff = Math.max(0, Math.min(MAX_MONITOR_FALLOFF_TENTHS, rawOuterFalloff));
+  const innerFalloff = Math.max(0, Math.min(outerFalloff, rawInnerFalloff));
+  const sandboxMode = rawSandboxMode >= 0 && rawSandboxMode <= 2 ? rawSandboxMode : 0;
+  const digitalSignalChannel =
+    rawDigitalSignalChannel >= 0 && rawDigitalSignalChannel <= 999 ? rawDigitalSignalChannel : 0;
 
   mp.offset[mIdx] = Math.max(-5, Math.min(5, rawOffset));
   mp.targetCargoBytes[mIdx] = targetCargoBytes;
@@ -429,7 +393,7 @@ function importMonitorRecord(
   mp.repeatSound[mIdx] = repeatSound;
   mp.speakerTrigger[mIdx] = speakerTrigger;
   mp.soundLength[mIdx] = soundLength;
-  store.filterId[slot] = rawFilter;
+  store.filterId[slot] = filterId;
   mp.warningIconId[mIdx] = warningIconId;
   mp.innerFalloff[mIdx] = innerFalloff;
   mp.outerFalloff[mIdx] = outerFalloff;
@@ -446,11 +410,6 @@ function importDepotRecord(
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
   const cellCount = kindCode === KIND_CODE.DepotMkI ? 30 : 60;
-  if (params.length > 0 && params.length < DEPOT_PARAMETER_COUNT) {
-    throw invalidBlueprint(
-      `Native storage ${record.index}: expected 0 or >= ${DEPOT_PARAMETER_COUNT} parameters, got ${params.length}.`,
-    );
-  }
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const { slot } = addBuildingDirect(store, {
     itemId: record.itemId,
@@ -461,31 +420,24 @@ function importDepotRecord(
     return slot;
   }
 
-  const bannedCount = params[0] ?? 0;
-  const mode = params[1] ?? 0;
-  if (bannedCount < 0 || bannedCount > cellCount) {
-    throw invalidBlueprint(
-      `Native storage ${record.index}: bannedCount ${bannedCount} out of range [0..${cellCount}].`,
-    );
-  }
-  if (mode !== 0 && mode !== 9) {
-    throw invalidBlueprint(`Native storage ${record.index}: invalid storage mode ${mode}.`);
-  }
-
+  // StorageComponent.SetBans clamps bans into [0, size] (handles DepotMkII -> DepotMkI downgrades).
+  const bannedCount = Math.max(0, Math.min(cellCount, params[0] ?? 0));
   const dIdx = store.sparseIndex[slot] ?? -1;
   store.depotPool.bannedCount[dIdx] = bannedCount;
   const base60 = dIdx * 60;
+  if (params.length === 1) {
+    store.depotPool.cellFilters.fill(0, base60, base60 + cellCount);
+    return slot;
+  }
+
+  const mode = params[1] ?? 0;
   if (mode === 0) {
     store.depotPool.cellFilters.fill(0, base60, base60 + cellCount);
   } else {
     for (let i = 0; i < cellCount; i += 1) {
-      const fId = params[10 + i] ?? 0;
-      if (fId !== 0 && !isValidItemId(fId)) {
-        throw invalidBlueprint(
-          `Native storage ${record.index}: unsupported cell filter item ${fId} at cell ${i}.`,
-        );
-      }
-      store.depotPool.cellFilters[base60 + i] = fId;
+      const rawFilter = 10 + i < params.length ? (params[10 + i] ?? 0) : 0;
+      store.depotPool.cellFilters[base60 + i] =
+        rawFilter !== 0 && isValidItemId(rawFilter) ? rawFilter : 0;
     }
   }
   return slot;
@@ -497,11 +449,6 @@ function importStorageTankRecord(
   position: Vector3,
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
-  if (params.length > 0 && params.length < TANK_PARAMETER_COUNT) {
-    throw invalidBlueprint(
-      `Native storage tank ${record.index}: expected 0 or >= ${TANK_PARAMETER_COUNT} parameters, got ${params.length}.`,
-    );
-  }
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const { slot } = addBuildingDirect(store, {
     itemId: record.itemId,
@@ -509,16 +456,12 @@ function importStorageTankRecord(
     yaw,
   });
   if (params.length >= TANK_PARAMETER_COUNT) {
-    const outParam = params[0] ?? 1;
-    const inParam = params[1] ?? 1;
-    if ((outParam !== 1 && outParam !== -1) || (inParam !== 1 && inParam !== -1)) {
-      throw invalidBlueprint(
-        `Native storage tank ${record.index}: invalid switch flags [${outParam}, ${inParam}].`,
-      );
-    }
-    let nextFlags = 0;
-    if (outParam === 1) nextFlags |= BUILDING_FLAGS.TANK_OUTPUT_ENABLED;
-    if (inParam === 1) nextFlags |= BUILDING_FLAGS.TANK_INPUT_ENABLED;
+    // Match DSP BuildingParameters.ApplyPrebuildParametersToEntity: default open, close only on -1, open on +1.
+    const outParam = params[0] ?? 0;
+    const inParam = params[1] ?? 0;
+    let nextFlags = BUILDING_FLAGS.TANK_OUTPUT_ENABLED | BUILDING_FLAGS.TANK_INPUT_ENABLED;
+    if (outParam === -1) nextFlags &= ~BUILDING_FLAGS.TANK_OUTPUT_ENABLED;
+    if (inParam === -1) nextFlags &= ~BUILDING_FLAGS.TANK_INPUT_ENABLED;
     store.flags[slot] = nextFlags;
   }
   return slot;
@@ -536,18 +479,13 @@ function importStationRecord(
   position: Vector3,
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
-  if (params.length > 0 && params.length < STATION_PARAMETER_COUNT) {
-    throw invalidBlueprint(
-      `Native station ${record.index}: expected 0 or >= ${STATION_PARAMETER_COUNT} parameters, got ${params.length}.`,
-    );
-  }
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const { slot } = addBuildingDirect(store, {
     itemId: record.itemId,
     position,
     yaw,
   });
-  if (params.length === 0) {
+  if (params.length < STATION_PARAMETER_COUNT) {
     return slot;
   }
 
@@ -563,13 +501,16 @@ function importStationRecord(
   for (let l = 0; l < storageCount; l += 1) {
     const pOff = l * 6;
     const itemId = params[pOff] ?? 0;
-    if (itemId === 0) {
+    if (itemId <= 0) {
       continue;
     }
     if (!Number.isInteger(itemId) || !isValidItemId(itemId)) {
-      throw invalidBlueprint(
-        `Native station ${record.index}: unsupported storage item ${itemId} at slot ${l}.`,
-      );
+      continue;
+    }
+    const localLogic = params[pOff + 1] ?? 0;
+    const remoteLogic = params[pOff + 2] ?? 0;
+    if (localLogic < 0 || localLogic > 2 || remoteLogic < 0 || remoteLogic > 2) {
+      continue;
     }
     if (seenItems.has(itemId)) {
       throw invalidBlueprint(
@@ -577,29 +518,10 @@ function importStationRecord(
       );
     }
     seenItems.add(itemId);
-
-    const localLogic = params[pOff + 1] ?? 0;
-    const remoteLogic = params[pOff + 2] ?? 0;
-    const maxCount = params[pOff + 3] ?? 0;
-    const keepMode = params[pOff + 4] ?? 0;
-    const rawKeepInc = params[pOff + 5] ?? 0;
-
-    if (
-      localLogic < 0 ||
-      localLogic > 2 ||
-      remoteLogic < 0 ||
-      remoteLogic > 2 ||
-      maxCount < 0 ||
-      maxCount > maxCap ||
-      keepMode < 0 ||
-      keepMode > 3 ||
-      rawKeepInc < 0 ||
-      rawKeepInc > 4 * STATION_PROLIF_PARAM_SCALE
-    ) {
-      throw invalidBlueprint(
-        `Native station ${record.index}: invalid storage configuration at slot ${l}.`,
-      );
-    }
+    const maxCount = Math.max(0, Math.min(maxCap, params[pOff + 3] ?? 0));
+    const rawKeepMode = params[pOff + 4] ?? 0;
+    const keepMode = rawKeepMode >= 0 && rawKeepMode <= 3 ? rawKeepMode : 0;
+    const rawKeepInc = Math.max(0, Math.min(4 * STATION_PROLIF_PARAM_SCALE, params[pOff + 5] ?? 0));
 
     stp.storeItemId[base5 + l] = itemId;
     stp.localModes[base5 + l] = localLogic;
@@ -617,11 +539,8 @@ function importStationRecord(
     const rawMw = workEnergyPerTick / STATION_WORK_ENERGY_SCALE;
     const minMw = isInterstellar ? 30 : 6;
     const maxMw = isInterstellar ? 300 : 60;
-    if (rawMw < minMw - 0.01 || rawMw > maxMw + 0.01) {
-      throw invalidBlueprint(
-        `Native station ${record.index}: workEnergyPerTick ${workEnergyPerTick} out of valid charging power range.`,
-      );
-    }
+    // Why: Blueprints converted from Interstellar to Planetary stations can carry 300 MW charging
+    // power; clamp back into the station's legal UI slider range on import.
     stp.maxChargePower[stIdx] = Math.fround(Math.max(minMw, Math.min(maxMw, rawMw)));
 
     const rawDroneCos = params[sOff + 1] ?? -STATION_DRONE_COS_SCALE;
@@ -631,43 +550,21 @@ function importStationRecord(
 
     const minDroneLoad = params[sOff + 6] ?? 0;
     if (minDroneLoad > 0) {
-      if (minDroneLoad > 100) {
-        throw invalidBlueprint(
-          `Native station ${record.index}: invalid minDroneLoad ${minDroneLoad}.`,
-        );
-      }
-      stp.minDroneLoad[stIdx] = minDroneLoad;
+      stp.minDroneLoad[stIdx] = Math.max(1, Math.min(100, minDroneLoad));
     }
 
     const pilerCount = params[sOff + 8] ?? 0;
-    if (pilerCount < 0 || pilerCount > 4) {
-      throw invalidBlueprint(
-        `Native station ${record.index}: invalid outputStackSize ${pilerCount}.`,
-      );
+    if (pilerCount >= 0) {
+      stp.outputStackSize[stIdx] = pilerCount > 4 ? 0 : pilerCount;
     }
-    stp.outputStackSize[stIdx] = pilerCount;
 
-    const droneAuto = params[sOff + 10] ?? 0;
-    if (droneAuto !== 0 && droneAuto !== 1) {
-      throw invalidBlueprint(
-        `Native station ${record.index}: invalid droneAutoReplenish ${droneAuto}.`,
-      );
-    }
-    stp.droneAutoReplenish[stIdx] = droneAuto;
+    stp.droneAutoReplenish[stIdx] = (params[sOff + 10] ?? 0) > 0 ? 1 : 0;
 
     if (isInterstellar) {
       const rawShipRange = params[sOff + 2] ?? 0;
       if (rawShipRange > 0) {
         const ly = rawShipRange / STATION_VESSEL_LY_PARAM_SCALE;
-        if (ly >= 9999) {
-          stp.vesselRange[stIdx] = 0;
-        } else if (ly < 1 - 1e-3 || ly > 60 + 1e-3) {
-          throw invalidBlueprint(
-            `Native station ${record.index}: invalid vesselRange parameter ${rawShipRange}.`,
-          );
-        } else {
-          stp.vesselRange[stIdx] = Math.fround(Math.max(1, Math.min(60, ly)));
-        }
+        stp.vesselRange[stIdx] = ly >= 9999 ? 0 : Math.fround(Math.max(1, Math.min(60, ly)));
       }
 
       const rawOrbital = params[sOff + 3] ?? 0;
@@ -675,20 +572,11 @@ function importStationRecord(
         stp.includeOrbitalCollector[stIdx] = 1;
       } else if (rawOrbital === -1) {
         stp.includeOrbitalCollector[stIdx] = 0;
-      } else if (rawOrbital !== 0) {
-        throw invalidBlueprint(
-          `Native station ${record.index}: invalid includeOrbitalCollector flag ${rawOrbital}.`,
-        );
       }
 
       const rawWarpDist = params[sOff + 4] ?? 0;
       if (rawWarpDist > 0) {
         const au = rawWarpDist / STATION_WARP_AU_PARAM_SCALE;
-        if (au < 0.2 - 1e-3 || au > 60 + 1e-3) {
-          throw invalidBlueprint(
-            `Native station ${record.index}: invalid warpDistance parameter ${rawWarpDist}.`,
-          );
-        }
         stp.warpDistance[stIdx] = Math.fround(Math.max(0.2, Math.min(60, au)));
       }
 
@@ -697,29 +585,14 @@ function importStationRecord(
         stp.warperRequired[stIdx] = 1;
       } else if (rawWarperReq === -1) {
         stp.warperRequired[stIdx] = 0;
-      } else if (rawWarperReq !== 0) {
-        throw invalidBlueprint(
-          `Native station ${record.index}: invalid warperRequired flag ${rawWarperReq}.`,
-        );
       }
 
       const minVesselLoad = params[sOff + 7] ?? 0;
       if (minVesselLoad > 0) {
-        if (minVesselLoad > 100) {
-          throw invalidBlueprint(
-            `Native station ${record.index}: invalid minVesselLoad ${minVesselLoad}.`,
-          );
-        }
-        stp.minVesselLoad[stIdx] = minVesselLoad;
+        stp.minVesselLoad[stIdx] = Math.max(1, Math.min(100, minVesselLoad));
       }
 
-      const shipAuto = params[sOff + 11] ?? 0;
-      if (shipAuto !== 0 && shipAuto !== 1) {
-        throw invalidBlueprint(
-          `Native station ${record.index}: invalid vesselAutoReplenish ${shipAuto}.`,
-        );
-      }
-      stp.vesselAutoReplenish[stIdx] = shipAuto;
+      stp.vesselAutoReplenish[stIdx] = (params[sOff + 11] ?? 0) > 0 ? 1 : 0;
     }
   }
 
@@ -732,18 +605,13 @@ function importAdvancedMinerRecord(
   position: Vector3,
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
-  if (params.length > 0 && params.length < STATION_PARAMETER_COUNT) {
-    throw invalidBlueprint(
-      `Native advanced mining machine ${record.index}: expected 0 or >= ${STATION_PARAMETER_COUNT} parameters, got ${params.length}.`,
-    );
-  }
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const { slot } = addBuildingDirect(store, {
     itemId: record.itemId,
     position,
     yaw,
   });
-  if (params.length === 0) {
+  if (params.length < STATION_PARAMETER_COUNT) {
     return slot;
   }
 
@@ -753,40 +621,28 @@ function importAdvancedMinerRecord(
 
   // Region 1: slot 0 storage config [0..5] (only applied when [0] > 0; native overwrites itemId from mined vein)
   if ((params[0] ?? 0) > 0) {
-    const localLogic = params[1] ?? 1;
-    const maxCount = params[3] ?? 10000;
-    const keepMode = params[4] ?? 0;
-    const rawKeepInc = params[5] ?? 0;
-    if (
-      (localLogic !== 0 && localLogic !== 1) ||
-      maxCount < 0 ||
-      maxCount > 10000 ||
-      keepMode < 0 ||
-      keepMode > 3 ||
-      rawKeepInc < 0 ||
-      rawKeepInc > 4 * STATION_PROLIF_PARAM_SCALE
-    ) {
-      throw invalidBlueprint(
-        `Native advanced mining machine ${record.index}: invalid storage configuration.`,
-      );
+    const rawLocalLogic = params[1] ?? 1;
+    if (rawLocalLogic >= 0 && rawLocalLogic <= 2) {
+      const localLogic = rawLocalLogic === 2 ? 1 : rawLocalLogic;
+      const maxCount = Math.max(0, Math.min(10000, params[3] ?? 10000));
+      const rawKeepMode = params[4] ?? 0;
+      const keepMode = rawKeepMode >= 0 && rawKeepMode <= 3 ? rawKeepMode : 0;
+      const rawKeepInc = Math.max(0, Math.min(4 * STATION_PROLIF_PARAM_SCALE, params[5] ?? 0));
+      stp.localModes[base5] = localLogic;
+      stp.storeMaxCount[base5] = maxCount;
+      stp.storeSandboxMode[base5] = keepMode;
+      stp.storeSandboxProliferator[base5] =
+        keepMode === 1 || keepMode === 2 ? Math.fround(rawKeepInc / STATION_PROLIF_PARAM_SCALE) : 0;
     }
-    stp.localModes[base5] = localLogic;
-    stp.storeMaxCount[base5] = maxCount;
-    stp.storeSandboxMode[base5] = keepMode;
-    stp.storeSandboxProliferator[base5] =
-      keepMode === 1 || keepMode === 2 ? Math.fround(rawKeepInc / STATION_PROLIF_PARAM_SCALE) : 0;
   }
 
   // Region 3: runtime miner settings [320, 328, 329] (applied when [320] > 0)
   const sOff = STATION_SETTINGS_PARAM_OFFSET;
   if ((params[sOff] ?? 0) > 0) {
     const pilerCount = params[sOff + 8] ?? 0;
-    if (pilerCount < 0 || pilerCount > 4) {
-      throw invalidBlueprint(
-        `Native advanced mining machine ${record.index}: invalid outputStackSize ${pilerCount}.`,
-      );
+    if (pilerCount >= 0) {
+      stp.outputStackSize[stIdx] = pilerCount > 4 ? 0 : pilerCount;
     }
-    stp.outputStackSize[stIdx] = pilerCount;
 
     const rawSpeed = params[sOff + 9] ?? 0;
     if (rawSpeed > 0) {
@@ -808,32 +664,20 @@ function importDistributorRecord(
   position: Vector3,
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
-  if (params.length > 0 && params.length < DISTRIBUTOR_PARAMETER_COUNT) {
-    throw invalidBlueprint(
-      `Native logistics distributor ${record.index}: expected 0 or >= ${DISTRIBUTOR_PARAMETER_COUNT} parameters, got ${params.length}.`,
-    );
-  }
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
 
   let filterId = 0;
   let recycleAll = false;
-  if (record.filterId > 0) {
-    if (!Number.isInteger(record.filterId) || !isValidItemId(record.filterId)) {
-      throw invalidBlueprint(
-        `Native logistics distributor ${record.index}: unsupported filterId ${record.filterId}.`,
-      );
-    }
-    filterId = record.filterId;
-  } else if (record.filterId < 0) {
-    recycleAll = true;
-    if (record.filterId !== -1) {
-      const candidate = -record.filterId;
-      if (!Number.isInteger(candidate) || !isValidItemId(candidate)) {
-        throw invalidBlueprint(
-          `Native logistics distributor ${record.index}: unsupported negative filterId ${record.filterId}.`,
-        );
+  if (params.length >= DISTRIBUTOR_PARAMETER_COUNT) {
+    if (record.filterId > 0) {
+      filterId =
+        Number.isInteger(record.filterId) && isValidItemId(record.filterId) ? record.filterId : 0;
+    } else if (record.filterId < 0) {
+      recycleAll = true;
+      if (record.filterId !== -1) {
+        const candidate = -record.filterId;
+        filterId = Number.isInteger(candidate) && isValidItemId(candidate) ? candidate : 0;
       }
-      filterId = candidate;
     }
   }
 
@@ -847,30 +691,12 @@ function importDistributorRecord(
     const rawDist = params[1] ?? 0;
     const rawWorkEnergy = params[2] ?? 0;
     const rawAuto = params[3] ?? 0;
-    if (
-      !Number.isInteger(rawPlayer) ||
-      rawPlayer < 0 ||
-      rawPlayer > 3 ||
-      !Number.isInteger(rawDist) ||
-      rawDist < 0 ||
-      rawDist > 2 ||
-      (rawAuto !== 0 && rawAuto !== 1)
-    ) {
-      throw invalidBlueprint(
-        `Native logistics distributor ${record.index}: invalid parameters [${rawPlayer}, ${rawDist}, ${rawWorkEnergy}, ${rawAuto}].`,
-      );
-    }
-    playerMode = rawPlayer;
-    distributorMode = rawDist;
-    botAutoReplenish = rawAuto === 1;
+    playerMode = rawPlayer >= 0 && rawPlayer <= 3 ? rawPlayer : 2;
+    distributorMode = rawDist >= 0 && rawDist <= 2 ? rawDist : 0;
+    botAutoReplenish = rawAuto > 0;
 
     if (rawWorkEnergy > 0) {
       const rawMw = rawWorkEnergy / STATION_WORK_ENERGY_SCALE;
-      if (rawMw < 0.9 - 0.01 || rawMw > 9 + 0.01) {
-        throw invalidBlueprint(
-          `Native logistics distributor ${record.index}: workEnergyPerTick ${rawWorkEnergy} out of valid charging power range.`,
-        );
-      }
       const clampedMw = Math.fround(Math.max(0.9, Math.min(9, rawMw)));
       watts = Math.max(900_000, Math.min(9_000_000, Math.round(clampedMw * 1_000_000)));
     }
@@ -911,30 +737,16 @@ function importTurretRecord(
   let flags = defaultTurretFlagsForKind(kindCode);
 
   if (params.length >= TURRET_PARAMETER_COUNT) {
-    const group = params[1] ?? 0;
+    const rawGroup = params[1] ?? 0;
+    const group = rawGroup >= 0 && rawGroup <= 5 ? rawGroup : 0;
     const rawVs = params[2] ?? 0;
     const rawPhase = params[3] ?? 0;
-    if (group < 0 || group > 5) {
-      throw invalidBlueprint(`Native turret ${record.index}: group ${group} out of range [0..5].`);
-    }
     const vs = rawVs & spec.turretVSCaps;
-    let phaseTicks = 0;
-    if (kindCode === KIND_CODE.JammerTower) {
-      if (rawPhase < 0 || rawPhase > 300) {
-        throw invalidBlueprint(
-          `Native jammer tower ${record.index}: phasePos ${rawPhase} out of range [0..300].`,
-        );
-      }
-      phaseTicks = rawPhase;
-    }
+    const phaseTicks = kindCode === KIND_CODE.JammerTower ? ((rawPhase % 300) + 300) % 300 : 0;
     flags =
       vs |
       (group << BUILDING_FLAGS.TURRET_GROUP_SHIFT) |
       (phaseTicks << BUILDING_FLAGS.TURRET_PHASE_SHIFT);
-  } else if (params.length > 0) {
-    throw invalidBlueprint(
-      `Native turret ${record.index}: expected 0 or >=128 parameters, got ${params.length}.`,
-    );
   }
 
   const { slot } = addBuildingDirect(store, { itemId: record.itemId, position, yaw });
@@ -948,29 +760,14 @@ function importBattleBaseRecord(
   position: Vector3,
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
-  if (params.length > 0 && params.length < BATTLE_BASE_PARAMETER_COUNT) {
-    throw invalidBlueprint(
-      `Native battlefield analysis base ${record.index}: expected 0 or >= ${BATTLE_BASE_PARAMETER_COUNT} parameters, got ${params.length}.`,
-    );
-  }
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const { slot } = addBuildingDirect(store, { itemId: record.itemId, position, yaw });
-  if (params.length === 0) {
+  if (params.length < BATTLE_BASE_PARAMETER_COUNT) {
     return slot;
   }
 
-  const bannedCount = params[0] ?? 10;
-  if (bannedCount < 0 || bannedCount > 60) {
-    throw invalidBlueprint(
-      `Native battlefield analysis base ${record.index}: bannedCount ${bannedCount} out of range [0..60].`,
-    );
-  }
+  const bannedCount = Math.max(0, Math.min(60, params[0] ?? 10));
   const filterMode = params[1] ?? 0;
-  if (filterMode !== 0 && filterMode !== 9) {
-    throw invalidBlueprint(
-      `Native battlefield analysis base ${record.index}: invalid storage mode ${filterMode}.`,
-    );
-  }
   const dIdx = store.sparseIndex[slot] ?? -1;
   store.depotPool.bannedCount[dIdx] = bannedCount;
   const base60 = dIdx * 60;
@@ -981,13 +778,7 @@ function importBattleBaseRecord(
     cfgBase = 70;
     for (let i = 0; i < 60; i += 1) {
       const fId = params[10 + i] ?? 0;
-      if (fId === 0) continue;
-      if (!isValidItemId(fId)) {
-        throw invalidBlueprint(
-          `Native battlefield analysis base ${record.index}: unknown cell filter itemId ${fId}.`,
-        );
-      }
-      store.depotPool.cellFilters[base60 + i] = fId;
+      store.depotPool.cellFilters[base60 + i] = fId !== 0 && isValidItemId(fId) ? fId : 0;
     }
   }
 
@@ -999,12 +790,8 @@ function importBattleBaseRecord(
     const combatEnabled = (params[cfgBase + 3] ?? 0) === 1;
     const autoReconstruct = (params[cfgBase + 4] ?? 0) === 1;
     const constructEnabled = (params[cfgBase + 5] ?? 0) === 1;
-    const dronePriority = params[cfgBase + 6] ?? 0;
-    if (dronePriority < 0 || dronePriority > 2) {
-      throw invalidBlueprint(
-        `Native battlefield analysis base ${record.index}: invalid dronePriority ${dronePriority}.`,
-      );
-    }
+    const rawPriority = params[cfgBase + 6] ?? 0;
+    const dronePriority = rawPriority >= 0 && rawPriority <= 2 ? rawPriority : 1;
     let flags =
       (dronePriority << BUILDING_FLAGS.BB_DRONE_PRIORITY_SHIFT) |
       (watts << BUILDING_FLAGS.BB_POWER_WATTS_SHIFT);
@@ -1019,12 +806,7 @@ function importBattleBaseRecord(
     for (let k = 0; k < BATTLE_BASE_DRONE_SLOT_COUNT; k += 1) {
       const fId = params[cfgBase + 7 + k] ?? 0;
       const code = encodeBattleBaseDroneId(fId);
-      if (code < 0) {
-        throw invalidBlueprint(
-          `Native battlefield analysis base ${record.index}: invalid combat drone itemId ${fId}.`,
-        );
-      }
-      droneMask |= code << (k * 2);
+      droneMask |= Math.max(code, 0) << (k * 2);
     }
     store.depotPool.combatDroneMask[dIdx] = droneMask >>> 0;
   }
@@ -1101,15 +883,8 @@ function importHoloBeaconRecord(
   position: Vector3,
 ): number {
   const params = requireSafeBuildingPosAndParams(record);
-  if (
-    record.recipeId !== 0 ||
-    record.filterId !== 0 ||
-    record.inputObjIndex !== -1 ||
-    record.outputObjIndex !== -1
-  ) {
-    throw invalidBlueprint(
-      `Native holo beacon ${record.index}: cannot have recipe, filter, or explicit links.`,
-    );
+  if (record.inputObjIndex !== -1 || record.outputObjIndex !== -1) {
+    throw invalidBlueprint(`Native holo beacon ${record.index}: cannot have explicit links.`);
   }
   const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
   const { slot } = addBuildingDirect(store, { itemId: ItemId.HoloBeacon, position, yaw });
@@ -1119,40 +894,22 @@ function importHoloBeaconRecord(
   }
   const hp = store.holoBeaconPool;
 
-  if (params.length > 0 && params.length < HOLO_BEACON_PARAMETER_COUNT) {
-    throw invalidBlueprint(
-      `Native holo beacon ${record.index}: expected 0 or >=${HOLO_BEACON_PARAMETER_COUNT} parameters, got ${params.length}.`,
-    );
-  }
   if (params.length >= HOLO_BEACON_PARAMETER_COUNT) {
-    const color = params[0] ?? HOLO_BEACON_DEFAULT_COLOR;
-    if (color < 0 || color > 255) {
-      throw invalidBlueprint(`Native holo beacon ${record.index}: invalid color ${color}.`);
-    }
+    const color = (params[0] ?? HOLO_BEACON_DEFAULT_COLOR) & 0xff;
     const rawHeightCm = params[1] ?? HOLO_BEACON_DEFAULT_HEIGHT_CM;
     const rawRadiusCm = params[2] ?? HOLO_BEACON_DEFAULT_RADIUS_CM;
-    const visibility = params[3] ?? HOLO_BEACON_DEFAULT_VISIBILITY;
-    if (visibility < 0 || visibility > 4) {
-      throw invalidBlueprint(
-        `Native holo beacon ${record.index}: invalid visibility ${visibility}.`,
-      );
-    }
-    const detailLevel = params[4] ?? HOLO_BEACON_DEFAULT_DETAIL_LEVEL;
-    if (detailLevel < 0 || detailLevel > 3) {
-      throw invalidBlueprint(
-        `Native holo beacon ${record.index}: invalid detailLevel ${detailLevel}.`,
-      );
-    }
-    const iconId = params[5] ?? 0;
-    if (iconId !== 0 && !isValidSignalIconId(iconId)) {
-      throw invalidBlueprint(`Native holo beacon ${record.index}: invalid iconId ${iconId}.`);
-    }
-    const channel = params[6] ?? 0;
-    if (channel < 0 || channel > 999) {
-      throw invalidBlueprint(
-        `Native holo beacon ${record.index}: invalid digitalSignalChannel ${channel}.`,
-      );
-    }
+    const rawVisibility = params[3] ?? HOLO_BEACON_DEFAULT_VISIBILITY;
+    const visibility =
+      rawVisibility >= 0 && rawVisibility <= 4 ? rawVisibility : HOLO_BEACON_DEFAULT_VISIBILITY;
+    const rawDetailLevel = params[4] ?? HOLO_BEACON_DEFAULT_DETAIL_LEVEL;
+    const detailLevel =
+      rawDetailLevel >= 0 && rawDetailLevel <= 3
+        ? rawDetailLevel
+        : HOLO_BEACON_DEFAULT_DETAIL_LEVEL;
+    const rawIconId = params[5] ?? 0;
+    const iconId = rawIconId !== 0 && isValidSignalIconId(rawIconId) ? rawIconId : 0;
+    const rawChannel = params[6] ?? 0;
+    const channel = rawChannel >= 0 && rawChannel <= 999 ? rawChannel : 0;
     const dfFlags = params[7] ?? 0;
 
     hp.color[hIdx] = color;
@@ -1165,50 +922,42 @@ function importHoloBeaconRecord(
     hp.attractDarkFogRelay[hIdx] = (dfFlags & 1) !== 0 ? 1 : 0;
   }
 
-  const content = record.content;
-  if (content !== undefined && content.length > 0) {
-    const [word, rawTags, name, comment] = splitMarkerContent4(content);
-    if (comment.length > HOLO_BEACON_MAX_COMMENT_LENGTH) {
-      throw invalidBlueprint(
-        `Native holo beacon ${record.index}: comment length ${comment.length} exceeds ${HOLO_BEACON_MAX_COMMENT_LENGTH}.`,
-      );
-    }
-    const tags = rawTags
-      .split(/[;；]/)
-      .map((t) => t.replace(/[\r\n]/g, ""))
-      .filter((t) => t.length > 0);
-    hp.word[hIdx] = word;
-    hp.tags[hIdx] = Object.freeze(tags);
-    hp.name[hIdx] = name;
-    hp.comment[hIdx] = comment;
-
-    if (params.length >= HOLO_BEACON_PARAMETER_COUNT && comment.length > 0) {
-      const colorCount = params[HOLO_BEACON_COMMENT_COLOR_OFFSET] ?? 0;
-      if (
-        colorCount < 0 ||
-        colorCount > HOLO_BEACON_PARAMETER_COUNT - (HOLO_BEACON_COMMENT_COLOR_OFFSET + 1)
-      ) {
+  if (params.length >= HOLO_BEACON_PARAMETER_COUNT) {
+    const content = record.content;
+    if (content !== undefined && content.length > 0) {
+      const [word, rawTags, name, comment] = splitMarkerContent4(content);
+      if (comment.length > HOLO_BEACON_MAX_COMMENT_LENGTH) {
         throw invalidBlueprint(
-          `Native holo beacon ${record.index}: invalid comment color count ${colorCount}.`,
+          `Native holo beacon ${record.index}: comment length ${comment.length} exceeds ${HOLO_BEACON_MAX_COMMENT_LENGTH}.`,
         );
       }
-      if (colorCount > 0) {
-        const copyLen = Math.min(colorCount, comment.length);
-        const buf = new Int16Array(comment.length).fill(-1);
-        let hasColor = false;
-        for (let i = 0; i < copyLen; i += 1) {
-          const c = params[HOLO_BEACON_COMMENT_COLOR_OFFSET + 1 + i] ?? -1;
-          if (c < -1 || c > HOLO_BEACON_MAX_COMMENT_COLOR) {
-            throw invalidBlueprint(
-              `Native holo beacon ${record.index}: invalid comment color index ${c} at ${i}.`,
-            );
+      const tags = rawTags
+        .split(/[;；]/)
+        .map((t) => t.replace(/[\r\n]/g, ""))
+        .filter((t) => t.length > 0);
+      hp.word[hIdx] = word;
+      hp.tags[hIdx] = Object.freeze(tags);
+      hp.name[hIdx] = name;
+      hp.comment[hIdx] = comment;
+
+      if (comment.length > 0) {
+        const rawColorCount = params[HOLO_BEACON_COMMENT_COLOR_OFFSET] ?? 0;
+        if (rawColorCount > 0) {
+          const maxColors = HOLO_BEACON_PARAMETER_COUNT - (HOLO_BEACON_COMMENT_COLOR_OFFSET + 1);
+          const copyLen = Math.min(rawColorCount, comment.length, maxColors);
+          const buf = new Int16Array(comment.length).fill(-1);
+          let hasColor = false;
+          for (let i = 0; i < copyLen; i += 1) {
+            const rawC = params[HOLO_BEACON_COMMENT_COLOR_OFFSET + 1 + i] ?? -1;
+            // Why: DSP's TodoModule treats any negative color index as uncolored (`Color.clear`).
+            const c = rawC < 0 || rawC > HOLO_BEACON_MAX_COMMENT_COLOR ? -1 : rawC;
+            buf[i] = c;
+            if (c >= 0) {
+              hasColor = true;
+            }
           }
-          buf[i] = c;
-          if (c >= 0) {
-            hasColor = true;
-          }
+          hp.commentColors[hIdx] = hasColor ? buf : undefined;
         }
-        hp.commentColors[hIdx] = hasColor ? buf : undefined;
       }
     }
   }
@@ -1231,11 +980,8 @@ export function importBuildingFromRecord(
         `Native building ${record.index}: unsupported splitter model ${rawModelIndex}.`,
       );
     }
-    if (record.content !== undefined && record.content !== "") {
-      throw invalidBlueprint(
-        `Native building ${record.index}: unsupported non-empty content field on splitter.`,
-      );
-    }
+    // Why: DSP's `BuildingParameters.SetEmpty()` omits `content = null`, so copying a HoloBeacon
+    // and then another building leaks `content` onto non-marker records; DSP ignores it on paste.
     if (needsLegacyPose(record)) {
       throw invalidBlueprint(
         `Native building ${record.index}: item ${rawItemId} has a pose that Factory cannot represent.`,
@@ -1262,11 +1008,8 @@ export function importBuildingFromRecord(
       `Native building ${record.index}: unsupported item ${rawItemId} or model ${rawModelIndex}.`,
     );
   }
-  if (rawItemId !== ItemId.HoloBeacon && record.content !== undefined && record.content !== "") {
-    throw invalidBlueprint(
-      `Native building ${record.index}: unsupported non-empty content field on item ${rawItemId}.`,
-    );
-  }
+  // Why: Non-HoloBeacon records may carry leaked `content` from DSP's `BuildingParameters.SetEmpty()`
+  // omission and are ignored silently on paste in native DSP.
   if (needsLegacyPose(record)) {
     throw invalidBlueprint(
       `Native building ${record.index}: item ${rawItemId} has a pose that Factory cannot represent.`,
@@ -1315,18 +1058,7 @@ export function importBuildingFromRecord(
       return importMonitorRecord(store, record, position);
 
     case ItemId.Fractionator: {
-      const params = requireSafeBuildingPosAndParams(record);
-      if (
-        record.recipeId !== 0 ||
-        record.filterId !== 0 ||
-        params.length > 0 ||
-        record.inputObjIndex !== -1 ||
-        record.outputObjIndex !== -1
-      ) {
-        throw invalidBlueprint(
-          `Native fractionator ${record.index}: settings and belt references must be empty; links belong to belt records.`,
-        );
-      }
+      requireSafeBuildingPosAndParams(record);
       const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
       return addBuildingDirect(store, { itemId: rawItemId, position, yaw }).slot;
     }
@@ -1410,11 +1142,6 @@ export function importBuildingFromRecord(
     case ItemId.RayReceiver: {
       const params = requireSafeBuildingPosAndParams(record);
       const p0 = params.length > 0 ? (params[0] ?? 0) : 0;
-      if (p0 !== 0 && p0 !== ItemId.CriticalPhoton) {
-        throw invalidBlueprint(
-          `Native ray receiver ${record.index}: invalid product mode parameter ${p0}.`,
-        );
-      }
       const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
       const { slot } = addBuildingDirect(store, { itemId: rawItemId, position, yaw });
       if (p0 === ItemId.CriticalPhoton) {
@@ -1425,12 +1152,7 @@ export function importBuildingFromRecord(
 
     case ItemId.EnergyExchanger: {
       const params = requireSafeBuildingPosAndParams(record);
-      const p0 = params.length > 0 ? (params[0] ?? 0) : 0;
-      if (!Number.isInteger(p0) || p0 < -1 || p0 > 1) {
-        throw invalidBlueprint(
-          `Native energy exchanger ${record.index}: invalid mode parameter ${p0}.`,
-        );
-      }
+      const p0 = Math.max(-1, Math.min(1, params.length > 0 ? (params[0] ?? 0) : 0));
       const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
       const { slot } = addBuildingDirect(store, { itemId: rawItemId, position, yaw });
       if (p0 === 1) {
@@ -1444,17 +1166,7 @@ export function importBuildingFromRecord(
     case ItemId.ArtificialStar:
     case ItemId.VerticalLaunchingSilo: {
       const params = requireSafeBuildingPosAndParams(record);
-      if (params.length > 1) {
-        throw invalidBlueprint(
-          `Native building ${record.index}: expected at most 1 parameter, got ${params.length}.`,
-        );
-      }
       const p0 = params.length > 0 ? (params[0] ?? 0) : 0;
-      if (p0 !== 0 && p0 !== 1) {
-        throw invalidBlueprint(
-          `Native building ${record.index}: invalid sandbox boost parameter ${p0}.`,
-        );
-      }
       const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
       const { slot } = addBuildingDirect(store, { itemId: rawItemId, position, yaw });
       if (p0 === 1) {
@@ -1465,29 +1177,14 @@ export function importBuildingFromRecord(
 
     case ItemId.EMRailEjector: {
       const params = requireSafeBuildingPosAndParams(record);
-      if (params.length > 3) {
-        throw invalidBlueprint(
-          `Native EM-Rail Ejector ${record.index}: expected at most 3 parameters, got ${params.length}.`,
-        );
-      }
-      const orbitId = params.length > 0 ? (params[0] ?? 0) : 0;
+      const rawOrbitId = params.length > 0 ? (params[0] ?? 0) : 0;
+      const orbitId = rawOrbitId >= 0 && rawOrbitId <= 20 ? rawOrbitId : 0;
       const boost = params.length > 1 ? (params[1] ?? 0) : 0;
       const autoOrbit = params.length > 2 ? (params[2] ?? 0) : 0;
-      if (
-        !Number.isInteger(orbitId) ||
-        orbitId < 0 ||
-        orbitId > 20 ||
-        (boost !== 0 && boost !== 1) ||
-        (autoOrbit !== 0 && autoOrbit !== 1)
-      ) {
-        throw invalidBlueprint(
-          `Native EM-Rail Ejector ${record.index}: invalid parameters [${orbitId}, ${boost}, ${autoOrbit}].`,
-        );
-      }
       const yaw = checkFiniteF32(record.yaw, record.index, "yaw");
       const { slot } = addBuildingDirect(store, { itemId: rawItemId, position, yaw });
       let flags = orbitId << BUILDING_FLAGS.EJECTOR_ORBIT_SHIFT;
-      if (boost === 1) flags |= BUILDING_FLAGS.SANDBOX_BOOST;
+      if (boost > 0) flags |= BUILDING_FLAGS.SANDBOX_BOOST;
       if (autoOrbit === 1) flags |= BUILDING_FLAGS.AUTO_ORBIT;
       store.flags[slot] = flags;
       return slot;
@@ -1500,7 +1197,6 @@ export function importBuildingFromRecord(
 
 function applyNativePriorityPort(
   store: FactoryStore,
-  recordIndex: number,
   splitterSlot: number,
   sIdx: number,
   portIndex: number,
@@ -1519,21 +1215,10 @@ function applyNativePriorityPort(
   }
 
   if (dir === PORT_DIR.Output) {
-    const existingOut = sp.priorityOutputPort[sIdx] ?? -1;
-    if (existingOut >= 0 && existingOut !== portIndex) {
-      throw invalidBlueprint(
-        `Native splitter ${recordIndex}: multiple connected output ports marked as priority.`,
-      );
-    }
+    // Match DSP SplitterComponent.SetPriority: later priority ports overwrite earlier ones.
     sp.priorityOutputPort[sIdx] = portIndex;
     store.filterId[splitterSlot] = filterId;
   } else {
-    const existingIn = sp.priorityInputPort[sIdx] ?? -1;
-    if (existingIn >= 0 && existingIn !== portIndex) {
-      throw invalidBlueprint(
-        `Native splitter ${recordIndex}: multiple connected input ports marked as priority.`,
-      );
-    }
     sp.priorityInputPort[sIdx] = portIndex;
   }
 
@@ -1566,41 +1251,22 @@ export function restoreSplitterSettingsFromRecords(
     const sp = store.splitterPool;
 
     const params = record.parameters;
-    if (params.length > 0 && params.length < 4) {
-      throw invalidBlueprint(
-        `Native splitter ${record.index}: expected 0 or >= 4 parameters, got ${params.length}.`,
-      );
-    }
     if (params.length < 4) {
-      if (record.filterId !== 0) {
-        readValidItemFilter(record.index, record.filterId);
-      }
       continue;
     }
 
-    if (params.length >= 5) {
-      const rawPresets = params[4] ?? 0;
-      if (!Number.isInteger(rawPresets) || rawPresets < 0 || rawPresets > 0b1111) {
-        throw invalidBlueprint(
-          `Native splitter ${record.index}: invalid priority preset mask ${rawPresets}.`,
-        );
-      }
-      sp.priorityPresets[sIdx] = rawPresets;
-      if (params.length >= SPLITTER_PARAMETER_COUNT) {
-        sp.priorityFilterPresetId[sIdx] = readValidItemFilter(record.index, params[5] ?? 0);
-      }
+    if (params.length >= SPLITTER_PARAMETER_COUNT) {
+      sp.priorityPresets[sIdx] = (params[4] ?? 0) & 0b1111;
+      const rawPresetFilter = params[5] ?? 0;
+      sp.priorityFilterPresetId[sIdx] =
+        rawPresetFilter !== 0 && isValidItemId(rawPresetFilter) ? rawPresetFilter : 0;
     }
 
-    const recordFilter = readValidItemFilter(record.index, record.filterId);
+    const recordFilter =
+      record.filterId !== 0 && isValidItemId(record.filterId) ? record.filterId : 0;
 
     for (let p = 0; p < 4; p += 1) {
-      const flag = params[p] ?? 0;
-      if (flag !== 0 && flag !== 1) {
-        throw invalidBlueprint(
-          `Native splitter ${record.index}: invalid priority parameter ${flag} at port ${p}.`,
-        );
-      }
-      if (flag === 1) {
+      if ((params[p] ?? 0) === 1) {
         // Only inherit `priorityFilterPresetId` (`params[5]`) when this port itself is in the
         // preset mask (`params[4]`); an unrelated unconnected preset filter must never leak onto
         // an unfiltered connected priority output.
@@ -1611,7 +1277,7 @@ export function restoreSplitterSettingsFromRecords(
             : isPresetPort
               ? (sp.priorityFilterPresetId[sIdx] ?? 0)
               : 0;
-        applyNativePriorityPort(store, record.index, slot, sIdx, p, portFilter, true);
+        applyNativePriorityPort(store, slot, sIdx, p, portFilter, true);
       }
     }
 
@@ -1620,15 +1286,7 @@ export function restoreSplitterSettingsFromRecords(
     }
     for (let p = 0; p < 4; p += 1) {
       if (((sp.priorityPresets[sIdx] ?? 0) & (1 << p)) !== 0) {
-        applyNativePriorityPort(
-          store,
-          record.index,
-          slot,
-          sIdx,
-          p,
-          sp.priorityFilterPresetId[sIdx] ?? 0,
-          true,
-        );
+        applyNativePriorityPort(store, slot, sIdx, p, sp.priorityFilterPresetId[sIdx] ?? 0, true);
       }
     }
   }
@@ -1670,17 +1328,12 @@ export function restoreStationSettingsFromRecords(
       const pOff = STATION_PORT_PARAM_OFFSET + m * 4;
       const rawDir = params[pOff] ?? 0;
       const rawStorageIdx = params[pOff + 1] ?? 0;
-      if (rawDir < 0 || rawDir > 2) {
-        throw invalidBlueprint(
-          `Native station ${record.index}: invalid port direction ${rawDir} at port ${m}.`,
-        );
+      // Match DSP BuildingParameters.ApplyPrebuildParametersToEntity: out-of-range port entries (including stale
+      // storageIdx === 6 carried over from ILS -> PLS downgrade) are ignored rather than rejected.
+      if (rawDir < 0 || rawDir > 2 || rawStorageIdx <= 0 || rawStorageIdx > maxStorageIdx) {
+        continue;
       }
-      if (rawStorageIdx < 0 || rawStorageIdx > maxStorageIdx) {
-        throw invalidBlueprint(
-          `Native station ${record.index}: invalid port storageIdx ${rawStorageIdx} at port ${m}.`,
-        );
-      }
-      if (rawStorageIdx > 0 && (stp.portDirs[base12 + m] ?? PORT_DIR.None) !== PORT_DIR.Input) {
+      if ((stp.portDirs[base12 + m] ?? PORT_DIR.None) !== PORT_DIR.Input) {
         stp.portBindings[base12 + m] = rawStorageIdx - 1;
       }
     }

@@ -33,6 +33,7 @@ import {
   slotOf,
 } from "../engine/factory-store.js";
 import { getBuildingHandleBySlot, requireLiveHandleInfo } from "../facade/read.js";
+import { isPoleY } from "../math/planet.js";
 import {
   toWorld,
   transformVec3ByQuat,
@@ -78,6 +79,7 @@ export interface AddonProbe {
   readonly collisionCenter: Vector3;
   readonly axis: Vector3;
   readonly halfLength: number;
+  readonly areaSizeZ: number;
 }
 
 // Caches only raw spatial buckets keyed by geometryRevision (never resolved topology), so
@@ -154,7 +156,7 @@ export function probeAddonPose(
   const center = toWorld(pos);
   const up = vec3Normalize(center);
   const eastRaw = vec3Cross(up, UNIT_Y);
-  const east = vec3LengthSq(eastRaw) > 1e-10 ? vec3Normalize(eastRaw) : UNIT_X;
+  const east = !isPoleY(pos.y) && vec3LengthSq(eastRaw) > 1e-10 ? vec3Normalize(eastRaw) : UNIT_X;
   const north = vec3Cross(east, up);
   const yawQuat = yawQuaternion(yaw);
 
@@ -164,14 +166,19 @@ export function probeAddonPose(
   };
 
   let halfLength = DEFAULT_ADDON_HALF_LEN;
+  let areaSizeZ = Math.fround(0.7);
   if (kindCode === KIND_CODE.SprayCoater && !isAgent) {
     halfLength = SPRAY_CARGO_HALF_LEN;
+    areaSizeZ = Math.fround(2.4);
   } else if (kindCode === KIND_CODE.GaussTurret || kindCode === KIND_CODE.SRPlasmaTurret) {
     halfLength = TURRET_SMALL_HALF_LEN;
+    areaSizeZ = Math.fround(1.258);
   } else if (kindCode === KIND_CODE.ImplosionCannon || kindCode === KIND_CODE.PlasmaTurret) {
     halfLength = TURRET_MED_HALF_LEN;
+    areaSizeZ = Math.fround(2.516);
   } else if (kindCode === KIND_CODE.MissileTurret || kindCode === KIND_CODE.JammerTower) {
     halfLength = TURRET_LARGE_HALF_LEN;
+    areaSizeZ = Math.fround(2.6);
   }
 
   return {
@@ -179,6 +186,7 @@ export function probeAddonPose(
     collisionCenter: vec3Add(center, transformLocal(localCollision)),
     axis: transformLocal(localAxis),
     halfLength,
+    areaSizeZ,
   };
 }
 
@@ -235,6 +243,7 @@ export function addonPassesBeltPose(
   beltPos: Vector3,
   beltOutPos: Vector3 | null,
   role?: 0 | 1,
+  beltInPos: Vector3 | null = null,
 ): boolean {
   if (
     addonKindCode !== KIND_CODE.TrafficMonitor &&
@@ -245,9 +254,9 @@ export function addonPassesBeltPose(
   }
   if (role === undefined) {
     return (
-      addonPassesBeltPose(addonPos, addonYaw, addonKindCode, beltPos, beltOutPos, 0) ||
+      addonPassesBeltPose(addonPos, addonYaw, addonKindCode, beltPos, beltOutPos, 0, beltInPos) ||
       (addonKindCode === KIND_CODE.SprayCoater &&
-        addonPassesBeltPose(addonPos, addonYaw, addonKindCode, beltPos, beltOutPos, 1))
+        addonPassesBeltPose(addonPos, addonYaw, addonKindCode, beltPos, beltOutPos, 1, beltInPos))
     );
   }
   const probe = probeAddonPose(addonPos, addonYaw, addonKindCode, role);
@@ -265,7 +274,16 @@ export function addonPassesBeltPose(
     return false;
   }
   if (beltOutPos === null) {
-    return true;
+    // Match DSP BuildTool_BlueprintPaste.AddonPass:4456-4460 for input-fed dead-end belts.
+    if (beltInPos === null) {
+      return true;
+    }
+    const inDir = vec3Sub(beltWorld, toWorld(beltInPos));
+    const inLenSq = vec3LengthSq(inDir);
+    if (inLenSq <= 1e-8) {
+      return false;
+    }
+    return Math.abs(vec3Dot(vec3Normalize(inDir), probe.axis)) > 0.95;
   }
   const dir = vec3Sub(toWorld(beltOutPos), beltWorld);
   const lenSq = vec3LengthSq(dir);
@@ -273,6 +291,65 @@ export function addonPassesBeltPose(
     return false;
   }
   return Math.abs(vec3Dot(vec3Normalize(dir), probe.axis)) > 0.95;
+}
+
+/**
+ * Mirrors DSP `BuildTool_BlueprintPaste.CheckBuildConditions` Pass 2 core-distance exemption for belts
+ * grazing `EAddonType.Belt` addon buildings (`TrafficMonitor`, `SprayCoater`, `AmmoTurret`).
+ *
+ * Why: When Pass 1 flags a belt collider touching an addon's outer shell, DSP computes
+ * `sqrt(|lpos - areaPos|^2 + distPointLine(lpos, colStart, colEnd)^2) < addonAreaSize.z` for each
+ * addon area role and exempts the belt if it stays outside every core zone.
+ */
+export function addonPass2ExemptsBeltPose(
+  addonPos: Vector3,
+  addonYaw: number,
+  addonKindCode: number,
+  beltWorldPos: Vector3,
+): boolean {
+  if (
+    addonKindCode !== KIND_CODE.TrafficMonitor &&
+    addonKindCode !== KIND_CODE.SprayCoater &&
+    !isAmmoTurretKindCode(addonKindCode)
+  ) {
+    return false;
+  }
+  const mag = Math.hypot(beltWorldPos.x, beltWorldPos.y, beltWorldPos.z);
+  const invMag = mag > 0 ? 1 / mag : 0;
+  const lx = beltWorldPos.x + beltWorldPos.x * invMag * 0.2;
+  const ly = beltWorldPos.y + beltWorldPos.y * invMag * 0.2;
+  const lz = beltWorldPos.z + beltWorldPos.z * invMag * 0.2;
+  const roleCount = addonKindCode === KIND_CODE.SprayCoater ? 2 : 1;
+
+  for (let r = 0; r < roleCount; r += 1) {
+    const probe = probeAddonPose(addonPos, addonYaw, addonKindCode, r as 0 | 1);
+    const sizeZ = probe.areaSizeZ;
+    const halfSeg = sizeZ * 2.5;
+    const startX = probe.collisionCenter.x + probe.axis.x * halfSeg;
+    const startY = probe.collisionCenter.y + probe.axis.y * halfSeg;
+    const startZ = probe.collisionCenter.z + probe.axis.z * halfSeg;
+    const segLen = halfSeg * 2;
+    const dx = lx - startX;
+    const dy = ly - startY;
+    const dz = lz - startZ;
+    // Direction from lineStart to lineEnd is `-probe.axis`.
+    const proj = Math.max(
+      0,
+      Math.min(segLen, -(dx * probe.axis.x + dy * probe.axis.y + dz * probe.axis.z)),
+    );
+    const px = -probe.axis.x * proj - dx;
+    const py = -probe.axis.y * proj - dy;
+    const pz = -probe.axis.z * proj - dz;
+    const distLineSq = px * px + py * py + pz * pz;
+    const ax = lx - probe.position.x;
+    const ay = ly - probe.position.y;
+    const az = lz - probe.position.z;
+    const distAreaSq = ax * ax + ay * ay + az * az;
+    if (distAreaSq + distLineSq < sizeZ * sizeZ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Returns `true` if the belt at `beltSlot` passes cleanly through the addon at `addonSlot`. */
@@ -299,6 +376,21 @@ export function addonPassesBeltWorld(
         }
       : null;
 
+  // DSP ArrangeOverlapBP clears belt-to-belt inputs before CheckBuildConditions, so AddonPass
+  // only checks input-side alignment for port-fed dead-end belts (inPortBuildingSlot).
+  const bIdx = store.sparseIndex[beltSlot] ?? -1;
+  const rawInPort = bIdx >= 0 ? (store.beltPool.inPortBuildingSlot[bIdx] ?? -1) : -1;
+  const inPortSlot =
+    rawInPort >= 0 && (includesSlot === undefined || includesSlot(rawInPort)) ? rawInPort : -1;
+  const beltInPos: Vector3 | null =
+    inPortSlot >= 0
+      ? {
+          x: store.posX[inPortSlot] ?? 0,
+          y: store.posY[inPortSlot] ?? 0,
+          z: store.posZ[inPortSlot] ?? 0,
+        }
+      : null;
+
   return addonPassesBeltPose(
     {
       x: store.posX[addonSlot] ?? 0,
@@ -310,6 +402,7 @@ export function addonPassesBeltWorld(
     beltPos,
     beltOutPos,
     role,
+    beltInPos,
   );
 }
 

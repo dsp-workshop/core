@@ -28,8 +28,10 @@ import { DiagnosticCode } from "../contracts.js";
 import type { FactoryStore } from "../engine/factory-store.js";
 import { KIND_CODE } from "../engine/factory-store.js";
 import {
+  calcSegmentsAcross,
   computeSphericalSlotGrid,
   computeSphericalSlotWorld,
+  isPoleY,
   localDirectionToWorld,
   localOffsetToWorld,
   sphericalLocalQuatToWorld,
@@ -89,7 +91,7 @@ function fillSphericalPose(
   let ex = -uz;
   let ez = ux;
   const eLenSq = ex * ex + ez * ez;
-  if (eLenSq > 1e-12) {
+  if (!isPoleY(posY) && eLenSq > 1e-10) {
     const invE = 1 / Math.sqrt(eLenSq);
     ex *= invE;
     ez *= invE;
@@ -317,9 +319,6 @@ const SAT_EPS = 1e-6;
 const PORT_APPROACH_MIN_FORWARD = Math.fround(0.64278761); // cos(50 deg)
 const PORT_APPROACH_MAX_ALONG_M = 1.26;
 const PORT_APPROACH_MIN_ALONG_M = -0.02;
-// Connected belt-port approach exemption allows the full belt collider radius (0.23 m) laterally,
-// whereas unconnected port-encroachment matching uses a tighter 0.1 * GRID_METRES corridor below.
-const PORT_APPROACH_MAX_LATERAL_M_SQ = 0.23 * 0.23;
 
 function getBuildCollidersForSlot(
   itemId: number,
@@ -964,6 +963,428 @@ export function sphereIntersectsObb(
   return rx * rx + ry * ry + rz * rz <= radius * radius;
 }
 
+const CAPSULE_BREAKPOINTS = new Float64Array(8);
+
+/**
+ * Exact closed-set capsule-vs-OBB intersection test in metres (`minDist(seg AB, OBB) <= radius`).
+ * Uses a fast AABB + slab test followed by exact convex piecewise-quadratic minimization across
+ * all sub-intervals separated by the OBB's six local face planes.
+ */
+export function capsuleIntersectsObb(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  radius: number,
+  obb: ObbBox,
+  deltaX = 0,
+): boolean {
+  let a00: number;
+  let a01: number;
+  let a02: number;
+  let a10: number;
+  let a11: number;
+  let a12: number;
+  let a20: number;
+  let a21: number;
+  let a22: number;
+  if (obb.a00 !== undefined) {
+    a00 = obb.a00;
+    a01 = obb.a01!;
+    a02 = obb.a02!;
+    a10 = obb.a10!;
+    a11 = obb.a11!;
+    a12 = obb.a12!;
+    a20 = obb.a20!;
+    a21 = obb.a21!;
+    a22 = obb.a22!;
+  } else {
+    const x2 = obb.qx + obb.qx;
+    const y2 = obb.qy + obb.qy;
+    const z2 = obb.qz + obb.qz;
+    const wx = obb.qw * x2;
+    const wy = obb.qw * y2;
+    const wz = obb.qw * z2;
+    const xx = obb.qx * x2;
+    const xy = obb.qx * y2;
+    const xz = obb.qx * z2;
+    const yy = obb.qy * y2;
+    const yz = obb.qy * z2;
+    const zz = obb.qz * z2;
+    a00 = 1 - yy - zz;
+    a01 = xy + wz;
+    a02 = xz - wy;
+    a10 = xy - wz;
+    a11 = 1 - xx - zz;
+    a12 = yz + wx;
+    a20 = xz + wy;
+    a21 = yz - wx;
+    a22 = 1 - xx - yy;
+  }
+
+  const dax = ax - obb.cx + deltaX;
+  const day = ay - obb.cy;
+  const daz = az - obb.cz;
+  const p0x = dax * a00 + day * a01 + daz * a02;
+  const p0y = dax * a10 + day * a11 + daz * a12;
+  const p0z = dax * a20 + day * a21 + daz * a22;
+
+  const dbx = bx - obb.cx + deltaX;
+  const dby = by - obb.cy;
+  const dbz = bz - obb.cz;
+  const p1x = dbx * a00 + dby * a01 + dbz * a02;
+  const p1y = dbx * a10 + dby * a11 + dbz * a12;
+  const p1z = dbx * a20 + dby * a21 + dbz * a22;
+
+  const ex = obb.ex;
+  const ey = obb.ey;
+  const ez = obb.ez;
+
+  if (
+    Math.max(p0x, p1x) + radius < -ex ||
+    Math.min(p0x, p1x) - radius > ex ||
+    Math.max(p0y, p1y) + radius < -ey ||
+    Math.min(p0y, p1y) - radius > ey ||
+    Math.max(p0z, p1z) + radius < -ez ||
+    Math.min(p0z, p1z) - radius > ez
+  ) {
+    return false;
+  }
+
+  const dx = p1x - p0x;
+  const dy = p1y - p0y;
+  const dz = p1z - p0z;
+
+  // Slab test: if the segment intersects the OBB directly, distance is 0.
+  let tEnter = 0;
+  let tExit = 1;
+  let slabHit = true;
+  if (Math.abs(dx) < 1e-12) {
+    if (p0x < -ex || p0x > ex) slabHit = false;
+  } else {
+    const inv = 1 / dx;
+    let t0 = (-ex - p0x) * inv;
+    let t1 = (ex - p0x) * inv;
+    if (t0 > t1) {
+      const tmp = t0;
+      t0 = t1;
+      t1 = tmp;
+    }
+    if (t0 > tEnter) tEnter = t0;
+    if (t1 < tExit) tExit = t1;
+    if (tEnter > tExit) slabHit = false;
+  }
+  if (slabHit) {
+    if (Math.abs(dy) < 1e-12) {
+      if (p0y < -ey || p0y > ey) slabHit = false;
+    } else {
+      const inv = 1 / dy;
+      let t0 = (-ey - p0y) * inv;
+      let t1 = (ey - p0y) * inv;
+      if (t0 > t1) {
+        const tmp = t0;
+        t0 = t1;
+        t1 = tmp;
+      }
+      if (t0 > tEnter) tEnter = t0;
+      if (t1 < tExit) tExit = t1;
+      if (tEnter > tExit) slabHit = false;
+    }
+  }
+  if (slabHit) {
+    if (Math.abs(dz) < 1e-12) {
+      if (p0z < -ez || p0z > ez) slabHit = false;
+    } else {
+      const inv = 1 / dz;
+      let t0 = (-ez - p0z) * inv;
+      let t1 = (ez - p0z) * inv;
+      if (t0 > t1) {
+        const tmp = t0;
+        t0 = t1;
+        t1 = tmp;
+      }
+      if (t0 > tEnter) tEnter = t0;
+      if (t1 < tExit) tExit = t1;
+      if (tEnter > tExit) slabHit = false;
+    }
+  }
+  if (slabHit) return true;
+
+  const rSq = radius * radius;
+  const distSqAt = (t: number): number => {
+    const x = p0x + dx * t;
+    const y = p0y + dy * t;
+    const z = p0z + dz * t;
+    const rx = x < -ex ? x + ex : x > ex ? x - ex : 0;
+    const ry = y < -ey ? y + ey : y > ey ? y - ey : 0;
+    const rz = z < -ez ? z + ez : z > ez ? z - ez : 0;
+    return rx * rx + ry * ry + rz * rz;
+  };
+
+  let bpCount = 2;
+  CAPSULE_BREAKPOINTS[0] = 0;
+  CAPSULE_BREAKPOINTS[1] = 1;
+  if (Math.abs(dx) >= 1e-12) {
+    const tLo = (-ex - p0x) / dx;
+    const tHi = (ex - p0x) / dx;
+    if (tLo > 0 && tLo < 1) CAPSULE_BREAKPOINTS[bpCount++] = tLo;
+    if (tHi > 0 && tHi < 1) CAPSULE_BREAKPOINTS[bpCount++] = tHi;
+  }
+  if (Math.abs(dy) >= 1e-12) {
+    const tLo = (-ey - p0y) / dy;
+    const tHi = (ey - p0y) / dy;
+    if (tLo > 0 && tLo < 1) CAPSULE_BREAKPOINTS[bpCount++] = tLo;
+    if (tHi > 0 && tHi < 1) CAPSULE_BREAKPOINTS[bpCount++] = tHi;
+  }
+  if (Math.abs(dz) >= 1e-12) {
+    const tLo = (-ez - p0z) / dz;
+    const tHi = (ez - p0z) / dz;
+    if (tLo > 0 && tLo < 1) CAPSULE_BREAKPOINTS[bpCount++] = tLo;
+    if (tHi > 0 && tHi < 1) CAPSULE_BREAKPOINTS[bpCount++] = tHi;
+  }
+
+  // Insertion sort (<= 8 breakpoints)
+  for (let i = 1; i < bpCount; i += 1) {
+    const v = CAPSULE_BREAKPOINTS[i]!;
+    let j = i - 1;
+    while (j >= 0 && CAPSULE_BREAKPOINTS[j]! > v) {
+      CAPSULE_BREAKPOINTS[j + 1] = CAPSULE_BREAKPOINTS[j]!;
+      j -= 1;
+    }
+    CAPSULE_BREAKPOINTS[j + 1] = v;
+  }
+
+  for (let i = 0; i < bpCount; i += 1) {
+    if (distSqAt(CAPSULE_BREAKPOINTS[i]!) <= rSq) return true;
+  }
+
+  for (let i = 0; i < bpCount - 1; i += 1) {
+    const t0 = CAPSULE_BREAKPOINTS[i]!;
+    const t1 = CAPSULE_BREAKPOINTS[i + 1]!;
+    if (t1 - t0 <= 1e-12) continue;
+    const tm = (t0 + t1) * 0.5;
+    let c1 = 0;
+    let c2 = 0;
+
+    const mx = p0x + dx * tm;
+    if (mx < -ex) {
+      c2 += dx * dx;
+      c1 += (p0x + ex) * dx;
+    } else if (mx > ex) {
+      c2 += dx * dx;
+      c1 += (p0x - ex) * dx;
+    }
+    const my = p0y + dy * tm;
+    if (my < -ey) {
+      c2 += dy * dy;
+      c1 += (p0y + ey) * dy;
+    } else if (my > ey) {
+      c2 += dy * dy;
+      c1 += (p0y - ey) * dy;
+    }
+    const mz = p0z + dz * tm;
+    if (mz < -ez) {
+      c2 += dz * dz;
+      c1 += (p0z + ez) * dz;
+    } else if (mz > ez) {
+      c2 += dz * dz;
+      c1 += (p0z - ez) * dz;
+    }
+
+    if (c2 > 1e-12) {
+      const tStar = -c1 / c2;
+      if (tStar > t0 && tStar < t1 && distSqAt(tStar) <= rSq) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/** Mutable scratch container for a belt segment's native Pass 1 sphere and Pass 2 capsule shapes. */
+export interface BeltColliderShape {
+  isCapsule: boolean;
+  sx: number;
+  sy: number;
+  sz: number;
+  ax: number;
+  ay: number;
+  az: number;
+  bx: number;
+  by: number;
+  bz: number;
+}
+
+/** Creates an initialized {@link BeltColliderShape} scratch object. */
+export function createBeltColliderShape(): BeltColliderShape {
+  return { isCapsule: false, sx: 0, sy: 0, sz: 0, ax: 0, ay: 0, az: 0, bx: 0, by: 0, bz: 0 };
+}
+
+/**
+ * Computes a conveyor belt's native `BuildTool_BlueprintPaste` collision shapes in world metres.
+ *
+ * Why: DSP runs a two-pass belt-vs-facility check. Pass 1 tests a raw sphere at
+ * `beltWorld + 0.2 m * normal` (`sx, sy, sz`, radius `0.23 m`). Only when Pass 1 collides does
+ * Pass 2 run an inward-pulled capsule rescue check projected back onto `|pos|` plus
+ * `0.2 m * normal` (`ax..bz`) for belts with both a belt input and a belt output. Keeping both
+ * shapes avoids false-positive collisions on outer-corner bends where the raw sphere clears the
+ * facility while the capsule chord cuts into the corner.
+ */
+export function fillBeltCollider(
+  beltWorld: Vector3,
+  inBeltWorld: Vector3 | null,
+  outBeltWorld: Vector3 | null,
+  out: BeltColliderShape,
+): void {
+  const bx = beltWorld.x;
+  const by = beltWorld.y;
+  const bz = beltWorld.z;
+  const mag = Math.hypot(bx, by, bz);
+  const invMag = mag > 0 ? 1 / mag : 0;
+  const offX = bx * invMag * BELT_COLLIDER_OFFSET_Y;
+  const offY = by * invMag * BELT_COLLIDER_OFFSET_Y;
+  const offZ = bz * invMag * BELT_COLLIDER_OFFSET_Y;
+
+  out.sx = bx + offX;
+  out.sy = by + offY;
+  out.sz = bz + offZ;
+
+  if (inBeltWorld === null || outBeltWorld === null || mag === 0) {
+    out.isCapsule = false;
+    out.ax = out.sx;
+    out.ay = out.sy;
+    out.az = out.sz;
+    out.bx = out.sx;
+    out.by = out.sy;
+    out.bz = out.sz;
+    return;
+  }
+
+  let inPullX = (inBeltWorld.x - bx) * 0.65 + bx;
+  let inPullY = (inBeltWorld.y - by) * 0.65 + by;
+  let inPullZ = (inBeltWorld.z - bz) * 0.65 + bz;
+
+  let outPullX = (outBeltWorld.x - bx) * 0.65 + bx;
+  let outPullY = (outBeltWorld.y - by) * 0.65 + by;
+  let outPullZ = (outBeltWorld.z - bz) * 0.65 + bz;
+
+  const chordX = outPullX - inPullX;
+  const chordY = outPullY - inPullY;
+  const chordZ = outPullZ - inPullZ;
+
+  inPullX += chordX * 0.45;
+  inPullY += chordY * 0.45;
+  inPullZ += chordZ * 0.45;
+
+  outPullX -= chordX * 0.45;
+  outPullY -= chordY * 0.45;
+  outPullZ -= chordZ * 0.45;
+
+  const inPullLen = Math.hypot(inPullX, inPullY, inPullZ);
+  if (inPullLen > 1e-8) {
+    const scale = mag / inPullLen;
+    inPullX = inPullX * scale + offX;
+    inPullY = inPullY * scale + offY;
+    inPullZ = inPullZ * scale + offZ;
+  } else {
+    inPullX = out.sx;
+    inPullY = out.sy;
+    inPullZ = out.sz;
+  }
+
+  const outPullLen = Math.hypot(outPullX, outPullY, outPullZ);
+  if (outPullLen > 1e-8) {
+    const scale = mag / outPullLen;
+    outPullX = outPullX * scale + offX;
+    outPullY = outPullY * scale + offY;
+    outPullZ = outPullZ * scale + offZ;
+  } else {
+    outPullX = out.sx;
+    outPullY = out.sy;
+    outPullZ = out.sz;
+  }
+
+  out.isCapsule = true;
+  out.ax = inPullX;
+  out.ay = inPullY;
+  out.az = inPullZ;
+  out.bx = outPullX;
+  out.by = outPullY;
+  out.bz = outPullZ;
+}
+
+/**
+ * Tests whether a belt's native two-pass collision shape intersects `obb`.
+ *
+ * Why: Pass 1 requires the raw belt sphere to intersect `obb`; only then does Pass 2 run the
+ * inward-pulled capsule rescue check for belts with both belt input and belt output.
+ */
+export function beltColliderIntersectsObb(
+  shape: BeltColliderShape,
+  obb: ObbBox,
+  deltaX = 0,
+): boolean {
+  if (!sphereIntersectsObb(shape.sx, shape.sy, shape.sz, BELT_COLLIDER_RADIUS, obb, deltaX)) {
+    return false;
+  }
+  if (!shape.isCapsule) return true;
+  return capsuleIntersectsObb(
+    shape.ax,
+    shape.ay,
+    shape.az,
+    shape.bx,
+    shape.by,
+    shape.bz,
+    BELT_COLLIDER_RADIUS,
+    obb,
+    deltaX,
+  );
+}
+
+/**
+ * Tests whether a belt's native two-pass collision shape intersects any OBB in `obbs`.
+ *
+ * Why: Mirrors `BuildTool_BlueprintPaste`: if no OBB in the facility intersects the raw Pass 1
+ * sphere, the belt clears without colliding; otherwise, for a connected belt (`isCapsule`),
+ * the collision stands only if the inward-pulled Pass 2 capsule still intersects at least one OBB.
+ */
+export function beltColliderIntersectsObbs(
+  shape: BeltColliderShape,
+  obbs: readonly ObbBox[],
+  deltaX = 0,
+): boolean {
+  let sphereHit = false;
+  for (let i = 0; i < obbs.length; i += 1) {
+    if (sphereIntersectsObb(shape.sx, shape.sy, shape.sz, BELT_COLLIDER_RADIUS, obbs[i]!, deltaX)) {
+      sphereHit = true;
+      break;
+    }
+  }
+  if (!sphereHit) return false;
+  if (!shape.isCapsule) return true;
+  for (let i = 0; i < obbs.length; i += 1) {
+    if (
+      capsuleIntersectsObb(
+        shape.ax,
+        shape.ay,
+        shape.az,
+        shape.bx,
+        shape.by,
+        shape.bz,
+        BELT_COLLIDER_RADIUS,
+        obbs[i]!,
+        deltaX,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Returns 3D spherical world-metre port poses for a building (`index`, `posMetres`, `forwardMetres`, `gridPos`). */
 export function getPortPosesWorld(
   itemId: number,
@@ -1018,86 +1439,6 @@ export function getSlotPosesWorld(
     });
   }
   return out;
-}
-
-/** Checks whether `beltPos` matches an aligned 3D spherical port approach corridor on `host` (zero-allocation). */
-export function ownsBeltPortApproachPose(
-  hostItemId: number,
-  hostKindCode: number,
-  hostVariant: number,
-  hostPos: Vector3,
-  hostYaw: number,
-  beltPos: Vector3,
-  connectedPortIndices?: readonly number[],
-): boolean {
-  const portSpecs =
-    hostKindCode === KIND_CODE.Splitter
-      ? SPLITTER_MODEL_PORTS[hostVariant === 1 ? 39 : hostVariant === 2 ? 40 : 38].portPoses
-      : BUILDING_SPECS[hostItemId as BuildingItemId].portPoses;
-  if (portSpecs.length === 0) return false;
-  fillSphericalPose(hostPos.x, hostPos.y, hostPos.z, hostYaw, POSE_SCRATCH);
-  const hostWx = POSE_SCRATCH[0]!;
-  const hostWy = POSE_SCRATCH[1]!;
-  const hostWz = POSE_SCRATCH[2]!;
-  const qx = POSE_SCRATCH[3]!;
-  const qy = POSE_SCRATCH[4]!;
-  const qz = POSE_SCRATCH[5]!;
-  const qw = POSE_SCRATCH[6]!;
-  const bLat = Math.fround(Math.fround(beltPos.y) * GRID_ANGLE);
-  const bLon = Math.fround(Math.fround(beltPos.x) * GRID_ANGLE);
-  const bCos = Math.fround(Math.cos(bLat));
-  const bRad = Math.fround(SURFACE_RADIUS + Math.fround(Math.fround(beltPos.z) * LAYER_METRES));
-  const beltWx = Math.fround(Math.fround(bCos * Math.fround(Math.sin(bLon))) * bRad);
-  const beltWy = Math.fround(Math.fround(Math.sin(bLat)) * bRad);
-  const beltWz = Math.fround(Math.fround(-bCos * Math.fround(Math.cos(bLon))) * bRad);
-
-  for (let i = 0; i < portSpecs.length; i += 1) {
-    if (connectedPortIndices !== undefined && !connectedPortIndices.includes(i)) {
-      continue;
-    }
-    const ps = portSpecs[i]!;
-    const lp = ps.position;
-    const lf = ps.forward;
-
-    // Inline rotate lp by q
-    const tx = 2 * (qy * lp.z - qz * lp.y);
-    const ty = 2 * (qz * lp.x - qx * lp.z);
-    const tz = 2 * (qx * lp.y - qy * lp.x);
-    const px = hostWx + lp.x + qw * tx + (qy * tz - qz * ty);
-    const py = hostWy + lp.y + qw * ty + (qz * tx - qx * tz);
-    const pz = hostWz + lp.z + qw * tz + (qx * ty - qy * tx);
-
-    // Inline rotate lf by q and normalize
-    const ftx = 2 * (qy * lf.z - qz * lf.y);
-    const fty = 2 * (qz * lf.x - qx * lf.z);
-    const ftz = 2 * (qx * lf.y - qy * lf.x);
-    let fx = lf.x + qw * ftx + (qy * ftz - qz * fty);
-    let fy = lf.y + qw * fty + (qz * ftx - qx * ftz);
-    let fz = lf.z + qw * ftz + (qx * fty - qy * ftx);
-    const fLen = Math.hypot(fx, fy, fz);
-    if (fLen > 1e-8) {
-      fx /= fLen;
-      fy /= fLen;
-      fz /= fLen;
-    }
-
-    const ox = beltWx - px;
-    const oy = beltWy - py;
-    const oz = beltWz - pz;
-    const along = ox * fx + oy * fy + oz * fz;
-    const lx = ox - fx * along;
-    const ly = oy - fy * along;
-    const lz = oz - fz * along;
-    const latSq = lx * lx + ly * ly + lz * lz;
-    if (
-      along >= PORT_APPROACH_MIN_ALONG_M &&
-      along <= PORT_APPROACH_MAX_ALONG_M &&
-      latSq <= PORT_APPROACH_MAX_LATERAL_M_SQ
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Checks whether a candidate belt aligns with a facility's 3D spherical port corridor (zero-allocation except hit result). */
@@ -1202,6 +1543,7 @@ export function checkSorterGeometry(
   inIsSlot: boolean,
   outIsBelt: boolean,
   outIsSlot: boolean,
+  refWorld?: Vector3,
 ): readonly (
   | typeof DiagnosticCode.SORTER_TOO_CLOSE
   | typeof DiagnosticCode.SORTER_TOO_FAR
@@ -1242,8 +1584,12 @@ export function checkSorterGeometry(
   const toWorldPos = toWorld(toPos);
   const phys = vec3Sub(toWorldPos, fromWorld);
   const dist = vec3Length(phys);
-  const span =
-    vec3Length(vec3Sub(vec3Normalize(toWorldPos), vec3Normalize(fromWorld))) / GRID_ANGLE;
+  const resolvedRefWorld = refWorld ?? {
+    x: (fromWorld.x + toWorldPos.x) * 0.5,
+    y: (fromWorld.y + toWorldPos.y) * 0.5,
+    z: (fromWorld.z + toWorldPos.z) * 0.5,
+  };
+  const span = calcSegmentsAcross(resolvedRefWorld, fromWorld, toWorldPos);
   // DSP expresses vertical sorter clearance in 0.2 m elevation steps.
   const levels = Math.abs(Math.fround((toPos.z - fromPos.z) * LAYER_METRES)) / 0.2;
 

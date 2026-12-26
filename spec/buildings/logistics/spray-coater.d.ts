@@ -1,7 +1,12 @@
 import type { ItemId } from "../../catalog/items.js";
 import type { FactoryError } from "../../error.js";
 import type { FactoryView } from "../../factory.js";
-import type { BuildingKind, UprightBuilding, UprightBuildingInitOptions } from "../building.js";
+import type {
+  BuildingKind,
+  CanStack,
+  UprightBuilding,
+  UprightBuildingInitOptions,
+} from "../building.js";
 import type { CanConsumePower } from "../power/capabilities.js";
 import type { ConveyorBelt } from "./conveyor-belt.js";
 
@@ -15,11 +20,15 @@ export interface SprayCoaterInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only spray coater building. */
-export interface SprayCoater extends UprightBuilding, CanConsumePower {
+export interface SprayCoater extends UprightBuilding, CanStack, CanConsumePower {
   /** Fixed building kind tag (`"SprayCoater"`). */
   readonly kind: typeof BuildingKind.SprayCoater;
   /** Fixed spray coater item identifier. */
   readonly itemId: typeof ItemId.SprayCoater;
+  /** Immediately underlying spray coater layer, or `undefined` if this layer is the base. */
+  readonly stackBottom: SprayCoater | undefined;
+  /** Immediately overlying spray coater layer, or `undefined` if none. */
+  readonly stackTop: SprayCoater | undefined;
   /**
    * Resolves the lower cargo belt sprayed by this spray coater using native DSP
    * coordinate-matching rules within its owning factory or {@link FactoryView}.

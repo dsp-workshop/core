@@ -56,16 +56,19 @@ export declare function factoryToBlueprint(
  *
  * Equatorial single-area blueprints (`areas.length === 1`, `areaSegments === 200`) preserve raw
  * `(localOffsetX, localOffsetY)` at `stepX = 1` when `localOffsetY` lies within `[-80, +80]`,
- * centering `y` onto `[-80, +80]` only on overflow. Non-equatorial single-area blueprints carry no
- * absolute row anchor in native DSP, so they project into their matching northern latitude band
- * using native `stepX` (starting at `band.firstRow`, shifting northward within the band only if
- * needed to keep explicit connections within native spherical distance limits) and wrap `x` modulo
- * `1000`; unknown `areaSegments` or heights exceeding that band's row capacity throw
- * `INVALID_BLUEPRINT`. Multi-area blueprints (`areas.length > 1`) reconstruct their exact absolute
- * planetary latitude rows from the unique adjacent `areaSegments` tropic sequence, preserve native
- * `areaIndex = 0` overflow offsets, and normalize `x` modulo `1000`. Strictly rejects any
- * unsupported or unknown building item ID (such as non-ground items or modded/future buildings
- * outside the 48 supported ground kinds) with {@link FactoryError}.
+ * shifting/centering within `[-80, +80]` on overflow or to resolve stretched links/overlaps.
+ * Non-equatorial single-area blueprints carry no absolute row anchor in native DSP, so they project
+ * into their matching latitude band (preferring north, falling back to south when links stretch,
+ * poles collapse, or facility overlaps drop) using native `stepX` and wrap `x` modulo `1000`.
+ * Area height bounds contract by `0.2` rows on primary `localOffsetY` (matching DSP's
+ * `GetBoundingRange`), polar (`areaSegments === 4`) facilities realign in `18°` increments,
+ * slot-attached sorters snap pose and slide opposite belt ends, raw vertical belt coordinates are
+ * preserved verbatim, and cover-paste duplicate belt stubs targeting out-of-range non-station ports
+ * merge into their coincident valid-slot sibling. Multi-area blueprints (`areas.length > 1`)
+ * reconstruct their exact absolute planetary latitude rows from the unique adjacent `areaSegments`
+ * tropic sequence, preserve native `areaIndex = 0` overflow offsets, and normalize `x` modulo
+ * `1000`. Strictly rejects any unsupported or unknown building item ID (such as non-ground items
+ * or modded/future buildings outside the 48 supported ground kinds) with {@link FactoryError}.
  *
  * @param blueprint - Decoded native blueprint structure.
  * @returns New {@link Factory} populated with all projected buildings, connections, stacks, and settings.

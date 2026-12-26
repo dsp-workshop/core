@@ -23,15 +23,16 @@ Building handles compose orthogonal capabilities:
 
 - `UprightBuilding`: single-pose planetary position and horizontal `yaw` (every building except dual-endpoint `Sorter`).
 - `HasPorts` (`ports: readonly Port[]`): fixed physical conveyor ports (`Splitter`, `Fractionator`, `StorageTank`, `PlanetaryLogisticsStation`, `InterstellarLogisticsStation`, `AdvancedMiningMachine`, `MiningMachine`, `OilExtractor`, `WaterPump`, `EnergyExchanger`, `RayReceiver`, etc.). In `@dspws/core`, all ports (including extractor ports) are physically bidirectional—any port can connect as either an input or an output belt, and `draft.buildings.reverse(belt)` flips connected endpoint ports unless blocked by a junction conflict.
-- `HasSlots` (`slots: readonly Slot[]`): fixed physical sorter slots (`AssemblingMachine`, `Smelter`, `ChemicalPlant`, `OilRefinery`, `MiniatureParticleCollider`, `Lab`, `DepotMkI`, `DepotMkII`, `ThermalPowerPlant`, `MiniFusionPowerPlant`, `ArtificialStar`, `EMRailEjector`, `VerticalLaunchingSilo`, `BattlefieldAnalysisBase`, etc.). Stacked `Lab` layers only expose sorter slots on the bottom layer (`stackBottom === undefined`).
-- `CanStack` (`stackBottom`, `stackTop`): valid native stacking pairs enforced by `draft.buildings.stack(top, bottom)` at max-tech caps:
-  - `Splitter` on `Splitter` (max `8`, arbitrary yaw)
+- `HasSlots` (`slots: readonly Slot[]`): fixed physical sorter slots (`AssemblingMachine`, `Smelter`, `ChemicalPlant`, `OilRefinery`, `MiniatureParticleCollider`, `Lab`, `DepotMkI`, `DepotMkII`, `ThermalPowerPlant`, `MiniFusionPowerPlant`, `ArtificialStar`, `EMRailEjector`, `VerticalLaunchingSilo`, `BattlefieldAnalysisBase`, etc.). Every `Lab` layer exposes all 12 sorter slots.
+- `CanStack` (`stackBottom`, `stackTop`): valid native stacking pairs enforced by `draft.buildings.stack(top, bottom)` at max-tech caps (arbitrary upper-layer yaw is permitted on all `multiLevel` pairs, matching DSP blueprint paste):
+  - `Splitter` on `Splitter` (max `8`)
   - `DepotMkI` on `DepotMkI | Splitter` (max `8`)
-  - `DepotMkII` on `DepotMkII | BattlefieldAnalysisBase` (max `8`; requires `±90°` yaw offset on `BattlefieldAnalysisBase`)
+  - `DepotMkII` on `DepotMkII | BattlefieldAnalysisBase` (max `8`)
   - `StorageTank` on `StorageTank` (max `8`)
   - `Lab` on `Lab` (max `15`, recipe/mode synchronized stack-wide)
-  - `AutomaticPiler` on `AutomaticPiler` (matching yaw, uncapped except by planetary build height)
-  - `LogisticsDistributor` on top-layer `DepotMkI | DepotMkII` (matching yaw, excluded from the 8-layer depot stack cap)
+  - `AutomaticPiler` on `AutomaticPiler` (uncapped except by planetary build height)
+  - `SprayCoater` on `SprayCoater` (`2.666667 m` step, uncapped except by planetary build height)
+  - `LogisticsDistributor` on top-layer `DepotMkI | DepotMkII` (matching yaw within `0.01°`, excluded from the 8-layer depot stack cap)
 - `CanProduce` / `CanProduceDraft`: facility-scoped `recipeId` and `forceAcceleration`.
 - `CanGridStore` / `CanStationStore` / `CanPlanetaryTransport` / `CanInterstellarTransport`: depot/battle-base cell filters and automation limits, plus PLS/ILS storage slots and drone/vessel parameters (output port bindings survive belt disconnect and reconnect automatically).
 - `CanConnectPower` / `CanSupplyPower` / `CanConsumePower` / `CanCharge`: power network participation and charging limits.

@@ -433,14 +433,16 @@ describe("Combat and defense buildings", () => {
         base.maxChargePower = 15;
       }).toThrowError(FactoryError);
 
-      // Stack DepotMkII on top at z = 6 (8 m) with 90-degree yaw transposition
-      const badYawDepot = d.buildings.add({
+      // Stack DepotMkII on top at z = 6 (8 m): arbitrary upper-layer yaw is permitted
+      const unrotatedDepot = d.buildings.add({
         itemId: ItemId.DepotMkII,
         position: { x: 0, y: 0, z: 6 },
         yaw: 0,
       });
-      expect(() => d.buildings.stack(badYawDepot, base)).toThrowError(FactoryError);
-      d.buildings.remove(badYawDepot);
+      d.buildings.stack(unrotatedDepot, base);
+      expect(unrotatedDepot.stackBottom?.id).toBe(base.id);
+      d.buildings.unstack(unrotatedDepot);
+      d.buildings.remove(unrotatedDepot);
 
       const depot = d.buildings.add({
         itemId: ItemId.DepotMkII,

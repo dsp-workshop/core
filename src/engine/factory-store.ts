@@ -4181,15 +4181,6 @@ export function connectEdgeDirect(
           `Slot index ${fromIndex} out of range.`,
         );
       }
-      if (
-        (store.kind[fromSlot] ?? 0) === KIND_CODE.Lab &&
-        (store.stackBottomSlot[fromSlot] ?? -1) >= 0
-      ) {
-        throw new FactoryError(
-          FactoryErrorCode.INVALID_STATE,
-          "Only the bottom lab layer can connect sorter slots.",
-        );
-      }
       const fIdx = store.sparseIndex[fromSlot] ?? -1;
       const sIdx = store.sparseIndex[toSlot] ?? -1;
       if (fIdx < 0 || sIdx < 0) {
@@ -4255,15 +4246,6 @@ export function connectEdgeDirect(
         throw new FactoryError(
           FactoryErrorCode.OUT_OF_RANGE,
           `Slot index ${toIndex} out of range.`,
-        );
-      }
-      if (
-        (store.kind[toSlot] ?? 0) === KIND_CODE.Lab &&
-        (store.stackBottomSlot[toSlot] ?? -1) >= 0
-      ) {
-        throw new FactoryError(
-          FactoryErrorCode.INVALID_STATE,
-          "Only the bottom lab layer can connect sorter slots.",
         );
       }
       const sIdx = store.sparseIndex[fromSlot] ?? -1;
@@ -4591,19 +4573,6 @@ export function stackDirect(store: FactoryStore, topSlot: number, bottomSlot: nu
   let maxLayers: number;
   if (topKind === KIND_CODE.Lab && bottomKind === KIND_CODE.Lab) {
     maxLayers = 15;
-    // Upper Lab layer cannot have connected sorter slots
-    const fIdx = store.sparseIndex[topSlot] ?? -1;
-    if (fIdx >= 0) {
-      const base = fIdx * 12;
-      for (let i = 0; i < 12; i += 1) {
-        if ((store.labPool.slotDirs[base + i] ?? 0) !== SLOT_DIR.None) {
-          throw new FactoryError(
-            FactoryErrorCode.INVALID_STATE,
-            "Disconnect upper lab slots before stacking it.",
-          );
-        }
-      }
-    }
   } else if (topKind === KIND_CODE.Splitter && bottomKind === KIND_CODE.Splitter) {
     maxLayers = 8;
   } else if (
@@ -4619,6 +4588,8 @@ export function stackDirect(store: FactoryStore, topSlot: number, bottomSlot: nu
   } else if (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) {
     maxLayers = 8;
   } else if (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) {
+    maxLayers = 64;
+  } else if (topKind === KIND_CODE.SprayCoater && bottomKind === KIND_CODE.SprayCoater) {
     maxLayers = 64;
   } else if (
     topKind === KIND_CODE.LogisticsDistributor &&

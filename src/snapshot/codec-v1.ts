@@ -662,6 +662,7 @@ function validateStackPairKind(bottomKind: number, topKind: number): number {
   }
   if (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) return 8;
   if (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) return 64;
+  if (topKind === KIND_CODE.SprayCoater && bottomKind === KIND_CODE.SprayCoater) return 64;
   // LogisticsDistributor mounts on top of an 8-layer depot stack as a 9th physical entity.
   if (
     topKind === KIND_CODE.LogisticsDistributor &&

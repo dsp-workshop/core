@@ -8,6 +8,7 @@ import {
 import {
   BuildingKind,
   blueprintToFactory,
+  type ConveyorBelt,
   createFactory,
   editFactory,
   type Factory,
@@ -606,8 +607,9 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     const rec2 = mustAt(exported.buildings, 2);
 
     expect(rec0.localOffsetX).toBeLessThan(rec2.localOffsetX);
+    const cosLat6 = Math.cos(6 * ((2 * Math.PI) / 1000));
     expect(rec0.localOffsetX).toBeCloseTo(
-      rec2.localOffsetX - Math.atan(2e-5) / ((2 * Math.PI) / 1000),
+      rec2.localOffsetX - Math.atan(2e-5) / ((2 * Math.PI) / 1000) / cosLat6,
       6,
     );
     expect(rec1.localOffsetX).toBeCloseTo((rec0.localOffsetX + rec2.localOffsetX) / 2, 6);
@@ -624,12 +626,13 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     ) {
       throw new Error("Expected conveyor belts");
     }
-    expect(rb0.position.x).toBe(rb2.position.x);
-    expect(rb1.position.x).toBe(rb2.position.x);
+    // Import preserves raw DSP micro-slope coordinates verbatim (no coordinate snapping on paste).
+    expect(rb0.position.x).toBeLessThan(rb2.position.x);
+    expect(rb0.position.x).toBeCloseTo(rec0.localOffsetX, 5);
     expect(rb0.position.y).toBe(rb2.position.y);
     expect(rb1.position.y).toBe(rb2.position.y);
 
-    // Subsequent export restores the micro-slope taper within 1-ULP float32 origin-shift precision
+    // Subsequent export preserves raw micro-slope taper without double-tapering
     const reexported = factoryToBlueprint(reimported);
     expect(mustAt(reexported.buildings, 0).localOffsetX).toBeCloseTo(rec0.localOffsetX, 6);
     expect(mustAt(reexported.buildings, 1).localOffsetX).toBeCloseTo(rec1.localOffsetX, 6);
@@ -814,14 +817,95 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(depCleared.kind === BuildingKind.DepotMkI && depCleared.bannedCount).toBe(3);
     expect(depCleared.kind === BuildingKind.DepotMkI && depCleared.filterIds[0]).toBeUndefined();
 
-    const badTank = makeSingleAreaBlueprint([
-      makeBlueprintRecord(0, ItemId.StorageTank, BUILDING_SPECS[ItemId.StorageTank].modelIndex, {
-        parameters: Int32Array.of(0, 1),
+    // Legacy 1-element storage parameters `[bans]` decode cleanly and re-export canonically
+    const legacyDepotMkI = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.DepotMkI, BUILDING_SPECS[ItemId.DepotMkI].modelIndex, {
+        parameters: Int32Array.of(7),
       }),
     ]);
-    expectFactoryError(() => blueprintToFactory(badTank), FactoryErrorCode.INVALID_BLUEPRINT);
+    const depLegacyMkIFactory = blueprintToFactory(legacyDepotMkI);
+    const depLegacyMkI = mustAt([...depLegacyMkIFactory.buildings], 0);
+    expect(depLegacyMkI.kind === BuildingKind.DepotMkI && depLegacyMkI.bannedCount).toBe(7);
+    expect(
+      depLegacyMkI.kind === BuildingKind.DepotMkI &&
+        depLegacyMkI.filterIds.every((id) => id === undefined),
+    ).toBe(true);
+    const exportedLegacyMkI = factoryToBlueprint(depLegacyMkIFactory);
+    expect(exportedLegacyMkI.buildings[0]?.parameters.length).toBe(110);
+    const reimportedLegacyMkI = mustAt([...blueprintToFactory(exportedLegacyMkI).buildings], 0);
+    expect(
+      reimportedLegacyMkI.kind === BuildingKind.DepotMkI && reimportedLegacyMkI.bannedCount,
+    ).toBe(7);
 
-    const badMonitor = makeSingleAreaBlueprint([
+    const legacyDepotMkII = makeSingleAreaBlueprint([
+      makeBlueprintRecord(0, ItemId.DepotMkII, BUILDING_SPECS[ItemId.DepotMkII].modelIndex, {
+        parameters: Int32Array.of(60),
+      }),
+    ]);
+    const depLegacyMkII = mustAt([...blueprintToFactory(legacyDepotMkII).buildings], 0);
+    expect(depLegacyMkII.kind === BuildingKind.DepotMkII && depLegacyMkII.bannedCount).toBe(60);
+    expect(
+      depLegacyMkII.kind === BuildingKind.DepotMkII &&
+        depLegacyMkII.filterIds.every((id) => id === undefined),
+    ).toBe(true);
+
+    // Depot bannedCount clamps into [0, cellCount] and mid-length params read bans cleanly
+    const clampedDepotMkI = blueprintToFactory(
+      makeSingleAreaBlueprint([
+        makeBlueprintRecord(0, ItemId.DepotMkI, BUILDING_SPECS[ItemId.DepotMkI].modelIndex, {
+          parameters: Int32Array.of(31),
+        }),
+      ]),
+    );
+    const cd1 = mustAt([...clampedDepotMkI.buildings], 0);
+    expect(cd1.kind === BuildingKind.DepotMkI && cd1.bannedCount).toBe(30);
+
+    const clampedNegDepot = blueprintToFactory(
+      makeSingleAreaBlueprint([
+        makeBlueprintRecord(0, ItemId.DepotMkI, BUILDING_SPECS[ItemId.DepotMkI].modelIndex, {
+          parameters: Int32Array.of(-1),
+        }),
+      ]),
+    );
+    const cdNeg = mustAt([...clampedNegDepot.buildings], 0);
+    expect(cdNeg.kind === BuildingKind.DepotMkI && cdNeg.bannedCount).toBe(0);
+
+    const clampedDepotMkII = blueprintToFactory(
+      makeSingleAreaBlueprint([
+        makeBlueprintRecord(0, ItemId.DepotMkII, BUILDING_SPECS[ItemId.DepotMkII].modelIndex, {
+          parameters: Int32Array.of(61),
+        }),
+      ]),
+    );
+    const cd2 = mustAt([...clampedDepotMkII.buildings], 0);
+    expect(cd2.kind === BuildingKind.DepotMkII && cd2.bannedCount).toBe(60);
+
+    for (const midLen of [2, 109]) {
+      expect(
+        blueprintToFactory(
+          makeSingleAreaBlueprint([
+            makeBlueprintRecord(0, ItemId.DepotMkI, BUILDING_SPECS[ItemId.DepotMkI].modelIndex, {
+              parameters: new Int32Array(midLen),
+            }),
+          ]),
+        ).buildings.size,
+      ).toBe(1);
+    }
+
+    // StorageTank treats 0 as default open (only -1 closes)
+    const tankDefaultOpen = blueprintToFactory(
+      makeSingleAreaBlueprint([
+        makeBlueprintRecord(0, ItemId.StorageTank, BUILDING_SPECS[ItemId.StorageTank].modelIndex, {
+          parameters: Int32Array.of(0, 1),
+        }),
+      ]),
+    );
+    const td = mustAt([...tankDefaultOpen.buildings], 0);
+    expect(td.kind === BuildingKind.StorageTank && td.outputEnabled).toBe(true);
+    expect(td.kind === BuildingKind.StorageTank && td.inputEnabled).toBe(true);
+
+    // Short monitor params (< 128) are ignored cleanly (matching DSP BuildingParameters.ApplyPrebuildParametersToEntity)
+    const shortMonitor = makeSingleAreaBlueprint([
       makeBlueprintRecord(
         0,
         ItemId.TrafficMonitor,
@@ -831,9 +915,10 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
         },
       ),
     ]);
-    expectFactoryError(() => blueprintToFactory(badMonitor), FactoryErrorCode.INVALID_BLUEPRINT);
+    expect(blueprintToFactory(shortMonitor).buildings.size).toBe(1);
 
-    const badSignalPrecision = makeSingleAreaBlueprint([
+    // Belt signal numbers are coerced via float32 matching DSP (float)parameters[1]
+    const bigSignalBelt = makeSingleAreaBlueprint([
       makeBlueprintRecord(
         0,
         ItemId.ConveyorBeltMkI,
@@ -843,21 +928,15 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
         },
       ),
     ]);
-    expectFactoryError(
-      () => blueprintToFactory(badSignalPrecision),
-      FactoryErrorCode.INVALID_BLUEPRINT,
-    );
+    expect(blueprintToFactory(bigSignalBelt).buildings.size).toBe(1);
 
-    // Fractionator must not carry own settings or links
-    const badFractionator = makeSingleAreaBlueprint([
+    // Fractionator ignores unused parameters just like other port buildings in DSP
+    const fractionatorWithParams = makeSingleAreaBlueprint([
       makeBlueprintRecord(0, ItemId.Fractionator, BUILDING_SPECS[ItemId.Fractionator].modelIndex, {
         parameters: Int32Array.of(1),
       }),
     ]);
-    expectFactoryError(
-      () => blueprintToFactory(badFractionator),
-      FactoryErrorCode.INVALID_BLUEPRINT,
-    );
+    expect(blueprintToFactory(fractionatorWithParams).buildings.size).toBe(1);
 
     // Legacy incompatible pose on belt
     const twoPoseBelt = makeSingleAreaBlueprint([
@@ -987,6 +1066,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     ]);
     expect(blueprintToFactory(okMonitorBp).buildings.size).toBe(1);
 
+    // Monitor targetCargoBytes > 72000 clamps to 72000 (matching MonitorComponent.SetTargetCargoBytes)
     const overflowMonitorBp = makeSingleAreaBlueprint([
       makeBlueprintRecord(
         0,
@@ -995,9 +1075,9 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
         { parameters: makeMonitorParams(72001) },
       ),
     ]);
-    expectFactoryError(
-      () => blueprintToFactory(overflowMonitorBp),
-      FactoryErrorCode.INVALID_BLUEPRINT,
+    const clampedMonitor = mustAt([...blueprintToFactory(overflowMonitorBp).buildings], 0);
+    expect(clampedMonitor.kind === BuildingKind.TrafficMonitor && clampedMonitor.targetRate).toBe(
+      7200,
     );
 
     // toMetres float32 overflow -> INVALID_BLUEPRINT
@@ -1008,25 +1088,100 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     ]);
     expectFactoryError(() => blueprintToFactory(hugeCoordBp), FactoryErrorCode.INVALID_BLUEPRINT);
 
-    // Non-empty record.content -> INVALID_BLUEPRINT
+    // Non-empty record.content on non-HoloBeacon buildings is ignored (mirrors DSP paste behavior)
     const withContentBp = makeSingleAreaBlueprint([
       makeBlueprintRecord(0, ItemId.TeslaTower, BUILDING_SPECS[ItemId.TeslaTower].modelIndex, {
         content: "memo",
       }),
+      makeBlueprintRecord(1, ItemId.Splitter, 38, {
+        localOffsetX: 10,
+        content: "leaked",
+      }),
     ]);
-    expectFactoryError(() => blueprintToFactory(withContentBp), FactoryErrorCode.INVALID_BLUEPRINT);
+    const contentFactory = blueprintToFactory(withContentBp);
+    expect(contentFactory.buildings.size).toBe(2);
+    const contentReExport = factoryToBlueprint(contentFactory);
+    expect(contentReExport.buildings[0]?.content).toBeUndefined();
+    expect(contentReExport.buildings[1]?.content).toBeUndefined();
 
-    // Lab research mode (mode = 2) with non-zero recipeId -> INVALID_BLUEPRINT
-    const badResearchLab = makeSingleAreaBlueprint([
+    // Belt signal with number = 0 round-trips; non-renderable legacy signal IDs with number = 0
+    // are tolerated cleanly while non-zero unknown/zero signals still reject.
+    const beltSignalBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(
+        0,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { parameters: Int32Array.of(SignalIconId.IronOre, 0) },
+      ),
+      makeBlueprintRecord(
+        1,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { localOffsetX: 1, parameters: Int32Array.of(1, 0) },
+      ),
+      makeBlueprintRecord(
+        2,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { localOffsetX: 2, parameters: Int32Array.of(2, 0) },
+      ),
+      makeBlueprintRecord(
+        3,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { localOffsetX: 3, parameters: Int32Array.of(302, 0) },
+      ),
+    ]);
+    const sigFactory = blueprintToFactory(beltSignalBp);
+    const sigBelts = [...sigFactory.buildings].filter(
+      (b): b is ConveyorBelt => b.kind === BuildingKind.ConveyorBelt,
+    );
+    expect(sigBelts[0]?.signal).toEqual({ iconId: SignalIconId.IronOre, number: 0 });
+    expect(sigBelts[1]?.signal).toBeUndefined();
+    expect(sigBelts[2]?.signal).toBeUndefined();
+    expect(sigBelts[3]?.signal).toBeUndefined();
+    expect([...(factoryToBlueprint(sigFactory).buildings[0]?.parameters ?? [])]).toEqual([
+      SignalIconId.IronOre,
+      0,
+    ]);
+    // Belt signals with iconId 0 or unknown iconId silently drop matching CargoTraffic.SetBeltSignalNumber
+    const zeroSigBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(
+        0,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { parameters: Int32Array.of(0, 5) },
+      ),
+    ]);
+    const zeroSigBelt = mustAt([...blueprintToFactory(zeroSigBp).buildings], 0);
+    expect(zeroSigBelt.kind === BuildingKind.ConveyorBelt && zeroSigBelt.signal).toBeUndefined();
+
+    const unknownSigBp = makeSingleAreaBlueprint([
+      makeBlueprintRecord(
+        0,
+        ItemId.ConveyorBeltMkI,
+        BUILDING_SPECS[ItemId.ConveyorBeltMkI].modelIndex,
+        { parameters: Int32Array.of(999999, 5) },
+      ),
+    ]);
+    const unknownSigBelt = mustAt([...blueprintToFactory(unknownSigBp).buildings], 0);
+    expect(
+      unknownSigBelt.kind === BuildingKind.ConveyorBelt && unknownSigBelt.signal,
+    ).toBeUndefined();
+
+    // Lab research mode (mode = 2) ignores stale recipeId (matching BuildingParameters.ApplyPrebuildParametersToEntity)
+    const researchLab = makeSingleAreaBlueprint([
       makeBlueprintRecord(0, ItemId.MatrixLab, BUILDING_SPECS[ItemId.MatrixLab].modelIndex, {
         recipeId: RecipeId.ElectromagneticMatrix,
         parameters: Int32Array.of(2, 0),
       }),
     ]);
-    expectFactoryError(
-      () => blueprintToFactory(badResearchLab),
-      FactoryErrorCode.INVALID_BLUEPRINT,
-    );
+    const importedResearchLab = mustAt([...blueprintToFactory(researchLab).buildings], 0);
+    expect(importedResearchLab.kind).toBe(BuildingKind.Lab);
+    if (importedResearchLab.kind === BuildingKind.Lab) {
+      expect(importedResearchLab.researchMode).toBe(true);
+      expect(importedResearchLab.recipeId).toBeUndefined();
+    }
 
     // BlueprintExportOptions validation -> INVALID_ARGUMENT
     const empty = createFactory();
@@ -1053,13 +1208,13 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
   });
 
   it("validates Splitter native preset masks, duplicate priorities, and preserves multi-preset filters on import", () => {
-    // Out-of-range params[4] (>= 16) rejected
-    const badMaskBp = makeSingleAreaBlueprint([
+    // Raw DSP preset mask is masked to 4 bits (& 0b1111)
+    const maskedBp = makeSingleAreaBlueprint([
       makeBlueprintRecord(0, ItemId.Splitter, 38, {
         parameters: Int32Array.of(0, 0, 0, 0, 16, 0),
       }),
     ]);
-    expectFactoryError(() => blueprintToFactory(badMaskBp), FactoryErrorCode.INVALID_BLUEPRINT);
+    expect(blueprintToFactory(maskedBp).buildings.size).toBe(1);
 
     // params.length === 5 handled cleanly
     const fiveParamsBp = makeSingleAreaBlueprint([
@@ -1069,7 +1224,7 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     ]);
     expect(blueprintToFactory(fiveParamsBp).buildings.size).toBe(1);
 
-    // Duplicate same-direction priority outputs on two connected ports rejected
+    // Duplicate same-direction priority outputs follow DSP last-writer-wins semantics
     const dupOutBp = makeSingleAreaBlueprint([
       makeBlueprintRecord(0, ItemId.Splitter, 38, {
         localOffsetX: 0,
@@ -1088,7 +1243,9 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
         { localOffsetX: -1, inputObjIndex: 0, inputFromSlot: 1, inputToSlot: 1 },
       ),
     ]);
-    expectFactoryError(() => blueprintToFactory(dupOutBp), FactoryErrorCode.INVALID_BLUEPRINT);
+    const dupOutF = blueprintToFactory(dupOutBp);
+    const dupSp = mustAt([...dupOutF.buildings], 0);
+    expect(dupSp.kind === BuildingKind.Splitter && dupSp.priorityOutput?.index).toBe(1);
 
     // Active output priority with own filter + separate unconnected preset port preserves preset filter
     const multiPresetBp = makeSingleAreaBlueprint([
@@ -1165,12 +1322,13 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     ) {
       throw new Error("Expected belts");
     }
-    expect(rv0.position.x).toBe(rv2.position.x);
-    expect(rv1.position.x).toBe(rv2.position.x);
+    // Import preserves raw DSP micro-slope taper without snapping back onto exact integer x/y
+    expect(rv0.position.x).toBeLessThan(rv2.position.x);
+    expect(Math.abs(rv0.position.x - rv2.position.x)).toBeLessThan(0.01);
     expect(rv0.position.y).toBe(rv2.position.y);
     expect(rLead.yaw).toBeCloseTo(90, 2);
 
-    // 2. Direction-reversing vertical belt (z: 0 -> 1 -> 2 -> 1) round-trips cleanly onto crisp (x, y)
+    // 2. Direction-reversing vertical belt (z: 0 -> 1 -> 2 -> 1) round-trips without double-tapering
     const rev = createFactory();
     editFactory(rev, (d) => {
       const b0 = d.buildings.add({
@@ -1199,15 +1357,18 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     });
     const revBp = factoryToBlueprint(rev);
     const revRestored = blueprintToFactory(decodeBlueprint(encodeBlueprint(revBp)));
-    const rb = [...revRestored.buildings];
-    for (let i = 0; i < 4; i += 1) {
-      const seg = mustAt(rb, i);
-      if (seg.kind !== BuildingKind.ConveyorBelt) throw new Error("Expected belt");
-      expect(seg.position.x).toBe(
-        (mustAt(rb, 3) as Extract<typeof seg, { kind: "ConveyorBelt" }>).position.x,
+    const revBp2 = factoryToBlueprint(revRestored);
+    // Relative vertical micro-slope offsets remain identical without double-tapering.
+    // Note: on re-export the raw micro-slope is preserved verbatim (never doubled); the upper-reversal
+    // segment (b1 -> b2) has `dy = 0.00159 != 0` so b1 is not re-tapered by `applyVerticalBeltOffsetsOnExport`.
+    for (let i = 0; i < revBp.buildings.length; i += 1) {
+      expect(revBp2.buildings[i]!.localOffsetX - revBp2.buildings[3]!.localOffsetX).toBeCloseTo(
+        revBp.buildings[i]!.localOffsetX - revBp.buildings[3]!.localOffsetX,
+        2,
       );
-      expect(seg.position.y).toBe(
-        (mustAt(rb, 3) as Extract<typeof seg, { kind: "ConveyorBelt" }>).position.y,
+      expect(revBp2.buildings[i]!.localOffsetY - revBp2.buildings[3]!.localOffsetY).toBeCloseTo(
+        revBp.buildings[i]!.localOffsetY - revBp.buildings[3]!.localOffsetY,
+        2,
       );
     }
   });
@@ -1244,5 +1405,63 @@ describe("Native DSP Blueprint Projection (@dspws/core)", () => {
     expect(
       monAfter?.kind === BuildingKind.TrafficMonitor && monAfter.resolveMonitoredBelt()?.id,
     ).toBe(newBeltId);
+  });
+
+  it("clamps oversized station charging power and storage caps, tolerates fractional band-height jitter, and normalizes negative holo beacon comment colors", () => {
+    const plsParams = new Int32Array(2048);
+    plsParams[0] = ItemId.IronOre;
+    plsParams[1] = 2; // supply
+    plsParams[3] = 20000; // ILS max pasted onto PLS (legal cap is 10000)
+    plsParams[320] = 5_000_000; // 300 MW pasted onto PLS (legal max is 60 MW)
+
+    const holoParams = new Int32Array(2048);
+    holoParams[47] = 1;
+    holoParams[48] = -2; // negative color index -> normalized to uncolored (-1)
+
+    const bp = {
+      ...makeSingleAreaBlueprint([
+        makeBlueprintRecord(
+          0,
+          ItemId.PlanetaryLogisticsStation,
+          BUILDING_SPECS[ItemId.PlanetaryLogisticsStation].modelIndex,
+          { localOffsetX: 0, localOffsetY: -0.01, localOffsetZ: 0, parameters: plsParams },
+        ),
+        makeBlueprintRecord(1, ItemId.HoloBeacon, BUILDING_SPECS[ItemId.HoloBeacon].modelIndex, {
+          localOffsetX: 10,
+          localOffsetY: 24.04,
+          localOffsetZ: 0,
+          parameters: holoParams,
+          content: "\n\n\nhello",
+        }),
+      ]),
+      areas: [
+        {
+          index: 0,
+          parentIndex: -1,
+          tropicAnchor: 0,
+          areaSegments: 120,
+          anchorLocalOffsetX: 0,
+          anchorLocalOffsetY: 0,
+          width: 40,
+          height: 25,
+        },
+      ],
+    };
+
+    const imported = blueprintToFactory(bp);
+    const buildings = [...imported.buildings];
+    const pls = mustAt(buildings, 0);
+    if (pls.kind !== BuildingKind.PlanetaryLogisticsStation) {
+      throw new Error("Expected PlanetaryLogisticsStation");
+    }
+    expect(pls.maxChargePower).toBeCloseTo(60, 4);
+    expect(pls.storage[0]?.maxCount).toBe(10000);
+
+    const holo = mustAt(buildings, 1);
+    if (holo.kind !== BuildingKind.HoloBeacon) {
+      throw new Error("Expected HoloBeacon");
+    }
+    expect(holo.comment).toBe("hello");
+    expect(holo.commentColors.every((c) => c === undefined)).toBe(true);
   });
 });

@@ -9,17 +9,20 @@
  *   buildings link via `15 -> 14` (upper `inputObjIndex = lower`, `inputFromSlot = 15`,
  *   `inputToSlot = 14`), whereas `LogisticsDistributor` mounts on a depot via `13 -> 0`.
  * - Geometry validation on import: enforces DSP's squared-metre distance caps for belt-to-belt
- *   (`5.3`), belt-to-port (`16`, or `28` for OilExtractor), sorter-to-belt (`5`), and strict
- *   joint/yaw alignment for stacked buildings (including the mandatory 90-degree yaw offset of
- *   `DepotMkII` stacked onto `BattlefieldAnalysisBase`).
+ *   (`5.3`), belt-to-port (`16`, or `28` for OilExtractor), sorter-to-belt (`5`), and vertical
+ *   joint position tolerance for stacked buildings (allowing arbitrary upper-layer yaw on import).
  * - Sorter slot snapping: when importing `SlotToSorter` or `SorterToSlot`, snaps the sorter
- *   endpoint onto the exact computed world-grid slot pose so round-tripped blueprints stay
- *   within DSP's slot-coincidence tolerance.
+ *   endpoint onto the exact computed world-grid slot pose (with opposite belt-end lateral slide or
+ *   free-end reposition) so round-tripped blueprints stay within DSP's slot-coincidence tolerance.
  */
-import type { BlueprintBuilding } from "@dspws/blueprint";
-import { computeSlotWorldGridPosition } from "../buildings/connections.js";
+import type { BlueprintArea, BlueprintBuilding } from "@dspws/blueprint";
 import { getStackJointLocal } from "../buildings/stacking.js";
-import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
+import {
+  BUILDING_SPECS,
+  type BuildingItemId,
+  SPLITTER_MODEL_PORTS,
+  type SplitterModelIndex,
+} from "../catalog.js";
 import { FactoryError } from "../engine/error.js";
 import {
   BUILDING_FLAGS,
@@ -29,8 +32,35 @@ import {
   KIND_CODE,
   stackDirect,
 } from "../engine/factory-store.js";
-import { localOffsetToWorld } from "../math/planet.js";
-import { toWorld, type Vector3, vec3DistanceSq } from "../math/vec3.js";
+import {
+  calcLocalGridSize,
+  localDirectionToWorld,
+  localOffsetToWorld,
+  MAX_BUILDABLE_ROW,
+  sphericalBuildingQuat,
+  sphericalLocalQuatToWorld,
+  worldQuatToFactoryLocal,
+  worldToPlanetGrid,
+  wrapLongitude,
+} from "../math/planet.js";
+import {
+  type Quaternion,
+  quatMultiply,
+  quatNormalize,
+  quatToEulerYawPitchTilt,
+  toWorld,
+  transformVec3ByQuat,
+  type Vector3,
+  vec3Add,
+  vec3Cross,
+  vec3DistanceSq,
+  vec3Dot,
+  vec3LengthSq,
+  vec3Normalize,
+  vec3Scale,
+  vec3Sub,
+  yawQuaternion,
+} from "../math/vec3.js";
 import { invalidBlueprint } from "./settings.js";
 
 const BELT_CONNECTION_MAX_DIST_SQ = Math.fround(5.3);
@@ -38,7 +68,139 @@ const PORT_CONNECTION_MAX_DIST_SQ = Math.fround(16);
 const OIL_EXTRACTOR_PORT_CONNECTION_MAX_DIST_SQ = Math.fround(28);
 const SORTER_BELT_MAX_DIST_SQ = Math.fround(5);
 const STACK_POS_TOLERANCE_WORLD_SQ = Math.fround(1e-4);
-const STACK_YAW_TOLERANCE_DEG = Math.fround(1e-4);
+const UNIT_Z: Vector3 = { x: 0, y: 0, z: 1 };
+const QUAT_Y_180: Quaternion = { x: 0, y: 1, z: 0, w: 0 };
+const QUAT_Y_90: Quaternion = yawQuaternion(90);
+
+function isPoleWorld(w: Vector3): boolean {
+  return w.x * w.x + w.z * w.z < 5e-7;
+}
+
+function clampBuildableRow(y: number): number {
+  return Math.max(-MAX_BUILDABLE_ROW, Math.min(MAX_BUILDABLE_ROW, Math.fround(y)));
+}
+
+function isNonStationPortKind(kindCode: number): boolean {
+  return (
+    kindCode === KIND_CODE.RayReceiver ||
+    kindCode === KIND_CODE.Fractionator ||
+    kindCode === KIND_CODE.EnergyExchanger ||
+    kindCode === KIND_CODE.StorageTank ||
+    kindCode === KIND_CODE.Splitter ||
+    kindCode === KIND_CODE.AutomaticPiler ||
+    kindCode === KIND_CODE.MiningMachine ||
+    kindCode === KIND_CODE.WaterPump ||
+    kindCode === KIND_CODE.OilExtractor
+  );
+}
+
+function getFacilityPoseForwardWorld(
+  store: FactoryStore,
+  facSlot: number,
+  slotIndex: number,
+): Vector3 | null {
+  const itemId = (store.itemId[facSlot] ?? 0) as BuildingItemId;
+  const spec = BUILDING_SPECS[itemId];
+  if (spec === undefined || slotIndex < 0) return null;
+  const facPos = readSlotPos(store, facSlot);
+  const facYaw = store.yaw[facSlot] ?? 0;
+  if (slotIndex < spec.slotPoses.length) {
+    const slotPose = spec.slotPoses[slotIndex]!;
+    const worldRot = quatMultiply(sphericalBuildingQuat(facPos, facYaw), slotPose.rotation);
+    return vec3Normalize(transformVec3ByQuat(UNIT_Z, worldRot));
+  }
+  const kindCode = store.kind[facSlot] ?? 0;
+  const portSpecs =
+    kindCode === KIND_CODE.Splitter
+      ? SPLITTER_MODEL_PORTS[(38 + (store.variant[facSlot] ?? 0)) as SplitterModelIndex].portPoses
+      : spec.portPoses;
+  if (slotIndex < portSpecs.length) {
+    return localDirectionToWorld(facPos, facYaw, portSpecs[slotIndex]!.forward);
+  }
+  return null;
+}
+
+function alignPolarFacilityYaw(
+  store: FactoryStore,
+  facSlot: number,
+  slotIndex: number,
+  refFwdWorld: Vector3,
+): void {
+  const facWorld = toWorld(readSlotPos(store, facSlot));
+  if (!isPoleWorld(facWorld)) return;
+  const slotFwd = getFacilityPoseForwardWorld(store, facSlot, slotIndex);
+  if (slotFwd === null) return;
+  const sign = facWorld.y >= 0 ? 1 : -1;
+  const val = Math.max(-1, Math.min(1, vec3Dot(refFwdWorld, slotFwd)));
+  const cross = vec3Cross(refFwdWorld, { x: 0, y: sign, z: 0 });
+  // Match C# Mathf.Sign(0f) == +1 so 180-degree opposite ports rotate cleanly instead of stalling at 0.
+  const dirSign = vec3Dot(cross, slotFwd) >= 0 ? 1 : -1;
+  const angleDeg = ((Math.acos(val) * 180) / Math.PI) * dirSign;
+  const delta = Math.round(angleDeg / 18) * 18;
+  if (delta !== 0) {
+    store.yaw[facSlot] = Math.fround((store.yaw[facSlot] ?? 0) + delta);
+  }
+}
+
+function getBeltWorldRot(store: FactoryStore, beltSlot: number): Quaternion {
+  const pos = readSlotPos(store, beltSlot);
+  const yaw = store.yaw[beltSlot] ?? 0;
+  const tilt = store.tilt[beltSlot] ?? 0;
+  const base = sphericalBuildingQuat(pos, yaw);
+  if (tilt === 0) return base;
+  const half = (tilt * Math.PI) / 360;
+  return quatNormalize(quatMultiply(base, { x: 0, y: 0, z: Math.sin(half), w: Math.cos(half) }));
+}
+
+function copyBeltWorldRotToPole(
+  store: FactoryStore,
+  dstPoleSlot: number,
+  srcBeltSlot: number,
+): void {
+  const worldRot = getBeltWorldRot(store, srcBeltSlot);
+  const localRot = worldQuatToFactoryLocal(readSlotPos(store, dstPoleSlot), worldRot);
+  const euler = quatToEulerYawPitchTilt(localRot);
+  store.yaw[dstPoleSlot] = euler.yaw;
+  store.tilt[dstPoleSlot] = euler.tilt;
+}
+
+function writeSorterInPose(
+  store: FactoryStore,
+  sorterSlot: number,
+  pos: Vector3,
+  worldRot: Quaternion,
+): void {
+  store.posX[sorterSlot] = pos.x;
+  store.posY[sorterSlot] = pos.y;
+  store.posZ[sorterSlot] = pos.z;
+  const sIdx = store.sparseIndex[sorterSlot] ?? -1;
+  if (sIdx >= 0) {
+    const localRot = worldQuatToFactoryLocal(pos, worldRot);
+    store.sorterPool.inRotX[sIdx] = localRot.x;
+    store.sorterPool.inRotY[sIdx] = localRot.y;
+    store.sorterPool.inRotZ[sIdx] = localRot.z;
+    store.sorterPool.inRotW[sIdx] = localRot.w;
+  }
+}
+
+function writeSorterOutPose(
+  store: FactoryStore,
+  sorterSlot: number,
+  pos: Vector3,
+  worldRot: Quaternion,
+): void {
+  store.endPosX[sorterSlot] = pos.x;
+  store.endPosY[sorterSlot] = pos.y;
+  store.endPosZ[sorterSlot] = pos.z;
+  const sIdx = store.sparseIndex[sorterSlot] ?? -1;
+  if (sIdx >= 0) {
+    const localRot = worldQuatToFactoryLocal(pos, worldRot);
+    store.sorterPool.outRotX[sIdx] = localRot.x;
+    store.sorterPool.outRotY[sIdx] = localRot.y;
+    store.sorterPool.outRotZ[sIdx] = localRot.z;
+    store.sorterPool.outRotW[sIdx] = localRot.w;
+  }
+}
 
 function getPortConnectionMaxDistSq(kindCode: number): number {
   return kindCode === KIND_CODE.OilExtractor
@@ -79,13 +241,6 @@ function getPortStride(store: FactoryStore, slot: number): number {
 function hasSlots(store: FactoryStore, slot: number): boolean {
   const itemId = (store.itemId[slot] ?? 0) as BuildingItemId;
   return (BUILDING_SPECS[itemId]?.slotPoses.length ?? 0) > 0;
-}
-
-function yawDeltaDegrees(upperYaw: number, lowerYaw: number): number {
-  let delta = Math.fround((upperYaw - lowerYaw) % 360);
-  if (delta > 180) delta -= 360;
-  else if (delta < -180) delta += 360;
-  return Math.abs(delta);
 }
 
 function validateOffsetInt8(offset: number, index: number, label: string): number {
@@ -129,7 +284,8 @@ function applyStackLink(
       (bottomKind === KIND_CODE.DepotMkI || bottomKind === KIND_CODE.Splitter)) ||
     (topKind === KIND_CODE.DepotMkII && bottomKind === KIND_CODE.DepotMkII) ||
     (topKind === KIND_CODE.StorageTank && bottomKind === KIND_CODE.StorageTank) ||
-    (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler);
+    (topKind === KIND_CODE.AutomaticPiler && bottomKind === KIND_CODE.AutomaticPiler) ||
+    (topKind === KIND_CODE.SprayCoater && bottomKind === KIND_CODE.SprayCoater);
 
   if (!isSupportedPair) {
     throw invalidBlueprint(`Unsupported stacking pair (${edge.fromIdx} -> ${edge.toIdx}).`);
@@ -146,20 +302,9 @@ function applyStackLink(
   }
 
   const bottomYaw = store.yaw[bottomSlot] ?? 0;
-  const topYaw = store.yaw[topSlot] ?? 0;
-  if (isBattleBaseDepotPair) {
-    if (Math.abs(yawDeltaDegrees(topYaw, bottomYaw) - 90) > STACK_YAW_TOLERANCE_DEG) {
-      throw invalidBlueprint(
-        `Stacked Depot Mk.II (${edge.fromIdx} -> ${edge.toIdx}) must be rotated 90 degrees relative to Battlefield Analysis Base.`,
-      );
-    }
-    // Splitters permit arbitrary yaw differences when stacked in DSP.
-  } else if (!isSplitterPair && yawDeltaDegrees(topYaw, bottomYaw) > STACK_YAW_TOLERANCE_DEG) {
-    throw invalidBlueprint(
-      `Stacked building (${edge.fromIdx} -> ${edge.toIdx}) yaw differs from underlying building.`,
-    );
-  }
-
+  // Why: DSP's blueprint paste applies stacked buildings without rejecting upper-layer yaw
+  // differences (e.g. opposite-direction AutomaticPiler stacks), so import only validates the
+  // vertical joint position.
   const expectedWorld = localOffsetToWorld(
     readSlotPos(store, bottomSlot),
     bottomYaw,
@@ -175,14 +320,32 @@ function applyStackLink(
   }
 
   if (topKind === KIND_CODE.Lab) {
-    const syncMask = BUILDING_FLAGS.RESEARCH_MODE | BUILDING_FLAGS.FORCE_ACCELERATION;
-    if (
-      (store.recipeId[topSlot] ?? 0) !== (store.recipeId[bottomSlot] ?? 0) ||
-      ((store.flags[topSlot] ?? 0) & syncMask) !== ((store.flags[bottomSlot] ?? 0) & syncMask)
-    ) {
-      throw invalidBlueprint(
-        `Conflicting Lab recipe/mode settings in stack (${edge.fromIdx} -> ${edge.toIdx}).`,
-      );
+    // Match DSP FindLabFunctionsForBuild: if the base Lab is idle while an upper Lab carries an
+    // active recipe or research mode, promote the upper setting onto the base before syncing.
+    let baseBottom = bottomSlot;
+    while (true) {
+      const nextBottom = store.stackBottomSlot[baseBottom] ?? -1;
+      if (nextBottom < 0) break;
+      baseBottom = nextBottom;
+    }
+    const baseRecipe = store.recipeId[baseBottom] ?? 0;
+    const baseFlags = store.flags[baseBottom] ?? 0;
+    const baseIdle = baseRecipe === 0 && (baseFlags & BUILDING_FLAGS.RESEARCH_MODE) === 0;
+    const topRecipe = store.recipeId[topSlot] ?? 0;
+    const topFlags = store.flags[topSlot] ?? 0;
+    const topActive = topRecipe !== 0 || (topFlags & BUILDING_FLAGS.RESEARCH_MODE) !== 0;
+    if (baseIdle && topActive) {
+      const syncMask = BUILDING_FLAGS.RESEARCH_MODE | BUILDING_FLAGS.FORCE_ACCELERATION;
+      // Walk the entire bottom chain (not just baseBottom) so 3+ layer stacks keep intermediate
+      // idle layers synchronized before stackDirect propagates upward from topSlot.
+      let syncCursor = baseBottom;
+      while (syncCursor >= 0) {
+        const curFlags = store.flags[syncCursor] ?? 0;
+        store.recipeId[syncCursor] = topRecipe;
+        store.flags[syncCursor] = (curFlags & ~syncMask) | (topFlags & syncMask);
+        if (syncCursor === bottomSlot) break;
+        syncCursor = store.stackTopSlot[syncCursor] ?? -1;
+      }
     }
   }
 
@@ -301,10 +464,6 @@ function applyNonStackEdge(
     Number.isInteger(edge.fromSlot)
   ) {
     wrapDirectOp(() => {
-      const worldSlot = computeSlotWorldGridPosition(store, fromSlot, edge.fromSlot);
-      store.posX[toSlot] = worldSlot.x;
-      store.posY[toSlot] = worldSlot.y;
-      store.posZ[toSlot] = worldSlot.z;
       connectEdgeDirect(store, EDGE_KIND.SlotToSorter, fromSlot, edge.fromSlot, toSlot, 1, 0);
     }, `Invalid slot-to-sorter connection (${edge.fromIdx}:${edge.fromSlot} -> ${edge.toIdx})`);
     return;
@@ -317,10 +476,6 @@ function applyNonStackEdge(
     Number.isInteger(edge.toSlot)
   ) {
     wrapDirectOp(() => {
-      const worldSlot = computeSlotWorldGridPosition(store, toSlot, edge.toSlot);
-      store.endPosX[fromSlot] = worldSlot.x;
-      store.endPosY[fromSlot] = worldSlot.y;
-      store.endPosZ[fromSlot] = worldSlot.z;
       connectEdgeDirect(store, EDGE_KIND.SorterToSlot, fromSlot, 0, toSlot, edge.toSlot, 0);
     }, `Invalid sorter-to-slot connection (${edge.fromIdx} -> ${edge.toIdx}:${edge.toSlot})`);
     return;
@@ -328,6 +483,17 @@ function applyNonStackEdge(
 
   const fromStride = getPortStride(store, fromSlot);
   if (fromStride > 0 && toKind === KIND_CODE.ConveyorBelt) {
+    // DSP's cover-paste loop can write out-of-range port slots (< 16) on non-station buildings;
+    // components ignore those inert slots at runtime.
+    if (
+      edge.toSlot === 1 &&
+      Number.isInteger(edge.fromSlot) &&
+      edge.fromSlot >= fromStride &&
+      edge.fromSlot < 16 &&
+      isNonStationPortKind(fromKind)
+    ) {
+      return;
+    }
     if (
       !Number.isInteger(edge.fromSlot) ||
       edge.fromSlot < 0 ||
@@ -356,6 +522,15 @@ function applyNonStackEdge(
 
   const toStride = getPortStride(store, toSlot);
   if (fromKind === KIND_CODE.ConveyorBelt && toStride > 0) {
+    if (
+      edge.fromSlot === 0 &&
+      Number.isInteger(edge.toSlot) &&
+      edge.toSlot >= toStride &&
+      edge.toSlot < 16 &&
+      isNonStationPortKind(toKind)
+    ) {
+      return;
+    }
     if (
       edge.fromSlot !== 0 ||
       !Number.isInteger(edge.toSlot) ||
@@ -388,29 +563,57 @@ function applyNonStackEdge(
 }
 
 /**
- * Deduplicates and restores all native blueprint stacking links (`15 -> 14`) and cargo connections.
+ * Deduplicates and restores all native blueprint stacking links (`15 -> 14`), polar `18°`
+ * alignments, sorter slot-snapping/lateral slides, and cargo connections.
  */
 export function importConnectionsAndStacks(
   store: FactoryStore,
   records: readonly BlueprintBuilding[],
   slotByIndex: Int32Array,
+  areas: readonly BlueprintArea[] = [],
+  wrapX = false,
+  recordRedirect: Int32Array | null = null,
 ): void {
   const seen = new Set<string>();
   const stacks: RawNativeEdge[] = [];
   const edges: RawNativeEdge[] = [];
 
-  const enqueue = (fromIdx: number, fromSlot: number, toIdx: number, toSlot: number): void => {
+  const enqueue = (
+    rawFromIdx: number,
+    fromSlot: number,
+    rawToIdx: number,
+    toSlot: number,
+  ): void => {
     if (
-      !Number.isInteger(fromIdx) ||
-      !Number.isInteger(toIdx) ||
+      !Number.isInteger(rawFromIdx) ||
+      !Number.isInteger(rawToIdx) ||
       !Number.isInteger(fromSlot) ||
       !Number.isInteger(toSlot) ||
-      fromIdx < 0 ||
-      fromIdx >= records.length ||
-      toIdx < 0 ||
-      toIdx >= records.length
+      rawFromIdx < 0 ||
+      rawFromIdx >= records.length ||
+      rawToIdx < 0 ||
+      rawToIdx >= records.length
     ) {
-      throw invalidBlueprint(`Invalid blueprint connection reference (${fromIdx} -> ${toIdx}).`);
+      throw invalidBlueprint(
+        `Invalid blueprint connection reference (${rawFromIdx} -> ${rawToIdx}).`,
+      );
+    }
+    let fromIdx = rawFromIdx;
+    let toIdx = rawToIdx;
+    if (recordRedirect !== null) {
+      for (let hop = 0; hop < 8; hop += 1) {
+        const next = recordRedirect[fromIdx] ?? fromIdx;
+        if (next === fromIdx) break;
+        fromIdx = next;
+      }
+      for (let hop = 0; hop < 8; hop += 1) {
+        const next = recordRedirect[toIdx] ?? toIdx;
+        if (next === toIdx) break;
+        toIdx = next;
+      }
+      if (fromIdx === toIdx) {
+        return;
+      }
     }
     let keyFromSlot = fromSlot;
     let keyToSlot = toSlot;
@@ -468,6 +671,341 @@ export function importConnectionsAndStacks(
     const bottomSlot = slotByIndex[st.fromIdx] ?? -1;
     const topSlot = slotByIndex[st.toIdx] ?? -1;
     applyStackLink(store, bottomSlot, topSlot, st);
+  }
+
+  // Build quick per-slot edge lookups for polar alignment and sorter slot-snapping passes.
+  const hasPolarArea = areas.some((a) => a.areaSegments === 4);
+  const inEdgeBySorter = new Map<number, RawNativeEdge>();
+  const outEdgeBySorter = new Map<number, RawNativeEdge>();
+  const inEdgeByBelt = hasPolarArea ? new Map<number, RawNativeEdge>() : null;
+  const outEdgeByBelt = hasPolarArea ? new Map<number, RawNativeEdge>() : null;
+
+  for (let i = 0; i < edges.length; i += 1) {
+    const edge = edges[i]!;
+    const fromSlot = slotByIndex[edge.fromIdx] ?? -1;
+    const toSlot = slotByIndex[edge.toIdx] ?? -1;
+    const fromKind = fromSlot >= 0 ? (store.kind[fromSlot] ?? -1) : -1;
+    const toKind = toSlot >= 0 ? (store.kind[toSlot] ?? -1) : -1;
+    if (toKind === KIND_CODE.Sorter && edge.toSlot === 1 && !inEdgeBySorter.has(toSlot)) {
+      inEdgeBySorter.set(toSlot, edge);
+    }
+    if (fromKind === KIND_CODE.Sorter && edge.fromSlot === 0 && !outEdgeBySorter.has(fromSlot)) {
+      outEdgeBySorter.set(fromSlot, edge);
+    }
+    if (inEdgeByBelt !== null && outEdgeByBelt !== null) {
+      const fromIsPolar = areas[records[edge.fromIdx]?.areaIndex ?? -1]?.areaSegments === 4;
+      const toIsPolar = areas[records[edge.toIdx]?.areaIndex ?? -1]?.areaSegments === 4;
+      if (fromIsPolar || toIsPolar) {
+        if (toKind === KIND_CODE.ConveyorBelt && !inEdgeByBelt.has(toSlot)) {
+          inEdgeByBelt.set(toSlot, edge);
+        }
+        if (fromKind === KIND_CODE.ConveyorBelt && !outEdgeByBelt.has(fromSlot)) {
+          outEdgeByBelt.set(fromSlot, edge);
+        }
+      }
+    }
+  }
+
+  // Pass 1: Polar (areaSegments === 4) facility 18-degree yaw realignment BEFORE sorter slot-snap
+  // so sorters snap onto the realigned polar facility slots rather than stale pre-rotation slots.
+  if (hasPolarArea && inEdgeByBelt !== null && outEdgeByBelt !== null) {
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      if (rec === undefined || (recordRedirect !== null && recordRedirect[i] !== i)) continue;
+      if (areas[rec.areaIndex]?.areaSegments !== 4) continue;
+      const s = slotByIndex[i] ?? -1;
+      if (s < 0) continue;
+      const k = store.kind[s] ?? -1;
+      if (k === KIND_CODE.ConveyorBelt) {
+        const beltFwd = localDirectionToWorld(readSlotPos(store, s), store.yaw[s] ?? 0, UNIT_Z);
+        const inEdge = inEdgeByBelt.get(s);
+        if (inEdge !== undefined) {
+          const inSlot = slotByIndex[inEdge.fromIdx] ?? -1;
+          const inKind = inSlot >= 0 ? (store.kind[inSlot] ?? -1) : -1;
+          if (inSlot >= 0 && inKind !== KIND_CODE.ConveyorBelt && inKind !== KIND_CODE.Sorter) {
+            alignPolarFacilityYaw(store, inSlot, inEdge.fromSlot, beltFwd);
+          }
+        }
+        const outEdge = outEdgeByBelt.get(s);
+        if (outEdge !== undefined) {
+          const outSlot = slotByIndex[outEdge.toIdx] ?? -1;
+          const outKind = outSlot >= 0 ? (store.kind[outSlot] ?? -1) : -1;
+          if (outSlot >= 0 && outKind !== KIND_CODE.ConveyorBelt && outKind !== KIND_CODE.Sorter) {
+            alignPolarFacilityYaw(store, outSlot, outEdge.toSlot, vec3Scale(beltFwd, -1));
+          }
+        }
+      } else if (k === KIND_CODE.Sorter) {
+        const sIdx = store.sparseIndex[s] ?? -1;
+        if (sIdx < 0) continue;
+        const inRotLocal: Quaternion = {
+          x: store.sorterPool.inRotX[sIdx] ?? 0,
+          y: store.sorterPool.inRotY[sIdx] ?? 0,
+          z: store.sorterPool.inRotZ[sIdx] ?? 0,
+          w: store.sorterPool.inRotW[sIdx] ?? 1,
+        };
+        const sorterFwd = transformVec3ByQuat(
+          UNIT_Z,
+          sphericalLocalQuatToWorld(readSlotPos(store, s), inRotLocal),
+        );
+        const inEdge = inEdgeBySorter.get(s);
+        if (inEdge !== undefined) {
+          const inSlot = slotByIndex[inEdge.fromIdx] ?? -1;
+          if (inSlot >= 0 && (store.kind[inSlot] ?? -1) !== KIND_CODE.ConveyorBelt) {
+            alignPolarFacilityYaw(store, inSlot, inEdge.fromSlot, sorterFwd);
+          }
+        }
+        const outEdge = outEdgeBySorter.get(s);
+        if (outEdge !== undefined) {
+          const outSlot = slotByIndex[outEdge.toIdx] ?? -1;
+          if (outSlot >= 0 && (store.kind[outSlot] ?? -1) !== KIND_CODE.ConveyorBelt) {
+            alignPolarFacilityYaw(store, outSlot, outEdge.toSlot, vec3Scale(sorterFwd, -1));
+          }
+        }
+      }
+    }
+  }
+
+  // Pass 2: Sorter slot-snap, rotation alignment, opposite belt-end lateral slide & free-end
+  // reposition (DSP BlueprintUtils.RefreshBuildPreview).
+  for (let i = 0; i < records.length; i += 1) {
+    const sorterSlot = slotByIndex[i] ?? -1;
+    if (sorterSlot < 0 || (store.kind[sorterSlot] ?? -1) !== KIND_CODE.Sorter) continue;
+    const sIdx = store.sparseIndex[sorterSlot] ?? -1;
+    if (sIdx < 0) continue;
+    const sp = store.sorterPool;
+    const span = sp.nativeSpan[sIdx] || 1;
+    const inEdge = inEdgeBySorter.get(sorterSlot);
+    const outEdge = outEdgeBySorter.get(sorterSlot);
+
+    // Input slot-snap
+    if (inEdge !== undefined && inEdge.toSlot === 1) {
+      const inFacSlot = slotByIndex[inEdge.fromIdx] ?? -1;
+      const inFacItemId = (store.itemId[inFacSlot] ?? 0) as BuildingItemId;
+      const inFacSpec = inFacSlot >= 0 ? BUILDING_SPECS[inFacItemId] : undefined;
+      const inSlotPose =
+        inFacSpec !== undefined &&
+        (store.kind[inFacSlot] ?? -1) !== KIND_CODE.ConveyorBelt &&
+        inEdge.fromSlot >= 0 &&
+        inEdge.fromSlot < inFacSpec.slotPoses.length
+          ? inFacSpec.slotPoses[inEdge.fromSlot]
+          : undefined;
+      if (inSlotPose !== undefined) {
+        const facPos = readSlotPos(store, inFacSlot);
+        const facYaw = store.yaw[inFacSlot] ?? 0;
+        const facWorld = toWorld(facPos);
+        const facQuat = sphericalBuildingQuat(facPos, facYaw);
+        const slotWorld = vec3Add(facWorld, transformVec3ByQuat(inSlotPose.position, facQuat));
+        const slotRotWorld = quatNormalize(quatMultiply(facQuat, inSlotPose.rotation));
+        const slotFwdWorld = vec3Normalize(transformVec3ByQuat(UNIT_Z, slotRotWorld));
+        const oldInWorld = toWorld(readSlotPos(store, sorterSlot));
+        const slotDeltaWorld = vec3Sub(slotWorld, oldInWorld);
+
+        const rawSnappedIn = worldToPlanetGrid(slotWorld, facPos.x);
+        const snappedIn: Vector3 = {
+          x: wrapX ? wrapLongitude(rawSnappedIn.x) : rawSnappedIn.x,
+          y: clampBuildableRow(rawSnappedIn.y),
+          z: rawSnappedIn.z,
+        };
+        writeSorterInPose(store, sorterSlot, snappedIn, slotRotWorld);
+
+        if (outEdge !== undefined) {
+          const outTargetSlot = slotByIndex[outEdge.toIdx] ?? -1;
+          if (outTargetSlot >= 0 && (store.kind[outTargetSlot] ?? -1) === KIND_CODE.ConveyorBelt) {
+            const outPos = readSorterEndPos(store, sorterSlot, "out");
+            const outWorld = toWorld(outPos);
+            const spanVec = vec3Sub(outWorld, slotWorld);
+            const beltFwd = localDirectionToWorld(
+              readSlotPos(store, outTargetSlot),
+              store.yaw[outTargetSlot] ?? 0,
+              UNIT_Z,
+            );
+            if (
+              vec3LengthSq(spanVec) > 1e-10 &&
+              Math.abs(vec3Dot(vec3Normalize(spanVec), beltFwd)) < 0.5
+            ) {
+              const outRotLocal: Quaternion = {
+                x: sp.outRotX[sIdx] ?? 0,
+                y: sp.outRotY[sIdx] ?? 0,
+                z: sp.outRotZ[sIdx] ?? 0,
+                w: sp.outRotW[sIdx] ?? 1,
+              };
+              const outRotWorld = sphericalLocalQuatToWorld(outPos, outRotLocal);
+              const outFwdWorld = vec3Normalize(transformVec3ByQuat(UNIT_Z, outRotWorld));
+              const shift = vec3Sub(
+                slotDeltaWorld,
+                vec3Scale(outFwdWorld, vec3Dot(slotDeltaWorld, outFwdWorld)),
+              );
+              const newOutWorld = vec3Add(outWorld, shift);
+              const rawNewOut = worldToPlanetGrid(newOutWorld, outPos.x);
+              const newOut: Vector3 = {
+                x: wrapX ? wrapLongitude(rawNewOut.x) : rawNewOut.x,
+                y: clampBuildableRow(rawNewOut.y),
+                z: rawNewOut.z,
+              };
+              writeSorterOutPose(store, sorterSlot, newOut, outRotWorld);
+            }
+          }
+        } else {
+          const localGridSize = calcLocalGridSize(facWorld, slotFwdWorld);
+          const newOutWorld = vec3Add(slotWorld, vec3Scale(slotFwdWorld, localGridSize * span));
+          const rawNewOut = worldToPlanetGrid(newOutWorld, snappedIn.x);
+          const newOut: Vector3 = {
+            x: wrapX ? wrapLongitude(rawNewOut.x) : rawNewOut.x,
+            y: clampBuildableRow(rawNewOut.y),
+            z: rawNewOut.z,
+          };
+          writeSorterOutPose(store, sorterSlot, newOut, slotRotWorld);
+        }
+      }
+    }
+
+    // Output slot-snap
+    if (outEdge !== undefined && outEdge.fromSlot === 0) {
+      const outFacSlot = slotByIndex[outEdge.toIdx] ?? -1;
+      const outFacItemId = (store.itemId[outFacSlot] ?? 0) as BuildingItemId;
+      const outFacSpec = outFacSlot >= 0 ? BUILDING_SPECS[outFacItemId] : undefined;
+      const outSlotPose =
+        outFacSpec !== undefined &&
+        (store.kind[outFacSlot] ?? -1) !== KIND_CODE.ConveyorBelt &&
+        outEdge.toSlot >= 0 &&
+        outEdge.toSlot < outFacSpec.slotPoses.length
+          ? outFacSpec.slotPoses[outEdge.toSlot]
+          : undefined;
+      if (outSlotPose !== undefined) {
+        const facPos = readSlotPos(store, outFacSlot);
+        const facYaw = store.yaw[outFacSlot] ?? 0;
+        const facWorld = toWorld(facPos);
+        const facQuat = sphericalBuildingQuat(facPos, facYaw);
+        const slotWorld = vec3Add(facWorld, transformVec3ByQuat(outSlotPose.position, facQuat));
+        const slotRotWorld = quatNormalize(quatMultiply(facQuat, outSlotPose.rotation));
+        const slotRotFlipped = quatNormalize(quatMultiply(slotRotWorld, QUAT_Y_180));
+        const slotFwdWorld = vec3Normalize(transformVec3ByQuat(UNIT_Z, slotRotWorld));
+        const oldOutWorld = toWorld(readSorterEndPos(store, sorterSlot, "out"));
+        const slotDeltaWorld = vec3Sub(slotWorld, oldOutWorld);
+
+        const rawSnappedOut = worldToPlanetGrid(slotWorld, facPos.x);
+        const snappedOut: Vector3 = {
+          x: wrapX ? wrapLongitude(rawSnappedOut.x) : rawSnappedOut.x,
+          y: clampBuildableRow(rawSnappedOut.y),
+          z: rawSnappedOut.z,
+        };
+        writeSorterOutPose(store, sorterSlot, snappedOut, slotRotFlipped);
+
+        if (inEdge !== undefined) {
+          const inTargetSlot = slotByIndex[inEdge.fromIdx] ?? -1;
+          if (inTargetSlot >= 0 && (store.kind[inTargetSlot] ?? -1) === KIND_CODE.ConveyorBelt) {
+            const inPos = readSlotPos(store, sorterSlot);
+            const inWorld = toWorld(inPos);
+            const spanVec = vec3Sub(slotWorld, inWorld);
+            const beltFwd = localDirectionToWorld(
+              readSlotPos(store, inTargetSlot),
+              store.yaw[inTargetSlot] ?? 0,
+              UNIT_Z,
+            );
+            if (
+              vec3LengthSq(spanVec) > 1e-10 &&
+              Math.abs(vec3Dot(vec3Normalize(spanVec), beltFwd)) < 0.5
+            ) {
+              const inRotLocal: Quaternion = {
+                x: sp.inRotX[sIdx] ?? 0,
+                y: sp.inRotY[sIdx] ?? 0,
+                z: sp.inRotZ[sIdx] ?? 0,
+                w: sp.inRotW[sIdx] ?? 1,
+              };
+              const inRotWorld = sphericalLocalQuatToWorld(inPos, inRotLocal);
+              const inFwdWorld = vec3Normalize(transformVec3ByQuat(UNIT_Z, inRotWorld));
+              const shift = vec3Sub(
+                slotDeltaWorld,
+                vec3Scale(inFwdWorld, vec3Dot(slotDeltaWorld, inFwdWorld)),
+              );
+              const newInWorld = vec3Add(inWorld, shift);
+              const rawNewIn = worldToPlanetGrid(newInWorld, inPos.x);
+              const newIn: Vector3 = {
+                x: wrapX ? wrapLongitude(rawNewIn.x) : rawNewIn.x,
+                y: clampBuildableRow(rawNewIn.y),
+                z: rawNewIn.z,
+              };
+              writeSorterInPose(store, sorterSlot, newIn, inRotWorld);
+            }
+          }
+        } else {
+          const localGridSize = calcLocalGridSize(facWorld, slotFwdWorld);
+          const newInWorld = vec3Add(slotWorld, vec3Scale(slotFwdWorld, localGridSize * span));
+          const rawNewIn = worldToPlanetGrid(newInWorld, snappedOut.x);
+          const newIn: Vector3 = {
+            x: wrapX ? wrapLongitude(rawNewIn.x) : rawNewIn.x,
+            y: clampBuildableRow(rawNewIn.y),
+            z: rawNewIn.z,
+          };
+          writeSorterInPose(store, sorterSlot, newIn, slotRotFlipped);
+        }
+      }
+    }
+  }
+
+  // Pass 3a: Polar belt-to-belt world rotation sync (BlueprintUtils.RefreshBuildPreview).
+  // Runs completely before Pass 3b so sorters always observe post-sync pole belt orientations.
+  if (hasPolarArea && outEdgeByBelt !== null) {
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      if (rec === undefined || (recordRedirect !== null && recordRedirect[i] !== i)) continue;
+      if (areas[rec.areaIndex]?.areaSegments !== 4) continue;
+      const s = slotByIndex[i] ?? -1;
+      if (s < 0 || (store.kind[s] ?? -1) !== KIND_CODE.ConveyorBelt) continue;
+      const outEdge = outEdgeByBelt.get(s);
+      if (outEdge !== undefined) {
+        const outSlot = slotByIndex[outEdge.toIdx] ?? -1;
+        if (outSlot >= 0 && (store.kind[outSlot] ?? -1) === KIND_CODE.ConveyorBelt) {
+          if (isPoleWorld(toWorld(readSlotPos(store, s)))) {
+            copyBeltWorldRotToPole(store, s, outSlot);
+          }
+          if (isPoleWorld(toWorld(readSlotPos(store, outSlot)))) {
+            copyBeltWorldRotToPole(store, outSlot, s);
+          }
+        }
+      }
+    }
+
+    // Pass 3b: Polar belt-to-sorter rotation sync (BlueprintUtils.RefreshBuildPreview).
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      if (rec === undefined || (recordRedirect !== null && recordRedirect[i] !== i)) continue;
+      if (areas[rec.areaIndex]?.areaSegments !== 4) continue;
+      const s = slotByIndex[i] ?? -1;
+      if (s < 0 || (store.kind[s] ?? -1) !== KIND_CODE.Sorter) continue;
+      const inEdge = inEdgeBySorter.get(s);
+      if (inEdge !== undefined) {
+        const inSlot = slotByIndex[inEdge.fromIdx] ?? -1;
+        if (
+          inSlot >= 0 &&
+          (store.kind[inSlot] ?? -1) === KIND_CODE.ConveyorBelt &&
+          isPoleWorld(toWorld(readSlotPos(store, inSlot)))
+        ) {
+          writeSorterInPose(
+            store,
+            s,
+            readSlotPos(store, s),
+            quatMultiply(getBeltWorldRot(store, inSlot), QUAT_Y_90),
+          );
+        }
+      }
+      const outEdge = outEdgeBySorter.get(s);
+      if (outEdge !== undefined) {
+        const outSlot = slotByIndex[outEdge.toIdx] ?? -1;
+        if (
+          outSlot >= 0 &&
+          (store.kind[outSlot] ?? -1) === KIND_CODE.ConveyorBelt &&
+          isPoleWorld(toWorld(readSlotPos(store, outSlot)))
+        ) {
+          writeSorterOutPose(
+            store,
+            s,
+            readSorterEndPos(store, s, "out"),
+            quatMultiply(getBeltWorldRot(store, outSlot), QUAT_Y_90),
+          );
+        }
+      }
+    }
   }
 
   for (let i = 0; i < edges.length; i += 1) {

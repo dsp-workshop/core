@@ -18,7 +18,7 @@
 - 建筑句柄自带按版本号缓存的懒解析方法，包括传送带贝塞尔中心线（`resolvePath()`）、主输入带（`resolveMainInputBelt()`）、带挂附属建筑（`resolveAttachedTrafficMonitors()` / `resolveAttachedSprayCoaters()` / `resolveAttachedTurrets()`）、电网互联与供电覆盖（`resolveConnectedPowerNodes()` / `resolvePoweredBuildings()` / `resolvePowerSuppliers()`）以及采矿、抽水作业范围等。
 - `diagnoseFactory(view)` 和 `diagnoseMerge(target, source, options)` 在统一球面行星模型下实现 30 项原版蓝图粘贴规则，涵盖三维建造碰撞、原版 `BELT_OVERLAP` 去重桶、地面/堆叠/储物仓支撑、高度与经纬度边界、多分区回归线对齐/比例/空间规则、带口/槽位冲突、分拣器跨度与偏角、各类设施最小间距、弹射器弹道净空以及单星数量上限。
 - `encodeFactory` / `decodeFactory` 可将完整工厂或过滤视图序列化为带 CRC-32 校验的未压缩 `"DSPW"` v1 二进制快照。
-- `blueprintToFactory` 与 `factoryToBlueprint` 支持全部 23 个行星纬度分区（含南北极冠）的单区域与多区域原生蓝图互转，保留全部 48 类建筑、垂直传送带微坡度拟合、分拣器双端欧拉角姿态、物流塔/配送器/炮塔/基站/信标/监测器参数、堆叠关系以及原生回归线分区切分与重构。
+- `blueprintToFactory` 与 `factoryToBlueprint` 支持全部 23 个行星纬度分区（含南北极冠）的单区域与多区域原生蓝图互转，保留全部 48 类建筑、导入原样保留垂直传送带坐标（导出时补回微坡度偏移）、分拣器双端欧拉角姿态、物流塔/配送器/炮塔/基站/信标/监测器参数、堆叠关系以及原生回归线分区切分与重构。
 
 ## 安装
 

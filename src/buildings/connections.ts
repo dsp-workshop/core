@@ -19,8 +19,8 @@
  * - Native DSP allows any building port to attach a belt in either direction (input or output),
  *   so `connectBeltToPort`, `connectPortToBelt`, and `reverseBeltChain` intentionally do not
  *   enforce fixed-direction ports.
- * - Multi-level Lab rule: only the bottom layer of a Lab stack (`stackBottomSlot < 0`) may
- *   connect sorters to its slots; upper layers inherit items vertically from below.
+ * - Multi-level Lab rule: every layer of a Lab stack may connect sorters to its slots (matching
+ *   vanilla Shift-copy stacking onto elevated belts); power and recipe/mode sync remain stack-wide.
  * - Idempotency & transactionality: connecting an already-identical edge is a no-op, whereas
  *   conflicting endpoints throw `INVALID_STATE` or `OUT_OF_RANGE` before mutating `EditSession`.
  */
@@ -492,16 +492,6 @@ export function connectSlotToSorter(
     throw new FactoryError(FactoryErrorCode.INVALID_STATE, "A building cannot connect to itself.");
   }
 
-  if (
-    (store.kind[buildingSlot] ?? 0) === KIND_CODE.Lab &&
-    (store.stackBottomSlot[buildingSlot] ?? -1) >= 0
-  ) {
-    throw new FactoryError(
-      FactoryErrorCode.INVALID_STATE,
-      "Only the bottom lab layer can connect sorter slots.",
-    );
-  }
-
   const slotState = readSlotState(store, buildingSlot, slotIndex);
   const sIdx = store.sparseIndex[sorterSlot] ?? -1;
   if (sIdx < 0) {
@@ -568,16 +558,6 @@ export function connectSorterToSlot(
   const buildingSlot = requireSlot(store, slotBuildingId);
   if (sorterSlot === buildingSlot) {
     throw new FactoryError(FactoryErrorCode.INVALID_STATE, "A building cannot connect to itself.");
-  }
-
-  if (
-    (store.kind[buildingSlot] ?? 0) === KIND_CODE.Lab &&
-    (store.stackBottomSlot[buildingSlot] ?? -1) >= 0
-  ) {
-    throw new FactoryError(
-      FactoryErrorCode.INVALID_STATE,
-      "Only the bottom lab layer can connect sorter slots.",
-    );
   }
 
   const slotState = readSlotState(store, buildingSlot, slotIndex);

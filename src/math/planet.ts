@@ -24,9 +24,11 @@ import {
   type Vector3,
   vec3Add,
   vec3Cross,
+  vec3Dot,
   vec3Length,
   vec3LengthSq,
   vec3Normalize,
+  vec3Sub,
   yawQuaternion,
 } from "./vec3.js";
 
@@ -467,4 +469,80 @@ export function computeSphericalSlotGrid(
 ): Vector3 {
   const slotWorld = computeSphericalSlotWorld(buildingPos, yawDeg, slotLocalPos);
   return worldToPlanetGrid(slotWorld, buildingPos.x);
+}
+
+/** Returns the DSP longitude segment count for a zero-based 5-row latitude index (`segIdx`). */
+export function longitudeSegmentsForLatitudeIndex(segIdx: number): number {
+  const row = segIdx <= 0 ? 0 : Math.min(250, segIdx * 5 + 1);
+  for (let i = 0; i < PLANET_BANDS.length; i += 1) {
+    const band = PLANET_BANDS[i]!;
+    if (row <= band.lastRow) {
+      return band.areaSegments;
+    }
+  }
+  return 4;
+}
+
+/**
+ * Computes sorter span in native latitude-band-weighted grid segments, matching DSP's
+ * `PlanetGrid.CalcSegmentsAcross(posR, posA, posB)` for the standard 200-segment planet.
+ */
+export function calcSegmentsAcross(
+  refWorld: Vector3,
+  fromWorld: Vector3,
+  toWorldPos: Vector3,
+): number {
+  const posR = vec3Normalize(refWorld);
+  const posA = vec3Normalize(fromWorld);
+  const posB = vec3Normalize(toWorldPos);
+  const latR = Math.asin(Math.max(-1, Math.min(1, posR.y)));
+  const segIdx = Math.floor(Math.max(0, Math.abs((latR / (Math.PI * 2)) * 200) - 0.1));
+  const lngSegments = longitudeSegmentsForLatitudeIndex(segIdx);
+  const lngStep = Math.max(0.0048, (Math.cos(latR) * Math.PI * 2) / (lngSegments * 5));
+  const latStep = GRID_ANGLE;
+
+  const latA = Math.asin(Math.max(-1, Math.min(1, posA.y)));
+  const lonA = Math.atan2(posA.x, -posA.z);
+  const latB = Math.asin(Math.max(-1, Math.min(1, posB.y)));
+  const lonB = Math.atan2(posB.x, -posB.z);
+
+  let dLon = Math.abs(lonA - lonB);
+  if (dLon > Math.PI) {
+    dLon = Math.PI * 2 - dLon;
+  }
+  const dLat = Math.abs(latA - latB);
+  const totalDelta = dLat + dLon;
+  const wLon = totalDelta > 0 ? dLon / totalDelta : 0;
+  const wLat = totalDelta > 0 ? dLat / totalDelta : 1;
+  const stepAngle = lngStep * wLon + latStep * wLat;
+
+  return vec3Length(vec3Sub(posB, posA)) / stepAngle;
+}
+
+/**
+ * Computes the local physical grid step length (metres) at `posWorld` along `dirWorld`,
+ * matching DSP's `PlanetGrid.CalcLocalGridSize(posR, dir)` for a 200-segment planet.
+ */
+export function calcLocalGridSize(posWorld: Vector3, dirWorld: Vector3): number {
+  const mag = vec3Length(posWorld);
+  if (mag <= 0) {
+    return SURFACE_RADIUS * GRID_ANGLE;
+  }
+  const nY = posWorld.y / mag;
+  const eastRaw: Vector3 = { x: -posWorld.z, y: 0, z: posWorld.x };
+  const eastDot = vec3LengthSq(eastRaw) > 1e-10 ? vec3Dot(vec3Normalize(eastRaw), dirWorld) : 0;
+  if (Math.abs(eastDot) < 0.7) {
+    return mag * GRID_ANGLE;
+  }
+  const lat = Math.asin(Math.max(-1, Math.min(1, nY)));
+  const segIdx = Math.floor(Math.max(0, Math.abs((lat / (Math.PI * 2)) * 200) - 0.1));
+  const lngSeg = longitudeSegmentsForLatitudeIndex(segIdx);
+  return mag * Math.max(Math.PI / 1000, (Math.cos(lat) * Math.PI * 2) / (lngSeg * 5));
+}
+
+/** Converts a 3D world-space Unity quaternion back to factory-local `(east, north, up)` at `pos`. */
+export function worldQuatToFactoryLocal(pos: Vector3, worldRot: Quaternion): Quaternion {
+  const base = sphericalBaseQuat(pos);
+  const invBase: Quaternion = { x: -base.x, y: -base.y, z: -base.z, w: base.w };
+  return exchangeRotation(quatNormalize(quatMultiply(invBase, worldRot)));
 }

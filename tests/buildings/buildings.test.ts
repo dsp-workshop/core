@@ -575,7 +575,7 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
     expect(copy.buildings.get(colliderId)?.kind).toBe(BuildingKind.MiniatureParticleCollider);
   });
 
-  it("stacks Labs up to 15 layers, synchronizes researchMode/recipeId/forceAcceleration, and restricts slots to bottom", () => {
+  it("stacks Labs up to 15 layers, synchronizes researchMode/recipeId/forceAcceleration, and exposes slots on every layer", () => {
     const factory = createFactory();
     const labIds: number[] = [];
 
@@ -603,7 +603,7 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
         d.buildings.stack(top, prev);
         expect(top.recipeId).toBe(RecipeId.ElectromagneticMatrix);
         expect(top.forceAcceleration).toBe(true);
-        expect(top.slots).toEqual([]);
+        expect(top.slots).toHaveLength(12);
       }
 
       // 16th layer rejected (OUT_OF_RANGE)
@@ -629,22 +629,29 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
       expect(bottom.recipeId).toBeUndefined();
       expect(bottom.forceAcceleration).toBe(false);
 
-      // Reject connecting sorter to non-bottom lab slot
+      // Upper stacked lab layers expose 12 sorter slots and may connect sorters directly
       const bottomSlot = bottom.slots[0];
       expect(bottomSlot).toBeDefined();
-      const s0World = slotWorldPos(ItemId.MatrixLab, { x: 0, y: 0, z: 0 }, 0, 0);
+      const secondLayer = d.buildings.get(labIds[1] ?? 0);
+      if (secondLayer?.kind !== BuildingKind.Lab) throw new Error("Expected second lab layer");
+      const s0World = slotWorldPos(ItemId.MatrixLab, secondLayer.position, 0, 0);
       const upperSorter = d.buildings.add({
         itemId: ItemId.SorterMkI,
         input: {
-          position: { x: s0World.x, y: s0World.y, z: s0World.z + 3 },
+          position: s0World,
           rotation: { x: 0, y: 0, z: 0, w: 1 },
         },
         output: {
-          position: { x: s0World.x, y: s0World.y + 1, z: 3 },
+          position: { x: s0World.x, y: s0World.y + 1, z: s0World.z },
           rotation: { x: 0, y: 0, z: 0, w: 1 },
         },
       });
-      // Stacking a standalone Lab whose own slot is already connected onto labIds[13] throws INVALID_STATE
+      expect(secondLayer.slots.length).toBe(12);
+      d.buildings.connect(mustAt(secondLayer.slots, 0), upperSorter);
+      expect(mustAt(secondLayer.slots, 0).outputSorter?.id).toBe(upperSorter.id);
+      d.buildings.disconnectAll(upperSorter);
+
+      // Stacking a standalone Lab whose own slot is already connected onto labIds[13] succeeds
       d.buildings.unstack(topLab as typeof bottom);
       const standaloneLab = d.buildings.add({
         itemId: ItemId.MatrixLab,
@@ -660,10 +667,9 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
         },
       });
       d.buildings.connect(mustAt(standaloneLab.slots, 0), sConnect);
-      expectFactoryError(
-        () => d.buildings.stack(standaloneLab, d.buildings.get(labIds[13] ?? 0) as typeof bottom),
-        FactoryErrorCode.INVALID_STATE,
-      );
+      d.buildings.stack(standaloneLab, d.buildings.get(labIds[13] ?? 0) as typeof bottom);
+      expect(mustAt(standaloneLab.slots, 0).outputSorter?.id).toBe(sConnect.id);
+      d.buildings.unstack(standaloneLab);
       d.buildings.disconnectAll(sConnect);
       d.buildings.remove(sConnect);
       d.buildings.remove(upperSorter);
@@ -677,7 +683,7 @@ describe("5 CanProduce facilities and Lab stack synchronization", () => {
       throw new Error("Expected labs");
     }
     expect(bottomRead.slots.length).toBe(12);
-    expect(topRead.slots.length).toBe(0);
+    expect(topRead.slots.length).toBe(12);
     expect(bottomRead.researchMode).toBe(true);
     expect(topRead.researchMode).toBe(true);
   });

@@ -482,9 +482,11 @@ export interface SprayCoaterInitOptions extends UprightBuildingInitOptions {
 }
 
 /** Read-only spray coater building. */
-export interface SprayCoater extends UprightBuilding, CanConsumePower {
+export interface SprayCoater extends UprightBuilding, CanStack, CanConsumePower {
   readonly kind: typeof BuildingKind.SprayCoater;
   readonly itemId: typeof ItemId.SprayCoater;
+  readonly stackBottom: SprayCoater | undefined;
+  readonly stackTop: SprayCoater | undefined;
   resolveCargoBelt(): ConveyorBelt | undefined;
   resolveProliferatorBelt(): ConveyorBelt | undefined;
 }
@@ -611,9 +613,7 @@ export interface LabInitOptions extends UprightBuildingInitOptions {
 export interface Lab extends UprightBuilding, HasSlots, CanStack, CanProduce, CanConsumePower {
   readonly kind: typeof BuildingKind.Lab;
   readonly itemId: LabItemId;
-  readonly slots:
-    | readonly []
-    | readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
+  readonly slots: readonly [Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot, Slot];
   readonly researchMode: boolean;
   readonly recipeId: LabRecipeId | undefined;
   readonly stackBottom: Lab | undefined;
@@ -1775,6 +1775,7 @@ export interface BuildingDraftCollection extends BuildingCollection {
   stack(top: DepotMkII, bottom: DepotMkII | BattlefieldAnalysisBase): void;
   stack(top: StorageTank, bottom: StorageTank): void;
   stack(top: AutomaticPiler, bottom: AutomaticPiler): void;
+  stack(top: SprayCoater, bottom: SprayCoater): void;
   stack(top: LogisticsDistributor, bottom: DepotMkI | DepotMkII): void;
   unstack(building: CanStack): void;
 }

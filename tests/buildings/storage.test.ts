@@ -87,7 +87,7 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
       }
       d.buildings.remove(overflowDepot);
 
-      // Non-zero yaw delta and wrong kind rejected
+      // Arbitrary upper-layer yaw is accepted on stacked pairs; wrong stacking kind is still rejected
       const rotatedDepot = d.buildings.add({
         itemId: ItemId.DepotMkI,
         position: { x: 0, y: 0, z: 2 },
@@ -99,10 +99,9 @@ describe("Storage buildings: DepotMkI, DepotMkII, StorageTank", () => {
         position: { x: 0, y: 0, z: 0 },
         yaw: 90,
       });
-      expectFactoryError(
-        () => d.buildings.stack(rotatedDepot, standaloneSplitter),
-        FactoryErrorCode.OUT_OF_RANGE,
-      );
+      d.buildings.stack(rotatedDepot, standaloneSplitter);
+      expect(rotatedDepot.stackBottom?.id).toBe(standaloneSplitter.id);
+      d.buildings.unstack(rotatedDepot);
       expectFactoryError(
         () => d.buildings.stack(standaloneSplitter as never, rotatedDepot as never),
         FactoryErrorCode.INVALID_ARGUMENT,

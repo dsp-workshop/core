@@ -84,9 +84,9 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
         position: { x: 21, y: 0, z: 0 },
       }).id;
 
-      // 4. BELT_OVERLAP: two near-parallel same-tier belts inside native deduplication bucket
+      // 4. BELT_OVERLAP: two near-parallel same-tier belts inside native hash_one/hash_two bucket (0.10 m < 0.20 m)
       d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 35, y: 0, z: 0 } });
-      d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 35.16, y: 0, z: 0 } });
+      d.buildings.add({ itemId: ItemId.ConveyorBeltMkI, position: { x: 35.08, y: 0, z: 0 } });
 
       // 5. STACK_LIMIT: 9 StorageTanks stacked (> 8)
       const tankIds: number[] = [];
@@ -294,10 +294,10 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
         itemId: ItemId.DepotMkI,
         position: { x: 10, y: 0, z: 2 },
       }).id;
-      // Near-parallel belt at (20.16, 0, 0) -> cross-factory BELT_OVERLAP
+      // Near-parallel belt at (20.08, 0, 0) -> cross-factory BELT_OVERLAP (0.10 m < 0.20 m)
       sourceBeltId = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkII,
-        position: { x: 20.16, y: 0, z: 0 },
+        position: { x: 20.08, y: 0, z: 0 },
       }).id;
     });
 
@@ -768,7 +768,7 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
       }).id;
       beltBId = d.buildings.add({
         itemId: ItemId.ConveyorBeltMkI,
-        position: { x: 10.16, y: 0, z: 0 },
+        position: { x: 10.08, y: 0, z: 0 },
       }).id;
     });
 
@@ -816,5 +816,99 @@ describe("Diagnostics: diagnoseFactory, diagnoseMerge, ROI views, and incrementa
     });
     const afterConnect = diagnoseFactory(factory);
     expect(afterConnect).not.toBe(afterRedo);
+  });
+
+  it("exempts 2-hop belts connected to a station port from COLLIDE while flagging 3-hop overlaps", () => {
+    const factory = createFactory();
+    let stationId = 0;
+    let hop3Id = 0;
+
+    editFactory(factory, (d) => {
+      const station = d.buildings.add({
+        itemId: ItemId.PlanetaryLogisticsStation,
+        position: { x: 0, y: 0, z: 0 },
+        yaw: 0,
+      });
+      stationId = station.id;
+      const portSpec = BUILDING_SPECS[ItemId.PlanetaryLogisticsStation].portPoses[0]!;
+      const portPos = computeSphericalSlotGrid({ x: 0, y: 0, z: 0 }, 0, portSpec.position);
+      const b0 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: portPos.x, y: portPos.y - 0.5, z: 0 },
+        yaw: 0,
+      });
+      const b1 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: portPos.x, y: portPos.y - 1.5, z: 0 },
+        yaw: 0,
+      });
+      const b2 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: portPos.x, y: portPos.y - 2.0, z: 0 },
+        yaw: 0,
+      });
+      const b3 = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: portPos.x, y: portPos.y - 2.5, z: 0 },
+        yaw: 0,
+      });
+      hop3Id = b3.id;
+      d.buildings.connect(station.ports[0]!, b0);
+      d.buildings.connect(b0, b1);
+      d.buildings.connect(b1, b2);
+      d.buildings.connect(b2, b3);
+    });
+
+    const diags = diagnoseFactory(factory);
+    const stationCollides = diags.filter(
+      (d) =>
+        d.code === DiagnosticCode.COLLIDE &&
+        d.refs.some((r) => r.kind === "building" && r.buildingId === stationId),
+    );
+    expect(stationCollides).toHaveLength(1);
+    expect(
+      stationCollides[0]?.refs.some((r) => r.kind === "building" && r.buildingId === hop3Id),
+    ).toBe(true);
+  });
+
+  it("uses band-local weighted grid cell size for east-west sorter span at mid-high latitude", () => {
+    const factory = createFactory();
+    let sorterId = 0;
+
+    editFactory(factory, (d) => {
+      const asm = d.buildings.add({
+        itemId: ItemId.AssemblingMachineMkI,
+        position: { x: 0, y: -75, z: 0 },
+        yaw: 0,
+      });
+      const slotSpec = BUILDING_SPECS[ItemId.AssemblingMachineMkI].slotPoses[0]!;
+      const slotPos = computeSphericalSlotGrid({ x: 0, y: -75, z: 0 }, 0, slotSpec.position);
+      const belt = d.buildings.add({
+        itemId: ItemId.ConveyorBeltMkIII,
+        position: { x: slotPos.x - 1.0, y: slotPos.y, z: 0 },
+        yaw: 0,
+      });
+      const sorter = d.buildings.add({
+        itemId: ItemId.SorterMkIII,
+        input: {
+          position: belt.position,
+          rotation: { x: 0, y: 0, z: 0, w: 1 },
+        },
+        output: {
+          position: slotPos,
+          rotation: { x: 0, y: 0, z: 0, w: 1 },
+        },
+      });
+      sorterId = sorter.id;
+      d.buildings.connect(belt, sorter);
+      d.buildings.connect(sorter, asm.slots[0]!);
+    });
+
+    const diags = diagnoseFactory(factory);
+    expect(
+      diags.some(
+        (d) => d.code === DiagnosticCode.SORTER_TOO_CLOSE && d.refs[0]?.buildingId === sorterId,
+      ),
+    ).toBe(false);
   });
 });

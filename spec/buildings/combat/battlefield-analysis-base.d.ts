@@ -37,7 +37,7 @@ export interface BattlefieldAnalysisBaseInitOptions extends UprightBuildingInitO
  * nine sorter slots, configurable charging power (`1.2..12` MW, default `2.4` MW), battlefield
  * debris pickup, construction drone management, and a 12-slot ground combat drone squadron.
  *
- * May serve as the base layer beneath a stacked {@link DepotMkII} (with `±90°` yaw transposition;
+ * May serve as the base layer beneath a stacked {@link DepotMkII} (arbitrary upper-layer yaw;
  * combined stack height up to `8` layers), but cannot itself stack on top of another building.
  */
 export interface BattlefieldAnalysisBase
