@@ -2223,16 +2223,74 @@ function createDraftWrapper(
       session.assertOpen();
       const sourceBinding = requireFactoryViewBinding(source, "source");
       const entries = mergeIntoDraft(session, sourceBinding, options);
-      const mapped = new Map<number, AnyBuildingDraft>();
-      for (let i = 0; i < entries.length; i += 1) {
+      const count = entries.length;
+      const srcIds = new Int32Array(count);
+      const dstIds = new Int32Array(count);
+      const srcToIdx = new Map<number, number>();
+      for (let i = 0; i < count; i += 1) {
         const entry = entries[i]!;
         addedIds.push(entry.targetId);
-        const slot = slotOf(store, entry.targetId);
-        if (slot >= 0) {
-          mapped.set(entry.sourceId, getDraftHandleBySlot(slot));
-        }
+        srcIds[i] = entry.sourceId;
+        dstIds[i] = entry.targetId;
+        srcToIdx.set(entry.sourceId, i);
       }
-      return Object.freeze({ buildings: mapped });
+      const getHandle = (idx: number): AnyBuildingDraft | undefined => {
+        const targetId = dstIds[idx];
+        if (targetId === undefined) return undefined;
+        const slot = slotOf(store, targetId);
+        return slot >= 0 ? getDraftHandleBySlot(slot) : undefined;
+      };
+      const lazyMap: ReadonlyMap<number, AnyBuildingDraft> = {
+        get size() {
+          return count;
+        },
+        has(key: number): boolean {
+          const idx = srcToIdx.get(key);
+          return idx !== undefined && slotOf(store, dstIds[idx]!) >= 0;
+        },
+        get(key: number): AnyBuildingDraft | undefined {
+          const idx = srcToIdx.get(key);
+          return idx !== undefined ? getHandle(idx) : undefined;
+        },
+        *keys(): MapIterator<number> {
+          for (let i = 0; i < count; i += 1) {
+            if (slotOf(store, dstIds[i]!) >= 0) {
+              yield srcIds[i]!;
+            }
+          }
+        },
+        *values(): MapIterator<AnyBuildingDraft> {
+          for (let i = 0; i < count; i += 1) {
+            const h = getHandle(i);
+            if (h !== undefined) yield h;
+          }
+        },
+        *entries(): MapIterator<[number, AnyBuildingDraft]> {
+          for (let i = 0; i < count; i += 1) {
+            const h = getHandle(i);
+            if (h !== undefined) yield [srcIds[i]!, h];
+          }
+        },
+        forEach(
+          callbackfn: (
+            value: AnyBuildingDraft,
+            key: number,
+            map: ReadonlyMap<number, AnyBuildingDraft>,
+          ) => void,
+          thisArg?: unknown,
+        ): void {
+          for (let i = 0; i < count; i += 1) {
+            const h = getHandle(i);
+            if (h !== undefined) {
+              callbackfn.call(thisArg, h, srcIds[i]!, lazyMap);
+            }
+          }
+        },
+        [Symbol.iterator](): MapIterator<[number, AnyBuildingDraft]> {
+          return lazyMap.entries();
+        },
+      };
+      return Object.freeze({ buildings: lazyMap });
     },
   });
 

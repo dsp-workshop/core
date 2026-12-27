@@ -1441,6 +1441,74 @@ export function getSlotPosesWorld(
   return out;
 }
 
+/**
+ * Packed world-only slot pose buffer for a facility: `[wx, wy, wz, nx, ny, nz]` per slot (stride 6).
+ * Computes `fillSphericalPose` once per facility instead of three spherical basis builds per slot.
+ */
+export function fillSlotPosesWorldPacked(
+  itemId: number,
+  posX: number,
+  posY: number,
+  posZ: number,
+  yaw: number,
+  out: Float64Array,
+): number {
+  const slotSpecs = BUILDING_SPECS[itemId as BuildingItemId].slotPoses;
+  const len = slotSpecs.length;
+  if (len === 0) return 0;
+  fillSphericalPose(posX, posY, posZ, yaw, POSE_SCRATCH);
+  const wx = POSE_SCRATCH[0]!;
+  const wy = POSE_SCRATCH[1]!;
+  const wz = POSE_SCRATCH[2]!;
+  const qx = POSE_SCRATCH[3]!;
+  const qy = POSE_SCRATCH[4]!;
+  const qz = POSE_SCRATCH[5]!;
+  const qw = POSE_SCRATCH[6]!;
+  // Precompute quaternion rotation matrix columns once for all slots of this building.
+  const x2 = qx + qx;
+  const y2 = qy + qy;
+  const z2 = qz + qz;
+  const xx = qx * x2;
+  const xy = qx * y2;
+  const xz = qx * z2;
+  const yy = qy * y2;
+  const yz = qy * z2;
+  const zz = qz * z2;
+  const wx2 = qw * x2;
+  const wy2 = qw * y2;
+  const wz2 = qw * z2;
+  const m00 = 1 - (yy + zz);
+  const m01 = xy - wz2;
+  const m02 = xz + wy2;
+  const m10 = xy + wz2;
+  const m11 = 1 - (xx + zz);
+  const m12 = yz - wx2;
+  const m20 = xz - wy2;
+  const m21 = yz + wx2;
+  const m22 = 1 - (xx + yy);
+
+  for (let i = 0; i < len; i += 1) {
+    const s = slotSpecs[i]!;
+    const sp = s.position;
+    const lx = sp.x;
+    const ly = sp.y;
+    const lz = sp.z;
+    const base = i * 6;
+    out[base] = wx + m00 * lx + m01 * ly + m02 * lz;
+    out[base + 1] = wy + m10 * lx + m11 * ly + m12 * lz;
+    out[base + 2] = wz + m20 * lx + m21 * ly + m22 * lz;
+    // Rotate local forward (0, 0, 1) by slot.rotation -> third column of slot rotation matrix.
+    const sr = s.rotation;
+    const fx = 2 * (sr.x * sr.z + sr.w * sr.y);
+    const fy = 2 * (sr.y * sr.z - sr.w * sr.x);
+    const fz = 1 - 2 * (sr.x * sr.x + sr.y * sr.y);
+    out[base + 3] = m00 * fx + m01 * fy + m02 * fz;
+    out[base + 4] = m10 * fx + m11 * fy + m12 * fz;
+    out[base + 5] = m20 * fx + m21 * fy + m22 * fz;
+  }
+  return len;
+}
+
 /** Checks whether a candidate belt aligns with a facility's 3D spherical port corridor (zero-allocation except hit result). */
 export function matchBeltToFacilityPort(
   hostItemId: number,

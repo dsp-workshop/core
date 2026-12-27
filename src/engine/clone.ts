@@ -484,15 +484,14 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
   }
   const source = binding.store;
   const selectedSrcSlots = binding.collectSlots();
-  selectedSrcSlots.sort((a, b) => a - b);
 
   const dst = createFactoryStore(Math.max(64, selectedSrcSlots.length));
   dst.nextId = source.nextId;
   dst.nextGen = source.nextGen;
 
-  // Sparse subsets (e.g. 1–64 local preview seam buildings inside a 100k factory) avoid
+  // Sparse subsets (e.g. 1–1023 local preview seam buildings inside a 100k factory) avoid
   // allocating an O(N) dense Int32Array and scanning every edge in the source factory.
-  const useSparse = selectedSrcSlots.length * 8 < source.count;
+  const useSparse = selectedSrcSlots.length < 1024 && selectedSrcSlots.length * 8 < source.count;
   const denseSrcToDst = useSparse ? null : new Int32Array(source.count).fill(-1);
   const sparseSrcToDst = useSparse ? new Map<number, number>() : null;
   const lookupDstSlot = (srcSlot: number): number => {
@@ -620,7 +619,7 @@ export function cloneFactoryStoreView(binding: FactoryViewBinding): FactoryStore
     } else if (kind === EDGE_KIND.BeltToSorter) {
       preferred = fromIndex;
     }
-    connectEdgeDirect(dst, kind, dstFrom, fromIndex, dstTo, toIndex, offset, preferred);
+    connectEdgeDirect(dst, kind, dstFrom, fromIndex, dstTo, toIndex, offset, preferred, true);
   };
 
   if (useSparse) {

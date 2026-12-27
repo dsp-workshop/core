@@ -250,3 +250,140 @@ export function findMergeSorterOverlaps(
     }
   }
 }
+
+/** Pre-built spatial hash of target-side sorters for O(S_source) `diagnoseMerge` probes. */
+export interface CachedSorterDedupIndex {
+  readonly count: number;
+  readonly ids: Int32Array;
+  readonly tiers: Int32Array;
+  readonly vx: Float64Array;
+  readonly vy: Float64Array;
+  readonly vz: Float64Array;
+  readonly cellX: Int32Array;
+  readonly cellY: Int32Array;
+  readonly cellZ: Int32Array;
+  readonly head: Int32Array;
+  readonly next: Int32Array;
+  readonly tableMask: number;
+}
+
+const ALL_27_OFFSETS: readonly number[] = (() => {
+  const arr: number[] = [];
+  for (let dx = -1; dx <= 1; dx += 1) {
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dz = -1; dz <= 1; dz += 1) {
+        arr.push(dx, dy, dz);
+      }
+    }
+  }
+  return arr;
+})();
+
+/** Builds a flat 3D spatial hash index over all sorters in `store`. */
+export function buildTargetSorterDedupIndex(store: FactoryStore): CachedSorterDedupIndex {
+  let sorterCount = 0;
+  for (let slot = 0; slot < store.count; slot += 1) {
+    if ((store.kind[slot] ?? 0) === KIND_CODE.Sorter) sorterCount += 1;
+  }
+  if (sorterCount === 0) {
+    return {
+      count: 0,
+      ids: new Int32Array(0),
+      tiers: new Int32Array(0),
+      vx: new Float64Array(0),
+      vy: new Float64Array(0),
+      vz: new Float64Array(0),
+      cellX: new Int32Array(0),
+      cellY: new Int32Array(0),
+      cellZ: new Int32Array(0),
+      head: new Int32Array(0),
+      next: new Int32Array(0),
+      tableMask: 0,
+    };
+  }
+  const ids = new Int32Array(sorterCount);
+  const tiers = new Int32Array(sorterCount);
+  const vx = new Float64Array(sorterCount);
+  const vy = new Float64Array(sorterCount);
+  const vz = new Float64Array(sorterCount);
+  const cellX = new Int32Array(sorterCount);
+  const cellY = new Int32Array(sorterCount);
+  const cellZ = new Int32Array(sorterCount);
+
+  let tableSize = 16;
+  while (tableSize < sorterCount * 2) tableSize <<= 1;
+  const tableMask = tableSize - 1;
+  const head = new Int32Array(tableSize).fill(-1);
+  const next = new Int32Array(sorterCount);
+
+  let si = 0;
+  for (let slot = 0; slot < store.count; slot += 1) {
+    if ((store.kind[slot] ?? 0) !== KIND_CODE.Sorter) continue;
+    const itemId = store.itemId[slot] ?? 0;
+    const [dx, dy, dz] = computeSorterDedupVectorWorld(
+      store.posX[slot] ?? 0,
+      store.posY[slot] ?? 0,
+      store.posZ[slot] ?? 0,
+      store.endPosX[slot] ?? 0,
+      store.endPosY[slot] ?? 0,
+      store.endPosZ[slot] ?? 0,
+    );
+    const cx = Math.floor(dx / SORTER_DEDUP_CELL_M);
+    const cy = Math.floor(dy / SORTER_DEDUP_CELL_M);
+    const cz = Math.floor(dz / SORTER_DEDUP_CELL_M);
+    ids[si] = store.buildingId[slot] ?? 0;
+    tiers[si] = itemId;
+    vx[si] = dx;
+    vy[si] = dy;
+    vz[si] = dz;
+    cellX[si] = cx;
+    cellY[si] = cy;
+    cellZ[si] = cz;
+    const h =
+      (Math.imul(cx, 73856093) ^
+        Math.imul(cy, 19349663) ^
+        Math.imul(cz, 83492791) ^
+        Math.imul(itemId, 2654435761)) &
+      tableMask;
+    next[si] = head[h]!;
+    head[h] = si;
+    si += 1;
+  }
+
+  return { count: sorterCount, ids, tiers, vx, vy, vz, cellX, cellY, cellZ, head, next, tableMask };
+}
+
+/** Probes one source sorter against a pre-built {@link CachedSorterDedupIndex}. */
+export function probeTargetSorterDedupIndex(
+  index: CachedSorterDedupIndex,
+  itemId: number,
+  svx: number,
+  svy: number,
+  svz: number,
+  onOverlap: (targetId: number) => void,
+): void {
+  if (index.count === 0) return;
+  const cx = Math.floor(svx / SORTER_DEDUP_CELL_M);
+  const cy = Math.floor(svy / SORTER_DEDUP_CELL_M);
+  const cz = Math.floor(svz / SORTER_DEDUP_CELL_M);
+  const { head, next, tableMask, tiers, cellX, cellY, cellZ, vx, vy, vz, ids } = index;
+  const hItem = Math.imul(itemId, 2654435761);
+  for (let o = 0; o < ALL_27_OFFSETS.length; o += 3) {
+    const nx = cx + ALL_27_OFFSETS[o]!;
+    const ny = cy + ALL_27_OFFSETS[o + 1]!;
+    const nz = cz + ALL_27_OFFSETS[o + 2]!;
+    const h =
+      (Math.imul(nx, 73856093) ^ Math.imul(ny, 19349663) ^ Math.imul(nz, 83492791) ^ hItem) &
+      tableMask;
+    for (let j = head[h]!; j !== -1; j = next[j]!) {
+      if (tiers[j] !== itemId || cellX[j] !== nx || cellY[j] !== ny || cellZ[j] !== nz) continue;
+      if (
+        Math.abs(svx - vx[j]!) <= SORTER_DEDUP_BUCKET_EDGE &&
+        Math.abs(svy - vy[j]!) <= SORTER_DEDUP_BUCKET_EDGE &&
+        Math.abs(svz - vz[j]!) <= SORTER_DEDUP_BUCKET_EDGE
+      ) {
+        onOverlap(ids[j]!);
+      }
+    }
+  }
+}

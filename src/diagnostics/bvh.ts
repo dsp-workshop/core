@@ -69,6 +69,8 @@ export class FactoryBvh {
   private readonly idToLeaf = new Map<number, number>();
   private readonly obbCache = new Map<number, readonly ObbBox[]>();
   private readonly dirtyUpdates = new Set<number>();
+  private readonly dirtyRemovals = new Set<number>();
+  private readonly dirtyObbs = new Set<number>();
   private needsFullRebuild = true;
   private readonly stack = new Int32Array(512);
 
@@ -78,24 +80,40 @@ export class FactoryBvh {
     // Subscribe only to committed patches; callers must ensure store.activeEdit === null before sync().
     subscribeCommit(store, (_patch, _origin, delta) => {
       if (this.needsFullRebuild) {
+        for (let i = 0; i < delta.removedIds.length; i += 1) {
+          this.dirtyObbs.add(delta.removedIds[i]!);
+        }
+        for (let i = 0; i < delta.updatedIds.length; i += 1) {
+          this.dirtyObbs.add(delta.updatedIds[i]!);
+        }
         return;
       }
       const totalChanges =
         delta.addedIds.length + delta.removedIds.length + delta.updatedIds.length;
-      if (totalChanges > Math.max(256, store.count * 0.25)) {
+      if (totalChanges > Math.max(256, Math.min(8192, Math.floor(store.count * 0.1)))) {
         this.needsFullRebuild = true;
+        for (let i = 0; i < delta.removedIds.length; i += 1) {
+          this.dirtyObbs.add(delta.removedIds[i]!);
+        }
+        for (let i = 0; i < delta.updatedIds.length; i += 1) {
+          this.dirtyObbs.add(delta.updatedIds[i]!);
+        }
         return;
       }
       for (let i = 0; i < delta.removedIds.length; i += 1) {
         const id = delta.removedIds[i]!;
         this.dirtyUpdates.delete(id);
-        this.removeBuildingById(id);
+        this.dirtyRemovals.add(id);
       }
       for (let i = 0; i < delta.addedIds.length; i += 1) {
-        this.dirtyUpdates.add(delta.addedIds[i]!);
+        const id = delta.addedIds[i]!;
+        this.dirtyRemovals.delete(id);
+        this.dirtyUpdates.add(id);
       }
       for (let i = 0; i < delta.updatedIds.length; i += 1) {
-        this.dirtyUpdates.add(delta.updatedIds[i]!);
+        const id = delta.updatedIds[i]!;
+        this.dirtyRemovals.delete(id);
+        this.dirtyUpdates.add(id);
       }
     });
   }
@@ -108,6 +126,13 @@ export class FactoryBvh {
     if (this.needsFullRebuild) {
       this.rebuildAll();
       return;
+    }
+    if (this.dirtyRemovals.size > 0) {
+      for (const id of this.dirtyRemovals) {
+        this.obbCache.delete(id);
+        this.removeBuildingById(id);
+      }
+      this.dirtyRemovals.clear();
     }
     if (this.dirtyUpdates.size > 0) {
       for (const id of this.dirtyUpdates) {
@@ -389,8 +414,18 @@ export class FactoryBvh {
 
   private rebuildAll(): void {
     this.idToLeaf.clear();
-    this.obbCache.clear();
+    if (this.dirtyObbs.size > 0) {
+      if (this.dirtyObbs.size > this.obbCache.size) {
+        this.obbCache.clear();
+      } else {
+        for (const id of this.dirtyObbs) {
+          this.obbCache.delete(id);
+        }
+      }
+      this.dirtyObbs.clear();
+    }
     this.dirtyUpdates.clear();
+    this.dirtyRemovals.clear();
     this.root = NULL_NODE;
     this.nodeCount = 0;
 
