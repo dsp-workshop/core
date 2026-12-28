@@ -5,6 +5,21 @@ All notable changes to `@dspws/core` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-28
+
+### Added
+
+- Unified spherical planetary coordinate model covering all 12 symmetric latitude bands and 23 directed zones (`[-250, +250]` including `areaSegments = 4` polar caps), with lossless multi-area cross-tropic, equatorial-ring, and high-latitude single-area blueprint projection.
+- Added `SORTER_OVERLAP` and `SORTER_BURIED` diagnostics to catch same-tier sorter overlap and ground-buried sorter spans.
+
+### Changed
+
+- **Breaking:** Replaced single-area planar latitude diagnostics (`maxLatitude`, `DiagnosticLatitudeMode`) with the unified spherical planetary grid and multi-area tropic checks (`BLUEPRINT_AREA_CROSS_TROPIC`, `BLUEPRINT_AREA_NOT_ENOUGH_SPACE`, `BLUEPRINT_NOT_ALIGN_TROPIC_ANCHOR`, `BLUEPRINT_WRONG_TROPIC_RATIO`).
+- Aligned blueprint import, upper-layer stacking orientation, parameter handling, and placement diagnostics with native DSP blueprint pasting rules.
+- Narrowed fixed building ports, slots, and station storage collections to readonly tuples.
+- Accelerated incremental diagnostics, large `diagnoseMerge` validation, BVH queries, and `cloneFactory`.
+- Switched npm release workflow to OIDC Trusted Publishing and automated GitHub Release creation.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added
