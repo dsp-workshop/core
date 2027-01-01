@@ -479,4 +479,192 @@ describe("DSP blueprint-paste parity", () => {
     const afterIncr = diagnoseFactory(factory);
     expect(afterIncr).toEqual(initialIncr);
   });
+
+  it("slides perpendicular belt-attached sorter endpoints laterally during cross-latitude paste (both input-slot and output-slot)", () => {
+    // Reproduces an equatorial Assembling Machine + elevated perpendicular east-west belt linked by
+    // a near-23 deg sloped Mk.I sorter, pasted into Band 4 (rows 156..180, areaSegments=100, stepX=2).
+    const bpOut = makeSingleArea(200, 10, 10, [
+      makeRecord(0, ItemId.AssemblingMachineMkI, {
+        localOffsetX: 1.2,
+        localOffsetY: 3.47,
+        localOffsetZ: 0,
+        yaw: 180,
+      }),
+      makeRecord(1, ItemId.ConveyorBeltMkI, {
+        localOffsetX: 2.2,
+        localOffsetY: 1.71,
+        localOffsetZ: 0.375,
+        yaw: 90,
+      }),
+      makeRecord(2, ItemId.SorterMkI, {
+        localOffsetX: 2.1,
+        localOffsetY: 2.5945,
+        localOffsetZ: 0,
+        localOffsetX2: 1.9494,
+        localOffsetY2: 1.575,
+        localOffsetZ2: 0.375,
+        yaw: 180,
+        yaw2: 180,
+        inputObjIndex: 0,
+        inputFromSlot: 0,
+        inputToSlot: 1,
+        outputObjIndex: 1,
+        outputFromSlot: 0,
+        outputToSlot: -1,
+        parameters: new Int32Array([1]),
+      }),
+    ]);
+
+    const srcOut = blueprintToFactory(bpOut);
+    expect(diagnoseFactory(srcOut)).toHaveLength(0);
+
+    const target = createFactory();
+    const pasteOpts = {
+      origin: { x: 1, y: 2, z: 0 },
+      anchor: { x: 0, y: 177, z: 0 },
+      yaw: 0,
+    };
+    const mergeDiagsOut = diagnoseMerge(target, srcOut, pasteOpts);
+    expect(mergeDiagsOut).toHaveLength(0);
+
+    const landedOut = createFactory();
+    editFactory(landedOut, (d) => {
+      d.merge(srcOut, pasteOpts);
+    });
+    expect(diagnoseFactory(landedOut)).toHaveLength(0);
+
+    // Symmetric direction: perpendicular east-west input belt -> Assembling Machine output slot.
+    const bpIn = makeSingleArea(200, 10, 10, [
+      makeRecord(0, ItemId.AssemblingMachineMkI, {
+        localOffsetX: 1.2,
+        localOffsetY: 3.47,
+        localOffsetZ: 0,
+        yaw: 180,
+      }),
+      makeRecord(1, ItemId.ConveyorBeltMkI, {
+        localOffsetX: 2.2,
+        localOffsetY: 1.71,
+        localOffsetZ: 0.375,
+        yaw: 90,
+      }),
+      makeRecord(2, ItemId.SorterMkI, {
+        localOffsetX: 1.9494,
+        localOffsetY: 1.575,
+        localOffsetZ: 0.375,
+        localOffsetX2: 2.1,
+        localOffsetY2: 2.5945,
+        localOffsetZ2: 0,
+        yaw: 0,
+        yaw2: 0,
+        inputObjIndex: 1,
+        inputFromSlot: -1,
+        inputToSlot: 1,
+        outputObjIndex: 0,
+        outputFromSlot: 0,
+        outputToSlot: 0,
+        parameters: new Int32Array([1]),
+      }),
+    ]);
+
+    const srcIn = blueprintToFactory(bpIn);
+    expect(diagnoseFactory(srcIn)).toHaveLength(0);
+
+    const mergeDiagsIn = diagnoseMerge(target, srcIn, pasteOpts);
+    expect(mergeDiagsIn).toHaveLength(0);
+
+    const landedIn = createFactory();
+    editFactory(landedIn, (d) => {
+      d.merge(srcIn, pasteOpts);
+    });
+    expect(diagnoseFactory(landedIn)).toHaveLength(0);
+  });
+
+  it("preserves deliberate sorter Z-roll when pasting a rolled slot-attached sorter across latitudes", () => {
+    const bp = makeSingleArea(200, 10, 10, [
+      makeRecord(0, ItemId.AssemblingMachineMkI, {
+        localOffsetX: 1,
+        localOffsetY: 3,
+        localOffsetZ: 0,
+        yaw: 180,
+      }),
+      makeRecord(1, ItemId.ConveyorBeltMkI, {
+        localOffsetX: 1.8,
+        localOffsetY: 1,
+        localOffsetZ: 0,
+        yaw: 90,
+      }),
+      makeRecord(2, ItemId.SorterMkI, {
+        localOffsetX: 1.8,
+        localOffsetY: 2.125,
+        localOffsetZ: 0,
+        localOffsetX2: 1.8,
+        localOffsetY2: 1,
+        localOffsetZ2: 0,
+        yaw: 180,
+        yaw2: 180,
+        inputObjIndex: 0,
+        inputFromSlot: 0,
+        inputToSlot: 1,
+        outputObjIndex: 1,
+        outputFromSlot: 0,
+        outputToSlot: -1,
+        parameters: new Int32Array([1]),
+      }),
+    ]);
+    const base = blueprintToFactory(bp);
+    // Apply an explicit 45 deg local Z-roll to both sorter endpoints (matching interactive sorter roll).
+    const half = (45 * Math.PI) / 360;
+    const rollY = Math.sin(half);
+    const rollW = Math.cos(half);
+    const mulQ = (
+      a: { readonly x: number; readonly y: number; readonly z: number; readonly w: number },
+      b: { readonly x: number; readonly y: number; readonly z: number; readonly w: number },
+    ) => ({
+      x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+      y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+      z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+      w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    });
+    const rolled = createFactory();
+    editFactory(rolled, (d) => {
+      const m = d.merge(base).buildings;
+      const fac = m.get(1)!;
+      const belt = m.get(2)!;
+      const oldS = m.get(3)!;
+      if (
+        fac.kind === BuildingKind.AssemblingMachine &&
+        belt.kind === BuildingKind.ConveyorBelt &&
+        oldS.kind === BuildingKind.Sorter
+      ) {
+        const inPos = { ...oldS.input.position };
+        const outPos = { ...oldS.output.position };
+        // Factory-local forward axis is +Y (exchangeRotation maps Unity Z-roll to factory -Y roll).
+        const qRollLocal = { x: 0, y: -rollY, z: 0, w: rollW };
+        const inRot = mulQ(oldS.input.rotation, qRollLocal);
+        const outRot = mulQ(oldS.output.rotation, qRollLocal);
+        d.buildings.disconnectAll(oldS.id);
+        d.buildings.remove(oldS.id);
+        const nextS = d.buildings.add({
+          itemId: ItemId.SorterMkI,
+          input: { position: inPos, rotation: inRot },
+          output: { position: outPos, rotation: outRot },
+        });
+        d.buildings.connect(fac.slots[0]!, nextS);
+        d.buildings.connect(nextS, belt);
+      }
+    });
+    expect(diagnoseFactory(rolled)).toHaveLength(0);
+
+    const opts = {
+      origin: { x: 1, y: 2, z: 0 },
+      anchor: { x: 0, y: 167, z: 0 },
+      yaw: 0,
+    };
+    expect(diagnoseMerge(createFactory(), rolled, opts)).toHaveLength(0);
+    const landed = createFactory();
+    editFactory(landed, (d) => {
+      d.merge(rolled, opts);
+    });
+    expect(diagnoseFactory(landed)).toHaveLength(0);
+  });
 });

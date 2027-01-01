@@ -20,23 +20,35 @@ import { BUILDING_SPECS, type BuildingItemId } from "../catalog.js";
 import type { FactoryMergeOptions } from "../contracts.js";
 import {
   clampZoneIndexForY,
-  computeSphericalSlotGrid,
   DEGREES_PER_ROW,
   EQUATORIAL_GRIDS,
   EQUATORIAL_ZONE_INDEX,
   isPoleY,
   isTwoZoneTropicCompatible,
+  localDirectionToWorld,
   PLANET_ZONES,
   shortestLongitudeDelta,
+  sphericalBuildingQuat,
+  sphericalLocalQuatToWorld,
+  worldQuatToFactoryLocal,
+  worldToPlanetGrid,
   wrapLongitude,
 } from "../math/planet.js";
 import {
   exchangeRotation,
   type Quaternion,
   quatMultiply,
+  toWorld,
+  transformVec3ByQuat,
   type Vector3,
   validateFiniteAngle,
   validateFiniteVec3,
+  vec3Add,
+  vec3Dot,
+  vec3LengthSq,
+  vec3Normalize,
+  vec3Scale,
+  vec3Sub,
   yawQuaternion,
 } from "../math/vec3.js";
 import type { EditSession } from "./edit-patch.js";
@@ -426,6 +438,149 @@ export function transformLocalQuat(
   return quatMultiply(exchangeRotation(yawQuaternion(Math.fround(totalYaw))), srcQ);
 }
 
+const UNIT_Z: Vector3 = { x: 0, y: 0, z: 1 };
+
+/** Host facility pose and slot index for a slot-attached sorter endpoint in transformed space. */
+export interface TransformedSorterSlotHost {
+  readonly pos: Vector3;
+  readonly yaw: number;
+  readonly itemId: number;
+  readonly slotIndex: number;
+}
+
+/** Host conveyor belt pose for a belt-attached sorter endpoint in transformed space. */
+export interface TransformedSorterBeltHost {
+  readonly pos: Vector3;
+  readonly yaw: number;
+}
+
+/**
+ * Re-snaps transformed slot-attached sorter endpoints onto their host facility's exact 3D
+ * spherical slot poses and slides any opposite perpendicular belt-attached endpoint laterally
+ * along the belt, matching DSP `BlueprintUtils.RefreshBuildPreview`.
+ *
+ * Why this is needed: when pasting a blueprint across latitude bands, longitudinal grid spacing in
+ * metres changes relative to fixed-metre facility slot offsets. Snapping only the slot endpoint
+ * pulls the sorter sideways relative to a perpendicular belt (`|dot(span, beltFwd)| < 0.5`),
+ * causing false `SORTER_TOO_SKEW` diagnostics past DSP's 24-degree limit. Existing endpoint
+ * world orientations (including deliberate roll or reversed-sign headings) are preserved verbatim.
+ */
+export function snapTransformedSorterPose(
+  inPos: Vector3,
+  inRot: Quaternion,
+  outPos: Vector3,
+  outRot: Quaternion,
+  inSlotHost?: TransformedSorterSlotHost,
+  outSlotHost?: TransformedSorterSlotHost,
+  inBeltHost?: TransformedSorterBeltHost,
+  outBeltHost?: TransformedSorterBeltHost,
+): {
+  readonly inPos: Vector3;
+  readonly inRot: Quaternion;
+  readonly outPos: Vector3;
+  readonly outRot: Quaternion;
+} {
+  let nextInPos = inPos;
+  let nextInRot = inRot;
+  let nextOutPos = outPos;
+  let nextOutRot = outRot;
+
+  if (inSlotHost !== undefined) {
+    const inSlotPose =
+      BUILDING_SPECS[inSlotHost.itemId as BuildingItemId]?.slotPoses[inSlotHost.slotIndex];
+    if (inSlotPose !== undefined) {
+      const facWorld = toWorld(inSlotHost.pos);
+      const facQuat = sphericalBuildingQuat(inSlotHost.pos, inSlotHost.yaw);
+      const slotWorld = vec3Add(facWorld, transformVec3ByQuat(inSlotPose.position, facQuat));
+      const oldInWorld = toWorld(nextInPos);
+      const slotDeltaWorld = vec3Sub(slotWorld, oldInWorld);
+
+      const rawSnappedIn = worldToPlanetGrid(slotWorld, inSlotHost.pos.x);
+      nextInPos = {
+        x: wrapLongitude(rawSnappedIn.x),
+        y: rawSnappedIn.y,
+        z: rawSnappedIn.z,
+      };
+
+      if (outBeltHost !== undefined && vec3LengthSq(slotDeltaWorld) > 1e-10) {
+        const outWorld = toWorld(nextOutPos);
+        const spanVec = vec3Sub(outWorld, slotWorld);
+        const beltFwd = localDirectionToWorld(outBeltHost.pos, outBeltHost.yaw, UNIT_Z);
+        if (
+          vec3LengthSq(spanVec) > 1e-10 &&
+          Math.abs(vec3Dot(vec3Normalize(spanVec), beltFwd)) < 0.5
+        ) {
+          const outRotWorld = sphericalLocalQuatToWorld(nextOutPos, nextOutRot);
+          const outFwdWorld = vec3Normalize(transformVec3ByQuat(UNIT_Z, outRotWorld));
+          const shift = vec3Sub(
+            slotDeltaWorld,
+            vec3Scale(outFwdWorld, vec3Dot(slotDeltaWorld, outFwdWorld)),
+          );
+          const newOutWorld = vec3Add(outWorld, shift);
+          const rawNewOut = worldToPlanetGrid(newOutWorld, nextOutPos.x);
+          nextOutPos = {
+            x: wrapLongitude(rawNewOut.x),
+            y: rawNewOut.y,
+            z: rawNewOut.z,
+          };
+          nextOutRot = worldQuatToFactoryLocal(nextOutPos, outRotWorld);
+        }
+      }
+    }
+  }
+
+  if (outSlotHost !== undefined) {
+    const outSlotPose =
+      BUILDING_SPECS[outSlotHost.itemId as BuildingItemId]?.slotPoses[outSlotHost.slotIndex];
+    if (outSlotPose !== undefined) {
+      const facWorld = toWorld(outSlotHost.pos);
+      const facQuat = sphericalBuildingQuat(outSlotHost.pos, outSlotHost.yaw);
+      const slotWorld = vec3Add(facWorld, transformVec3ByQuat(outSlotPose.position, facQuat));
+      const oldOutWorld = toWorld(nextOutPos);
+      const slotDeltaWorld = vec3Sub(slotWorld, oldOutWorld);
+
+      const rawSnappedOut = worldToPlanetGrid(slotWorld, outSlotHost.pos.x);
+      nextOutPos = {
+        x: wrapLongitude(rawSnappedOut.x),
+        y: rawSnappedOut.y,
+        z: rawSnappedOut.z,
+      };
+
+      if (inBeltHost !== undefined && vec3LengthSq(slotDeltaWorld) > 1e-10) {
+        const inWorld = toWorld(nextInPos);
+        const spanVec = vec3Sub(slotWorld, inWorld);
+        const beltFwd = localDirectionToWorld(inBeltHost.pos, inBeltHost.yaw, UNIT_Z);
+        if (
+          vec3LengthSq(spanVec) > 1e-10 &&
+          Math.abs(vec3Dot(vec3Normalize(spanVec), beltFwd)) < 0.5
+        ) {
+          const inRotWorld = sphericalLocalQuatToWorld(nextInPos, nextInRot);
+          const inFwdWorld = vec3Normalize(transformVec3ByQuat(UNIT_Z, inRotWorld));
+          const shift = vec3Sub(
+            slotDeltaWorld,
+            vec3Scale(inFwdWorld, vec3Dot(slotDeltaWorld, inFwdWorld)),
+          );
+          const newInWorld = vec3Add(inWorld, shift);
+          const rawNewIn = worldToPlanetGrid(newInWorld, nextInPos.x);
+          nextInPos = {
+            x: wrapLongitude(rawNewIn.x),
+            y: rawNewIn.y,
+            z: rawNewIn.z,
+          };
+          nextInRot = worldQuatToFactoryLocal(nextInPos, inRotWorld);
+        }
+      }
+    }
+  }
+
+  return {
+    inPos: nextInPos,
+    inRot: nextInRot,
+    outPos: nextOutPos,
+    outRot: nextOutRot,
+  };
+}
+
 function transformSnapshot(
   snap: BuildingSnapshot,
   newId: number,
@@ -689,47 +844,86 @@ export function mergeIntoDraft(
   }
 
   // Re-snap slot-attached sorter endpoints onto the exact spherical slot pose of their host
-  // facility whenever cross-latitude longitude pitch changed or rotation occurred.
+  // facility and slide opposite perpendicular belt endpoints laterally along the belt (matching
+  // DSP `BlueprintUtils.RefreshBuildPreview`).
   if (!transform.isIdentity) {
+    const sorterInEdges = new Map<number, CapturedEdge>();
+    const sorterOutEdges = new Map<number, CapturedEdge>();
     for (let i = 0; i < capturedEdges.length; i += 1) {
       const edge = capturedEdges[i]!;
-      if (edge.kind === EDGE_KIND.SlotToSorter) {
-        const facSnap = preparedSnapshots[edge.fromIdx]!;
-        const sorterSnap = preparedSnapshots[edge.toIdx]!;
-        const spec = BUILDING_SPECS[facSnap.itemId as BuildingItemId];
-        const slotPose = spec?.slotPoses[edge.fromIndex];
-        if (slotPose !== undefined) {
-          const snapped = computeSphericalSlotGrid(
-            { x: facSnap.posX, y: facSnap.posY, z: facSnap.posZ },
-            facSnap.yaw,
-            slotPose.position,
-          );
-          preparedSnapshots[edge.toIdx] = {
-            ...sorterSnap,
-            posX: wrapLongitude(snapped.x),
-            posY: snapped.y,
-            posZ: snapped.z,
+      if (edge.kind === EDGE_KIND.SlotToSorter || edge.kind === EDGE_KIND.BeltToSorter) {
+        sorterInEdges.set(edge.toIdx, edge);
+      } else if (edge.kind === EDGE_KIND.SorterToSlot || edge.kind === EDGE_KIND.SorterToBelt) {
+        sorterOutEdges.set(edge.fromIdx, edge);
+      }
+    }
+
+    for (let i = 0; i < preparedSnapshots.length; i += 1) {
+      const sorterSnap = preparedSnapshots[i]!;
+      if (sorterSnap.kindCode !== KIND_CODE.Sorter) continue;
+      const inEdge = sorterInEdges.get(i);
+      const outEdge = sorterOutEdges.get(i);
+
+      let inSlotHost: TransformedSorterSlotHost | undefined;
+      let inBeltHost: TransformedSorterBeltHost | undefined;
+      if (inEdge !== undefined) {
+        const hostSnap = preparedSnapshots[inEdge.fromIdx]!;
+        if (inEdge.kind === EDGE_KIND.SlotToSorter) {
+          inSlotHost = {
+            pos: { x: hostSnap.posX, y: hostSnap.posY, z: hostSnap.posZ },
+            yaw: hostSnap.yaw,
+            itemId: hostSnap.itemId,
+            slotIndex: inEdge.fromIndex,
           };
-        }
-      } else if (edge.kind === EDGE_KIND.SorterToSlot) {
-        const sorterSnap = preparedSnapshots[edge.fromIdx]!;
-        const facSnap = preparedSnapshots[edge.toIdx]!;
-        const spec = BUILDING_SPECS[facSnap.itemId as BuildingItemId];
-        const slotPose = spec?.slotPoses[edge.toIndex];
-        if (slotPose !== undefined) {
-          const snapped = computeSphericalSlotGrid(
-            { x: facSnap.posX, y: facSnap.posY, z: facSnap.posZ },
-            facSnap.yaw,
-            slotPose.position,
-          );
-          preparedSnapshots[edge.fromIdx] = {
-            ...sorterSnap,
-            endPosX: wrapLongitude(snapped.x),
-            endPosY: snapped.y,
-            endPosZ: snapped.z,
+        } else {
+          inBeltHost = {
+            pos: { x: hostSnap.posX, y: hostSnap.posY, z: hostSnap.posZ },
+            yaw: hostSnap.yaw,
           };
         }
       }
+
+      let outSlotHost: TransformedSorterSlotHost | undefined;
+      let outBeltHost: TransformedSorterBeltHost | undefined;
+      if (outEdge !== undefined) {
+        const hostSnap = preparedSnapshots[outEdge.toIdx]!;
+        if (outEdge.kind === EDGE_KIND.SorterToSlot) {
+          outSlotHost = {
+            pos: { x: hostSnap.posX, y: hostSnap.posY, z: hostSnap.posZ },
+            yaw: hostSnap.yaw,
+            itemId: hostSnap.itemId,
+            slotIndex: outEdge.toIndex,
+          };
+        } else {
+          outBeltHost = {
+            pos: { x: hostSnap.posX, y: hostSnap.posY, z: hostSnap.posZ },
+            yaw: hostSnap.yaw,
+          };
+        }
+      }
+
+      if (inSlotHost === undefined && outSlotHost === undefined) continue;
+      const snapped = snapTransformedSorterPose(
+        { x: sorterSnap.posX, y: sorterSnap.posY, z: sorterSnap.posZ },
+        sorterSnap.sorterInRot ?? { x: 0, y: 0, z: 0, w: 1 },
+        { x: sorterSnap.endPosX, y: sorterSnap.endPosY, z: sorterSnap.endPosZ },
+        sorterSnap.sorterOutRot ?? { x: 0, y: 0, z: 0, w: 1 },
+        inSlotHost,
+        outSlotHost,
+        inBeltHost,
+        outBeltHost,
+      );
+      preparedSnapshots[i] = {
+        ...sorterSnap,
+        posX: snapped.inPos.x,
+        posY: snapped.inPos.y,
+        posZ: snapped.inPos.z,
+        endPosX: snapped.outPos.x,
+        endPosY: snapped.outPos.y,
+        endPosZ: snapped.outPos.z,
+        sorterInRot: snapped.inRot,
+        sorterOutRot: snapped.outRot,
+      };
     }
   }
 

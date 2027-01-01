@@ -53,6 +53,9 @@ import {
 import {
   type ResolvedMergeTransform,
   resolvePlanetMergeTransform,
+  snapTransformedSorterPose,
+  type TransformedSorterBeltHost,
+  type TransformedSorterSlotHost,
   transformGridPoint,
   transformLocalQuat,
   transformScalarYaw,
@@ -60,7 +63,6 @@ import {
 import { type FactoryViewBinding, requireFactoryViewBinding } from "../engine/view.js";
 import {
   clampZoneIndexForY,
-  computeSphericalSlotGrid,
   EQUATORIAL_GRIDS,
   isBuildableY,
   isPoleY,
@@ -3071,6 +3073,8 @@ export function diagnoseMerge(
   const transformedPosByIdx = new Array<Vector3>(srcSlots.length);
   const transformedEndByIdx = new Array<Vector3>(srcSlots.length);
   const transformedYawByIdx = new Array<number>(srcSlots.length);
+  const transformedInRotByIdx = new Array<Quaternion | undefined>(srcSlots.length);
+  const transformedOutRotByIdx = new Array<Quaternion | undefined>(srcSlots.length);
 
   for (let i = 0; i < srcSlots.length; i += 1) {
     const slot = srcSlots[i]!;
@@ -3082,72 +3086,117 @@ export function diagnoseMerge(
       transform,
     );
     transformedPosByIdx[i] = p;
-    transformedEndByIdx[i] =
-      kindCode === KIND_CODE.Sorter
-        ? transformGridPoint(
-            srcStore.endPosX[slot] ?? 0,
-            srcStore.endPosY[slot] ?? 0,
-            srcStore.endPosZ[slot] ?? 0,
-            transform,
-          )
-        : p;
-    transformedYawByIdx[i] =
-      kindCode === KIND_CODE.Sorter
-        ? (srcStore.yaw[slot] ?? 0)
-        : transformScalarYaw(srcStore.yaw[slot] ?? 0, transform, srcStore.posY[slot] ?? 0, p);
+    if (kindCode === KIND_CODE.Sorter) {
+      const endP = transformGridPoint(
+        srcStore.endPosX[slot] ?? 0,
+        srcStore.endPosY[slot] ?? 0,
+        srcStore.endPosZ[slot] ?? 0,
+        transform,
+      );
+      transformedEndByIdx[i] = endP;
+      transformedYawByIdx[i] = srcStore.yaw[slot] ?? 0;
+      const sIdx = srcStore.sparseIndex[slot] ?? -1;
+      if (sIdx >= 0) {
+        const sp = srcStore.sorterPool;
+        transformedInRotByIdx[i] = transformLocalQuat(
+          {
+            x: sp.inRotX[sIdx] ?? 0,
+            y: sp.inRotY[sIdx] ?? 0,
+            z: sp.inRotZ[sIdx] ?? 0,
+            w: sp.inRotW[sIdx] ?? 1,
+          },
+          transform,
+          srcStore.posY[slot] ?? 0,
+          p,
+        );
+        transformedOutRotByIdx[i] = transformLocalQuat(
+          {
+            x: sp.outRotX[sIdx] ?? 0,
+            y: sp.outRotY[sIdx] ?? 0,
+            z: sp.outRotZ[sIdx] ?? 0,
+            w: sp.outRotW[sIdx] ?? 1,
+          },
+          transform,
+          srcStore.endPosY[slot] ?? srcStore.posY[slot] ?? 0,
+          endP,
+        );
+      }
+    } else {
+      transformedEndByIdx[i] = p;
+      transformedYawByIdx[i] = transformScalarYaw(
+        srcStore.yaw[slot] ?? 0,
+        transform,
+        srcStore.posY[slot] ?? 0,
+        p,
+      );
+    }
   }
 
-  // Re-snap slot-attached sorter endpoints in transformed preview space via computeSphericalSlotGrid
-  // so destination curvature/yaw updates do not create spurious sorter length or skew diagnostics.
-  for (let i = 0; i < srcSlots.length; i += 1) {
-    const slot = srcSlots[i]!;
-    if ((srcStore.kind[slot] ?? 0) !== KIND_CODE.Sorter) continue;
-    const sIdx = srcStore.sparseIndex[slot] ?? -1;
-    if (sIdx < 0) continue;
-    const sp = srcStore.sorterPool;
-    if (sp.inTargetKind[sIdx] === SORTER_TARGET_KIND.Slot) {
-      const facIdx = getSrcIdx(sp.inTargetSlot[sIdx] ?? -1);
-      if (facIdx !== undefined) {
-        const facSlot = srcSlots[facIdx]!;
-        const slotPose =
-          BUILDING_SPECS[(srcStore.itemId[facSlot] ?? 0) as BuildingItemId]?.slotPoses[
-            sp.inTargetSubIndex[sIdx] ?? 0
-          ];
-        if (slotPose !== undefined) {
-          const snapped = computeSphericalSlotGrid(
-            transformedPosByIdx[facIdx]!,
-            transformedYawByIdx[facIdx]!,
-            slotPose.position,
-          );
-          transformedPosByIdx[i] = {
-            x: wrapLongitude(snapped.x),
-            y: snapped.y,
-            z: snapped.z,
+  // Re-snap slot-attached sorter endpoints and laterally slide opposite perpendicular belt
+  // endpoints in transformed preview space using the exact same helper as `mergeIntoDraft`.
+  if (!transform.isIdentity) {
+    for (let i = 0; i < srcSlots.length; i += 1) {
+      const slot = srcSlots[i]!;
+      if ((srcStore.kind[slot] ?? 0) !== KIND_CODE.Sorter) continue;
+      const sIdx = srcStore.sparseIndex[slot] ?? -1;
+      if (sIdx < 0) continue;
+      const sp = srcStore.sorterPool;
+
+      let inSlotHost: TransformedSorterSlotHost | undefined;
+      let inBeltHost: TransformedSorterBeltHost | undefined;
+      const inTargetIdx = getSrcIdx(sp.inTargetSlot[sIdx] ?? -1);
+      if (inTargetIdx !== undefined) {
+        if (sp.inTargetKind[sIdx] === SORTER_TARGET_KIND.Slot) {
+          const facSlot = srcSlots[inTargetIdx]!;
+          inSlotHost = {
+            pos: transformedPosByIdx[inTargetIdx]!,
+            yaw: transformedYawByIdx[inTargetIdx]!,
+            itemId: srcStore.itemId[facSlot] ?? 0,
+            slotIndex: sp.inTargetSubIndex[sIdx] ?? 0,
+          };
+        } else if (sp.inTargetKind[sIdx] === SORTER_TARGET_KIND.Belt) {
+          inBeltHost = {
+            pos: transformedPosByIdx[inTargetIdx]!,
+            yaw: transformedYawByIdx[inTargetIdx]!,
           };
         }
       }
-    }
-    if (sp.outTargetKind[sIdx] === SORTER_TARGET_KIND.Slot) {
-      const facIdx = getSrcIdx(sp.outTargetSlot[sIdx] ?? -1);
-      if (facIdx !== undefined) {
-        const facSlot = srcSlots[facIdx]!;
-        const slotPose =
-          BUILDING_SPECS[(srcStore.itemId[facSlot] ?? 0) as BuildingItemId]?.slotPoses[
-            sp.outTargetSubIndex[sIdx] ?? 0
-          ];
-        if (slotPose !== undefined) {
-          const snapped = computeSphericalSlotGrid(
-            transformedPosByIdx[facIdx]!,
-            transformedYawByIdx[facIdx]!,
-            slotPose.position,
-          );
-          transformedEndByIdx[i] = {
-            x: wrapLongitude(snapped.x),
-            y: snapped.y,
-            z: snapped.z,
+
+      let outSlotHost: TransformedSorterSlotHost | undefined;
+      let outBeltHost: TransformedSorterBeltHost | undefined;
+      const outTargetIdx = getSrcIdx(sp.outTargetSlot[sIdx] ?? -1);
+      if (outTargetIdx !== undefined) {
+        if (sp.outTargetKind[sIdx] === SORTER_TARGET_KIND.Slot) {
+          const facSlot = srcSlots[outTargetIdx]!;
+          outSlotHost = {
+            pos: transformedPosByIdx[outTargetIdx]!,
+            yaw: transformedYawByIdx[outTargetIdx]!,
+            itemId: srcStore.itemId[facSlot] ?? 0,
+            slotIndex: sp.outTargetSubIndex[sIdx] ?? 0,
+          };
+        } else if (sp.outTargetKind[sIdx] === SORTER_TARGET_KIND.Belt) {
+          outBeltHost = {
+            pos: transformedPosByIdx[outTargetIdx]!,
+            yaw: transformedYawByIdx[outTargetIdx]!,
           };
         }
       }
+
+      if (inSlotHost === undefined && outSlotHost === undefined) continue;
+      const snapped = snapTransformedSorterPose(
+        transformedPosByIdx[i]!,
+        transformedInRotByIdx[i] ?? { x: 0, y: 0, z: 0, w: 1 },
+        transformedEndByIdx[i]!,
+        transformedOutRotByIdx[i] ?? { x: 0, y: 0, z: 0, w: 1 },
+        inSlotHost,
+        outSlotHost,
+        inBeltHost,
+        outBeltHost,
+      );
+      transformedPosByIdx[i] = snapped.inPos;
+      transformedEndByIdx[i] = snapped.outPos;
+      transformedInRotByIdx[i] = snapped.inRot;
+      transformedOutRotByIdx[i] = snapped.outRot;
     }
   }
 
@@ -3186,28 +3235,8 @@ export function diagnoseMerge(
         inIsSlot = inVis && sp.inTargetKind[sIdx] === SORTER_TARGET_KIND.Slot;
         outIsBelt = outVis && sp.outTargetKind[sIdx] === SORTER_TARGET_KIND.Belt;
         outIsSlot = outVis && sp.outTargetKind[sIdx] === SORTER_TARGET_KIND.Slot;
-        inRot = transformLocalQuat(
-          {
-            x: sp.inRotX[sIdx] ?? 0,
-            y: sp.inRotY[sIdx] ?? 0,
-            z: sp.inRotZ[sIdx] ?? 0,
-            w: sp.inRotW[sIdx] ?? 1,
-          },
-          transform,
-          srcStore.posY[slot] ?? 0,
-          pos,
-        );
-        outRot = transformLocalQuat(
-          {
-            x: sp.outRotX[sIdx] ?? 0,
-            y: sp.outRotY[sIdx] ?? 0,
-            z: sp.outRotZ[sIdx] ?? 0,
-            w: sp.outRotW[sIdx] ?? 1,
-          },
-          transform,
-          srcStore.endPosY[slot] ?? srcStore.posY[slot] ?? 0,
-          endPos,
-        );
+        inRot = transformedInRotByIdx[i];
+        outRot = transformedOutRotByIdx[i];
       }
     }
 
