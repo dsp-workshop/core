@@ -5,6 +5,12 @@ All notable changes to `@dspws/core` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2027-01-01
+
+### Fixed
+
+- Laterally slide perpendicular belt-attached sorter endpoints along the belt during cross-latitude `draft.merge()` and `diagnoseMerge()` transforms (matching native `BlueprintUtils.RefreshBuildPreview`), eliminating false `SORTER_TOO_SKEW` diagnostics when pasting single-area blueprints into higher latitude bands (such as Band 4 / 100-segment rows) while preserving existing endpoint orientations and deliberate Z-roll.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added
